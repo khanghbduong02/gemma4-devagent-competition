@@ -1,0 +1,28 @@
+# model weights — never commit
+/models/
+*.safetensors
+*.gguf
+*.bin
+
+# competition dataset — not ours to redistribute, fetched separately
+/data/
+
+# local scratch/experiments
+/scratch/
+*.log
+wandb/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# packaging artifacts
+submission.zip
+*.zip
+
+# secrets
+.env
+*.key
+.kaggle/
