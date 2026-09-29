@@ -1,0 +1,11 @@
+# Keep thinking_budget + max_output_tokens comfortably under the 32,768
+# token context ceiling (4x L4 vLLM max_model_len). Using include_thoughts
+# + thinking_budget rather than thinking_level, per harness guidance for
+# vLLM + LoRA serving.
+temperature: 0.2
+top_p: 0.9
+top_k: 40
+max_output_tokens: 16384
+thinking_config:
+  include_thoughts: true
+  thinking_budget: 4096
