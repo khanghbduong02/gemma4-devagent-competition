@@ -1,6 +1,7 @@
 name: coder_agent
 model: gemma-4-31b-it-qat-w4a16-ct
-adapter: main_lora   # delete this line entirely if you haven't trained one yet
+# adapter: main_lora   # uncomment once a LoRA adapter is trained and placed
+                        # under submission/adapters/main_lora/
 instruction: !include prompts/system.md
 tools:
   - run_command

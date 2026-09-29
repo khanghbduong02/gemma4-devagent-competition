@@ -1,11 +1,11 @@
 name: code_analyzer
 model: gemma-4-31b-it-qat-w4a16-ct
-adapter: tool_lora   # delete if not trained yet
+# adapter: tool_lora   # uncomment once a LoRA adapter is trained and placed
+                        # under submission/adapters/tool_lora/
 description: >
   Read-only code analysis subagent. Given a problem description, locates the
   files, functions, and classes most likely relevant using the repository's
-  pre-built code graph and embeddings. Does not read or write files outside
-  of verification, and never edits anything.
+  pre-built code graph and embeddings. Does not edit anything.
 instruction: !include ../prompts/analyzer.md
 tools:
   - search_similar_code
