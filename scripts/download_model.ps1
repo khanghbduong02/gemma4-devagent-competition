@@ -1,48 +1,65 @@
-@echo off
-setlocal enabledelayedexpansion
-
-set SCRIPT_DIR=%~dp0
-set REPO_ROOT=%SCRIPT_DIR%..
-
-set MODEL_NAME=gemma-4-other-gemma-4-31b-it-qat-w4a16-ct-v2
-set MODEL_DIR=%1
-if "%MODEL_DIR%"=="" set MODEL_DIR=%REPO_ROOT%\models\%MODEL_NAME%
-set KAGGLE_URL=https://www.kaggle.com/models/google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct
-
-echo === Gemma 4 31B QAT model setup ===
-echo Target directory: %MODEL_DIR%
-echo.
-
-if exist "%MODEL_DIR%\model.safetensors" (
-    echo Model already present at %MODEL_DIR% -- skipping download.
-    goto :eof
+# Downloads/extracts the Gemma 4 31B QAT (w4a16, compressed-tensors) checkpoint
+# into a shared workspace folder alongside this repo, so it works regardless
+# of where the repo is cloned.
+param(
+    [string]$ModelDir
 )
 
-if not exist "%MODEL_DIR%" mkdir "%MODEL_DIR%"
+$ErrorActionPreference = "Stop"
 
-where kaggle >nul 2>nul
-if %ERRORLEVEL%==0 (
-    echo Downloading via Kaggle CLI...
-    kaggle models instances versions download google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2 -p "%MODEL_DIR%" --unzip
-) else (
-    echo Kaggle CLI not found.
-    echo Install it with: pip install kaggle
-    echo Then configure your API token at %%USERPROFILE%%\.kaggle\kaggle.json
-    echo Or download manually from:
-    echo   %KAGGLE_URL%
-    echo and extract the archive into: %MODEL_DIR%
-    exit /b 1
+$ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot   = Split-Path -Parent $ScriptDir
+$Workspace  = Join-Path (Split-Path -Parent $RepoRoot) "gemma4-workspace"
+$ModelName  = "gemma-4-other-gemma-4-31b-it-qat-w4a16-ct-v2"
+
+if (-not $ModelDir) {
+    $ModelDir = Join-Path $Workspace "models\$ModelName"
+}
+
+$KaggleUrl = "https://www.kaggle.com/models/google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct"
+
+Write-Host "=== Gemma 4 31B QAT model setup ==="
+Write-Host "Target directory: $ModelDir"
+Write-Host ""
+
+if (Test-Path (Join-Path $ModelDir "model.safetensors")) {
+    Write-Host "Model already present at $ModelDir -- skipping download."
+    exit 0
+}
+
+New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
+
+$kaggleCmd = Get-Command kaggle -ErrorAction SilentlyContinue
+if ($kaggleCmd) {
+    Write-Host "Downloading via Kaggle CLI..."
+    kaggle models instances versions download `
+        google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2 `
+        -p "$ModelDir" --unzip
+} else {
+    Write-Host "Kaggle CLI not found."
+    Write-Host "Install it with: pip install kaggle"
+    Write-Host "Then configure your API token at `$env:USERPROFILE\.kaggle\kaggle.json"
+    Write-Host "Or download manually from:"
+    Write-Host "  $KaggleUrl"
+    Write-Host "and extract the archive into: $ModelDir"
+    exit 1
+}
+
+Write-Host ""
+Write-Host "Verifying expected files..."
+$expected = @(
+    "chat_template.jinja", "config.json", "generation_config.json",
+    "model.safetensors", "processor_config.json",
+    "tokenizer.json", "tokenizer_config.json"
 )
+foreach ($f in $expected) {
+    $path = Join-Path $ModelDir $f
+    if (Test-Path $path) {
+        Write-Host "  OK: $f"
+    } else {
+        Write-Host "  MISSING: $f"
+    }
+}
 
-echo.
-echo Verifying expected files...
-for %%F in (chat_template.jinja config.json generation_config.json model.safetensors processor_config.json tokenizer.json tokenizer_config.json) do (
-    if exist "%MODEL_DIR%\%%F" (
-        echo   OK: %%F
-    ) else (
-        echo   MISSING: %%F
-    )
-)
-
-echo.
-echo Done. Model available at: %MODEL_DIR%
+Write-Host ""
+Write-Host "Done. Model available at: $ModelDir"
