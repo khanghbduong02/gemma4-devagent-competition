@@ -1,6 +1,9 @@
 temperature: 0.2
 top_p: 0.95
-max_output_tokens: 16384
+# vLLM max_model_len is 32768, and the requested output tokens are reserved
+# out of that window. 16384 left only 16384 for the prompt and crashed
+# fastapi_15661 with ContextWindowExceededError. 8192 leaves ~24k for input.
+max_output_tokens: 8192
 thinking_config:
   thinking_budget: 4096
   include_thoughts: true

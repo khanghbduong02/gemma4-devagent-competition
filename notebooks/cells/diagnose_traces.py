@@ -30,6 +30,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     edit_fail = cmd_err = git_reset = 0
     sigs = Counter()
     submitted = False
+    failed_previews = []
     for s in steps:
         for tc in s.get("tool_calls") or []:
             name = tc.get("function_name") or tc.get("name")
@@ -48,6 +49,10 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
             blob = json.dumps(obs, default=str)
             if "FileEditError" in blob:
                 edit_fail += blob.count("FileEditError")
+                for tc in s.get("tool_calls") or []:
+                    if (tc.get("function_name") or tc.get("name")) == "edit_file":
+                        a = tc.get("arguments") or tc.get("args") or {}
+                        failed_previews.append(trunc(a.get("old_string", ""), 110))
             if "CommandError" in blob:
                 cmd_err += blob.count("CommandError")
     dup = sum(v - 1 for v in sigs.values() if v > 1)
@@ -56,6 +61,10 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
           f"{dup:>10}{git_reset:>10}{str(submitted):>10}{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
+    for pv in failed_previews[:4]:
+        print("   failed edit old_string:", pv)
+    if len(failed_previews) > 4:
+        print(f"   ... and {len(failed_previews) - 4} more failed edits")
 
 print("=" * 90)
 
@@ -72,6 +81,9 @@ except NameError:
 try:
     print("\nLast result -> resolved:", result.resolved,  # noqa: F821
           "| exit_code:", result.test_exit_code)
-    print("result attrs:", [a for a in dir(result) if not a.startswith("_")])
+    print("status:", result.status, "| end_status:", result.end_status)
+    print("error_message:", trunc(result.error_message or "", 600))
+    print("--- test_output (tail) ---")
+    print((result.test_output or "")[-3000:])
 except NameError:
     pass

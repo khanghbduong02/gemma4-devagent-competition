@@ -52,4 +52,35 @@ Unverified assumptions (check in the iteration 1 traces):
 - Sub-agent calls share the 50-call budget (inferred from `budget_warning`).
 - `git add -N` is needed for new files to appear in the scored patch.
 
-Result: _(fill in after the run)_
+Result (iteration 1 run, same 2 tasks):
+
+| Task | Steps | Calls | Failed edits | Dup calls | Git resets | Patch | Resolved |
+|---|---|---|---|---|---|---|---|
+| fastapi_15661 | 15 | 13 | 0 | 1 | 0 | none | False (crashed) |
+| fastapi_15588 | 58 | 51 | 19 | 18 | 0 | 1395 chars | False (exit 1) |
+
+Findings:
+- 15661 crashed with `ContextWindowExceededError`: vLLM `max_model_len` is
+  32768 and `sampling.yaml` reserved 16384 output tokens, so a prompt of
+  16385 tokens overflowed the window. Infra/config issue, not agent quality.
+- 15588 still burned 19 failed edits (was 14). Prompt rules were not
+  followed. Git resets went 2 -> 0 (improved), code_analyzer delegated once.
+- 15588 patch bug (same in iteration 0): the `id` validator was written with
+  `"\\0"`, `"\\n"`, `"\\r"` (double backslash), so it tests for literal
+  backslash text, no longer rejects a real null, and misses real newlines.
+  The `event` validator is correct. Likely why verification failed.
+  Cause: the model copies the JSON-escaped display from tool results.
+
+## Iteration 2 plan
+
+- `configs/sampling.yaml`: `max_output_tokens` 16384 -> 8192.
+- `system.md`: new "Hard rules" block at the top (no docstring edits, don't
+  touch lines with backslashes, escape-sequence guidance, stop after 2
+  failed edits, read `git diff` before submitting), chr()-based scratch
+  tests, output-length limits.
+- `diagnose_traces.py`: prints failed `edit_file` old_string previews and
+  the last result's `test_output`, `status`, `error_message`.
+- Not changed: vLLM `max_model_len` and compaction settings (notebook-side,
+  mirror the reference).
+
+Result: _(fill in after the iteration 2 run)_

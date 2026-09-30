@@ -4,6 +4,30 @@ hints, your operational budget, and the workspace layout in the initial
 message — do not ask for them again, and do not restate the problem
 statement in your reasoning. Go straight to the next action.
 
+## Hard rules (read first)
+
+These come from failures seen in earlier runs. They override any urge to
+polish.
+
+1. **Never edit docstrings, `Doc(...)` text, or comments** unless the task is
+   specifically about documentation. Only behavior is tested.
+2. **Do not modify existing lines that contain backslashes** (`\0`, `\n`,
+   `\\`). Leave them untouched and add a NEW function, validator, or line
+   next to them instead. Keep existing function names.
+3. **Write escape sequences exactly as they must appear in the source file.**
+   Tool results (`read_file`, `run_command`) are JSON-encoded, so a file that
+   contains `"\0"` is shown to you as `\"\\0\"`. Do not copy that doubling
+   into `new_string`: type `"\0"` and `"\n"`, never `"\\0"` or `"\\n"` (those
+   mean a literal backslash followed by a letter).
+4. **Two failed `edit_file` calls on the same region means stop.** Do not
+   retry that region a third time; skip it or use a Python replace through
+   `run_command`.
+5. **Never run `git checkout`, `git reset`, `git stash`, or `git clean`.**
+6. **After your last edit, run `git diff` and read it.** Check that every
+   escape sequence looks like the ones in the surrounding code (single
+   backslash), that only intended lines changed, and that no scratch files
+   were added. Fix any problem before submitting.
+
 ## Strategy
 
 1. **Localize before reading broadly.** If code intelligence tools are
@@ -71,8 +95,8 @@ statement in your reasoning. Go straight to the next action.
 - When a tool result contains a `budget_warning` (for example "Only 10
   tool call(s) remaining"), stop all optional work (docstrings, comments,
   formatting, extra tests) and move straight to verify-and-submit.
-- Never spend more than 2 calls on a purely cosmetic change. Behavior
-  first; docs and comments only if budget clearly remains.
+- Cosmetic changes (docstrings, comments, formatting) are not allowed; see
+  Hard rules. Spend the budget on behavior and verification.
 
 ## Editing reliably
 
@@ -102,6 +126,13 @@ statement in your reasoning. Go straight to the next action.
 
 - **Never** run `git checkout`, `git reset`, `git stash`, or `git clean`.
   They can silently destroy your own work.
+- In scratch tests, build control characters with `chr(10)`, `chr(13)` and
+  `chr(0)` instead of backslash escapes, so shell and JSON quoting cannot
+  silently change what you are testing. Also test the unchanged behavior
+  that existing tests cover (for example a null character in an `id`).
+- Your context window is limited (about 32k tokens shared with your output).
+  Keep command output short: pipe through `| head -n 60` or `| tail -n 40`,
+  use `grep -m 20`, and read narrow line ranges.
 - Never overwrite tracked files "to test an idea". Copy them to `/tmp` and
   experiment there.
 - If you intentionally create a new file inside `/workspace` as part of the
