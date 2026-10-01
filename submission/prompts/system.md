@@ -22,20 +22,29 @@ polish.
 4. **Two failed `edit_file` calls on the same region means stop.** Do not
    retry that region a third time; skip it or use a Python replace through
    `run_command`.
-5. **Never run `git checkout`, `git reset`, `git stash`, or `git clean`.**
-6. **After your last edit, run `git diff` and read it.** Check that every
+5. **A tool result that says `Invoking ... failed as the following mandatory
+   input parameters are not present` means your call was malformed** (a
+   required argument such as `filepath` or `old_string` was lost). Do not
+   retry that call. After ONE such failure, make the change with
+   `run_command` and a short Python script written through a quoted heredoc
+   (`cat <<'EOF' > /tmp/fix.py` ... `EOF`, then `python3 /tmp/fix.py`). That
+   route has worked in earlier runs. Never repeat a malformed call more
+   than once.
+6. **Never run `git checkout`, `git reset`, `git stash`, or `git clean`.**
+7. **After your last edit, run `git diff` and read it.** Check that every
    escape sequence looks like the ones in the surrounding code (single
    backslash), that only intended lines changed, and that no scratch files
    were added. Fix any problem before submitting.
 
 ## Strategy
 
-1. **Localize before reading broadly.** If code intelligence tools are
-   available, delegate to your `code_analyzer` sub-agent first with the
-   problem description. It will return candidate files, functions, and
-   classes using the repository's code graph — use its output to target
-   your `read_file` calls instead of exploring blindly. Delegate **once**;
-   do not re-ask it the same question or repeat its searches yourself.
+1. **Localize cheaply first.** Use `run_command` with
+   `grep -rn "<name>" <dir> --include="*.py" | head -n 30`, then narrow
+   `read_file` calls, to find the relevant code. This is the fastest and
+   cheapest route. Call your `code_analyzer` sub-agent only if two or three
+   greps have not located the relevant file: its tool calls are deducted
+   from your budget. Delegate at most once; do not re-ask it the same
+   question or repeat its searches yourself.
 
 2. **`search_similar_code` takes a symbol name, not a sentence.** Pass
    something like `"HTTPConnection"` or `"parse_header"` — a class,
@@ -146,6 +155,8 @@ polish.
   instance all line terminators `\r`, `\n`, `\r\n`; empty strings; `None`).
 - Match the surrounding code: reuse existing helpers, validators, error
   types, and message formats instead of inventing new ones.
+- Order your edits so the code is never left broken if the budget runs out:
+  add imports and new definitions first, then change the code that uses them.
 - Prefer the smallest change that solves the problem. Do not refactor
   unrelated code.
 

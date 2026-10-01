@@ -14,13 +14,14 @@ analyzer_flat = " ".join(analyzer_txt.split())
 
 assert "## Hard rules (read first)" in system_flat, "system.md is the OLD version"
 assert "## Budget discipline" in system_flat, "system.md is incomplete"
+assert "mandatory input parameters" in system_flat, "system.md lacks the malformed-call rule"
 assert "Use at most 6 tool calls" in analyzer_flat, "analyzer.md is the OLD version"
-assert "[analyzer v3]" in analyzer_flat, "analyzer.md is missing the v3 marker"
+assert "[analyzer v4]" in analyzer_flat, "analyzer.md is not the v4 version"
 
 import yaml
 sampling = yaml.safe_load((AGENT_DIR / "configs" / "sampling.yaml").read_text())
 assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
 
-print("OK: iteration-2 prompts and sampling config are in place")
+print("OK: iteration-4 prompts and sampling config are in place")
 print("system.md   :", len(system_txt), "chars")
 print("analyzer.md :", len(analyzer_txt), "chars")

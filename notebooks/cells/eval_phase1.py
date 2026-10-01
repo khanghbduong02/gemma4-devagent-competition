@@ -20,7 +20,7 @@ from google.adk.apps._configs import EventsCompactionConfig
 from swegemma.config import EvalConfig, build_submission_limits
 from swegemma.evaluate import Evaluator
 
-RUN_TAG = 'iter3'
+RUN_TAG = 'iter4'
 N_TASKS = 10
 ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588']
 
@@ -39,6 +39,10 @@ def run_sync(coro_or_fn, *args, **kwargs):
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(lambda: asyncio.run(fn())).result()
     return asyncio.run(fn())
+
+
+def _clip(s, head=2500, tail=3500):
+    return s if len(s) <= head + tail else s[:head] + '\n...[snipped]...\n' + s[-tail:]
 
 
 def pick_tasks(all_tasks, n, always):
@@ -133,7 +137,7 @@ for idx, task in enumerate(SAMPLE_TASKS, start=1):
         'status': str(result.status),
         'end_status': str(result.end_status),
         'error_message': result.error_message or '',
-        'test_output': (result.test_output or '')[-6000:],
+        'test_output': _clip(result.test_output or ''),
     }, indent=2))
     print(
         f'  -> resolved={result.resolved}, '

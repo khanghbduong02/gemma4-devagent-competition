@@ -5,6 +5,7 @@
 # Needs from earlier cells: WORKING_DIR, and `predictions` (list of dicts built
 # by the eval cell) for the patch printout.
 import glob
+import re
 import json
 import os
 from collections import Counter
@@ -31,6 +32,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     sigs = Counter()
     submitted = False
     failed_previews = []
+    malformed = empty_search = 0
     for s in steps:
         for tc in s.get("tool_calls") or []:
             name = tc.get("function_name") or tc.get("name")
@@ -53,6 +55,8 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
                     if (tc.get("function_name") or tc.get("name")) == "edit_file":
                         a = tc.get("arguments") or tc.get("args") or {}
                         failed_previews.append(trunc(a.get("old_string", ""), 110))
+            malformed += blob.count("mandatory input parameters")
+            empty_search += len(re.findall(r'results\\*"\s*:\s*\[\]', blob))
             if "CommandError" in blob:
                 cmd_err += blob.count("CommandError")
     dup = sum(v - 1 for v in sigs.values() if v > 1)
@@ -61,7 +65,8 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
           f"{dup:>10}{git_reset:>10}{str(submitted):>10}{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
-    print("   analyzer prompt loaded ([analyzer v3] seen in trace):", "[analyzer v3]" in json.dumps(t, default=str))
+    print("   analyzer prompt loaded ([analyzer v4] seen in trace):", "[analyzer v4]" in json.dumps(t, default=str))
+    print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
     if len(failed_previews) > 4:
@@ -89,7 +94,8 @@ if details_dir and details_dir.exists():
         if not r["resolved"]:
             print("\n" + "-" * 90)
             print(f"{r['id']} (not resolved) test_output tail:")
-            print(r["test_output"][-1800:] or "(no test output)")
+            to = r["test_output"]
+            print((to if len(to) <= 3000 else to[:1200] + "\n...[snipped]...\n" + to[-1800:]) or "(no test output)")
             print(f"--- patch ---\n{r['patch'][:1500] or '(EMPTY PREDICTION)'}")
 else:
     print("No eval_details_* folder found; run the new eval cell first.")

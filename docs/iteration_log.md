@@ -124,4 +124,70 @@ Findings:
 - `diagnose_traces.py` prints resolved rate and failing test output per task.
 - No prompt changes until the 10-task baseline shows a pattern.
 
-Result: _(fill in after the iteration 3 run)_
+Result (iteration 3, 10 tasks): **2/10 resolved** (fastapi_15589, rich_4077).
+
+Process metrics are good: failed edits 0-1 per task (was 14-19), git resets 0,
+all 10 submitted, no crashes. `[analyzer v3]` appeared in 7 of the 8 traces that
+delegated, so analyzer.md is loaded and the `../` include works.
+
+| Task | Calls | Why it did not resolve |
+|---|---|---|
+| fastapi_14962 | 49 | Test env: `ModuleNotFoundError: inline_snapshot` at collection |
+| fastapi_15030 | 32 | Same (`inline_snapshot`), 6 collection errors |
+| fastapi_15588 | 35 | Real: 18/24 pass; message must be `... must be a single line`, agent wrote `... must not contain newlines` |
+| fastapi_15661 | 23 | Real: hidden test imports `RELEASE_NOTES_HEADER` from `scripts.prepare_release`; module name matched, constants did not |
+| httpx_3672 | 49 | Real: hidden test uses `httpx.Stream`, which the patch never exports |
+| requests_7502 | 43 | Env: 196 setup ERRORs (likely test-server fixture); 142 pass |
+| requests_7505 | 50 | Same as 7502 |
+| rich_4070 | 50 | 3 failures: pygments `IPython` vs `Python` lexer and a stdin test, look environmental |
+
+Reading: of 8 failures, 4-5 look like test-environment gaps in the Kaggle
+subprocess sandbox and 3 are hidden-interface guesses (names/messages/exports
+that are not in the problem statement). None are edit-loop or budget problems.
+The analyzer made 8-15 calls despite the 6-call cap and delegated in only 7/10.
+
+## Corrections after reading the full iteration 3 output
+
+- "Failed edits 0-1" was a diagnostic blind spot: it only counted
+  `FileEditError`. The model also makes **malformed tool calls** that ADK
+  rejects before the tool runs ("Invoking `edit_file()` failed as the following
+  mandatory input parameters are not present: old_string/filepath"):
+  fastapi_15661 write_file x6, rich_4070 edit_file x9, fastapi_14962
+  edit_file x7 = 22 calls in 3 tasks. They do NOT consume tool-call budget
+  (e.g. 15661: tool_calls=23 = 13 run_command + 10 read_file) but cost 1-4
+  minutes each and the model keeps retrying the identical call. The
+  `run_command` + heredoc fallback worked every time.
+- **`search_similar_code` returned empty results in every logged call**
+  ("Could not obtain embedding for node ..." warnings), on all 4 repos, even for
+  exact names like `StreamingResponse`. It worked in iteration 0, so this is a
+  regression we have not explained yet. `get_code_neighbors` works with fully
+  qualified names. The analyzer made 8-15 empty searches on 6 of 7 delegations;
+  those calls are deducted from the shared 50-call budget (about 60% of
+  fastapi_15588's 35 calls).
+- requests_7505 ran out of budget on its last edit (adding the `TypeIs` import)
+  and shipped a patch that uses it without the import.
+- Resolved tasks (15589, 4077) were found with grep/read_file, not the graph
+  tools.
+
+## Iteration 4 plan
+
+- `system.md`: malformed-call rule (one retry, then run_command heredoc),
+  localize with grep first and use the analyzer only as a fallback, order edits
+  so imports come first.
+- `analyzer.md` (marker now `[analyzer v4]`): stop using search_similar_code
+  after two empty results; read likely paths directly.
+- `probe_search_tool.py` (free): finds out which query form the search tool
+  accepts. If one works, put it in analyzer.md. If none works, consider removing
+  the analyzer from `agent.yaml`.
+- `diagnose_traces.py` now reports MALFORMED calls and EMPTY search results.
+- RUN_TAG is `iter4`.
+
+
+- Run `check_test_deps.py` (free) to see if inline_snapshot/httpbin wheels are
+  absent from the data. If absent, those tasks cannot be resolved locally;
+  exclude them from the local metric.
+- Eval cell and diagnose now keep head+tail of test output.
+- Do not change prompts again until we know how much of the 20% is env-bound.
+- Later: LoRA data. Check task count per repo (printed by the check cell).
+
+Result: _(fill in after the next run)_
