@@ -15,6 +15,7 @@ analyzer_flat = " ".join(analyzer_txt.split())
 assert "## Hard rules (read first)" in system_flat, "system.md is the OLD version"
 assert "## Budget discipline" in system_flat, "system.md is incomplete"
 assert "Use at most 6 tool calls" in analyzer_flat, "analyzer.md is the OLD version"
+assert "[analyzer v3]" in analyzer_flat, "analyzer.md is missing the v3 marker"
 
 import yaml
 sampling = yaml.safe_load((AGENT_DIR / "configs" / "sampling.yaml").read_text())

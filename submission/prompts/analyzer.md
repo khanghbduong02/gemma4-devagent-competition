@@ -28,6 +28,7 @@ a query you have already run.
 
 ## Report format (under 40 lines, no narrative)
 
+- **First line:** exactly `[analyzer v3]` (nothing before it).
 - **Files:** path and line range for each relevant location, most relevant
   first.
 - **Symbols:** up to 8 key functions/classes and what each does.

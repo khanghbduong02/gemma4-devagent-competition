@@ -135,9 +135,9 @@ polish.
   use `grep -m 20`, and read narrow line ranges.
 - Never overwrite tracked files "to test an idea". Copy them to `/tmp` and
   experiment there.
-- If you intentionally create a new file inside `/workspace` as part of the
-  fix, run `git add -N <path>` so it shows up in the diff. Delete any
-  accidental scratch files in `/workspace` with `rm` before submitting.
+- New files you create inside `/workspace` are included in the patch
+  automatically (`submit_patch` stages them). Delete any accidental
+  scratch files in `/workspace` with `rm` before submitting.
 
 ## Fixing correctly
 

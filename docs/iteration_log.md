@@ -50,7 +50,7 @@ resolved.
 
 Unverified assumptions (check in the iteration 1 traces):
 - Sub-agent calls share the 50-call budget (inferred from `budget_warning`).
-- `git add -N` is needed for new files to appear in the scored patch.
+- ~~`git add -N` is needed~~ Not needed: HARNESS_README 8.1 says `submit_patch` already runs `git add -N .`. Rule removed in iteration 3.
 
 Result (iteration 1 run, same 2 tasks):
 
@@ -83,4 +83,45 @@ Findings:
 - Not changed: vLLM `max_model_len` and compaction settings (notebook-side,
   mirror the reference).
 
-Result: _(fill in after the iteration 2 run)_
+Result (iteration 2 run, same 2 tasks):
+
+| Task | Steps | Calls | Failed edits | Dup calls | Git resets | Patch | Resolved |
+|---|---|---|---|---|---|---|---|
+| fastapi_15661 | 61 | 53 | 0 | 6 | 0 | 1996 chars (new file) | False (exit 2) |
+| fastapi_15588 | 23 | 19 | 0 | 0 | 0 | 1354 chars | False (exit 1) |
+
+Findings:
+- Failed edits 19 -> 0 and 15588 went from 58 steps to 23. Escapes are now
+  single-backslash and both `\n` and `\r` are handled. Context crash fixed,
+  15661 now produces a patch (new file included in the diff).
+- 15588: 18 of 24 tests pass. The 6 failures are all one thing: the hidden test
+  matches the message `"SSE '<field>' must be a single line"`, the agent wrote
+  `"must not contain newline characters"`. Behavior is correct, wording is not.
+  Not fixable from the prompt (the wording is not in the problem statement).
+- 15661: exit code 2 (pytest collection/usage error), test output was not
+  captured because the eval cell only kept the last result. The agent invented
+  `scripts/prepare_release.py` again (iteration 0: `scripts/release.py`).
+
+## Findings from HARNESS_README
+
+- Real harness compaction is `compaction_interval=5`; the starter notebook (and
+  our eval cell until now) used 15. That is why 15661 overflowed context at
+  step ~15 locally. The eval cell now uses 5 to match scoring.
+- Tools are bound to one shared `SwegemmaContext`, so `code_analyzer`'s calls
+  count against the same tool-call budget as the root agent.
+- `eval_config.yaml` budgets are ours to set (sample: 10 calls / 1 min /
+  50 turns; harness default 100 calls / 60 min). Revisit after the baseline;
+  check the competition rules for any total runtime limit first.
+- Iteration 2 showed the analyzer making 12+ calls (cap is 6) and the root
+  skipping delegation on 15588. Added an `[analyzer v3]` first-line marker so
+  the diagnostic shows whether `analyzer.md` is really loaded.
+
+## Iteration 3 plan
+
+- Wider sample: 10 tasks across repos, run via Save & Run All.
+- New eval cell (`notebooks/cells/eval_phase1.py`): checkpoints each task to
+  `eval_details_<RUN_TAG>/`, saves `test_output` for every task.
+- `diagnose_traces.py` prints resolved rate and failing test output per task.
+- No prompt changes until the 10-task baseline shows a pattern.
+
+Result: _(fill in after the iteration 3 run)_

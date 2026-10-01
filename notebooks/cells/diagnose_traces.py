@@ -61,6 +61,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
           f"{dup:>10}{git_reset:>10}{str(submitted):>10}{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
+    print("   analyzer prompt loaded ([analyzer v3] seen in trace):", "[analyzer v3]" in json.dumps(t, default=str))
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
     if len(failed_previews) > 4:
@@ -68,22 +69,27 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
 
 print("=" * 90)
 
-# Final patches, exactly what the eval cell stored for scoring
+# Per-task outcome from the checkpoint files written by the eval cell
+details_dir = None
 try:
-    for row in predictions:  # noqa: F821
-        patch = row["prediction"]
-        print(f"\n--- {row['id']}: patch_chars={len(patch)} ---")
-        print(patch[:2500] if patch else "(EMPTY PREDICTION)")
+    details_dir = Path(WORKING_DIR) / f"eval_details_{RUN_TAG}"  # noqa: F821
 except NameError:
-    print("No `predictions` variable in scope; skipped patch printing.")
+    cands = sorted(Path(WORKING_DIR).glob("eval_details_*"), key=os.path.getmtime)  # noqa: F821
+    details_dir = cands[-1] if cands else None
 
-# The eval cell only keeps the LAST task's result object
-try:
-    print("\nLast result -> resolved:", result.resolved,  # noqa: F821
-          "| exit_code:", result.test_exit_code)
-    print("status:", result.status, "| end_status:", result.end_status)
-    print("error_message:", trunc(result.error_message or "", 600))
-    print("--- test_output (tail) ---")
-    print((result.test_output or "")[-3000:])
-except NameError:
-    pass
+if details_dir and details_dir.exists():
+    rows = [json.loads(p.read_text()) for p in sorted(details_dir.glob("*.json"))]
+    print(f"\nOutcome per task ({details_dir.name})")
+    for r in rows:
+        print(f"  {r['id']:<22} resolved={r['resolved']!s:<6} exit={r['exit_code']!s:<4} "
+              f"calls={r['tool_calls']!s:<4} patch_chars={len(r['patch']):<6} "
+              f"{r['duration_seconds']:.0f}s {r['error_message'][:80]}")
+    print(f"\nResolved {sum(r['resolved'] for r in rows)}/{len(rows)}")
+    for r in rows:
+        if not r["resolved"]:
+            print("\n" + "-" * 90)
+            print(f"{r['id']} (not resolved) test_output tail:")
+            print(r["test_output"][-1800:] or "(no test output)")
+            print(f"--- patch ---\n{r['patch'][:1500] or '(EMPTY PREDICTION)'}")
+else:
+    print("No eval_details_* folder found; run the new eval cell first.")
