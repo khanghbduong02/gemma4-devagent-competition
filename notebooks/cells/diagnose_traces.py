@@ -65,7 +65,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
           f"{dup:>10}{git_reset:>10}{str(submitted):>10}{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
-    print("   analyzer prompt loaded ([analyzer v4] seen in trace):", "[analyzer v4]" in json.dumps(t, default=str))
+    print("   analyzer prompt loaded ([analyzer v5] seen in trace):", "[analyzer v5]" in json.dumps(t, default=str))
     print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
@@ -90,6 +90,13 @@ if details_dir and details_dir.exists():
               f"calls={r['tool_calls']!s:<4} patch_chars={len(r['patch']):<6} "
               f"{r['duration_seconds']:.0f}s {r['error_message'][:80]}")
     print(f"\nResolved {sum(r['resolved'] for r in rows)}/{len(rows)}")
+    mean_s = sum(r["duration_seconds"] for r in rows) / len(rows)
+    worst_s = max(r["duration_seconds"] for r in rows)
+    # ~120 hidden tasks run one after another inside a 12-hour limit; add ~60 s/task
+    # for sandbox setup and verification. Local GPU speed may differ from 4x L4.
+    proj_h = (mean_s + 60) * 120 / 3600
+    print(f"Mean agent time {mean_s:.0f}s, slowest {worst_s:.0f}s -> projected full run "
+          f"~{proj_h:.1f} h for 120 tasks (limit 12 h; local GPU may differ from 4x L4)")
     for r in rows:
         if not r["resolved"]:
             print("\n" + "-" * 90)

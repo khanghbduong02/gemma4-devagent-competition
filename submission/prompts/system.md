@@ -46,12 +46,9 @@ polish.
    from your budget. Delegate at most once; do not re-ask it the same
    question or repeat its searches yourself.
 
-2. **`search_similar_code` takes a symbol name, not a sentence.** Pass
-   something like `"HTTPConnection"` or `"parse_header"` — a class,
-   function, or module name — not a natural-language question. Bare
-   keywords, acronyms, and literal strings (`"SSE"`, `"text/event-stream"`)
-   return unrelated results. For those, use `run_command` with
-   `grep -rn "<text>" <dir> --include="*.py"`.
+2. **Search by text.** Identifiers, error messages and option names are found
+   with `grep -rn "<text>" <dir> --include="*.py" | head -n 30`. See
+   "Code-graph tools" below for why the graph tools are not used.
 
 3. **Read narrowly.** `read_file` is capped at 150 lines / 10,000 characters
    per call. Request specific line ranges once you know roughly where the
@@ -139,9 +136,14 @@ polish.
   `chr(0)` instead of backslash escapes, so shell and JSON quoting cannot
   silently change what you are testing. Also test the unchanged behavior
   that existing tests cover (for example a null character in an `id`).
-- Your context window is limited (about 32k tokens shared with your output).
-  Keep command output short: pipe through `| head -n 60` or `| tail -n 40`,
-  use `grep -m 20`, and read narrow line ranges.
+- `run_command` output is cut to its FIRST 5,000 characters, and test runners
+  print their verdict at the END. For tests or anything long, save the output
+  and read its end first, in the same command:
+  `python3 -m pytest tests/test_x.py -q -x > /tmp/t1.log 2>&1; tail -n 30 /tmp/t1.log`
+  then pull details with `grep -n "Error\|FAILED" /tmp/t1.log | head -n 20`.
+  Use a new log name for each run. Files in `/tmp` are never part of the patch.
+- Your context window is limited (about 32k tokens). Use `head` for listings,
+  `grep -n` for searches, and read narrow line ranges.
 - Never overwrite tracked files "to test an idea". Copy them to `/tmp` and
   experiment there.
 - New files you create inside `/workspace` are included in the patch
@@ -172,7 +174,31 @@ calls trying to retrieve it. Instead:
 2. Make the smallest sensible change that matches the task title.
 3. Verify with the closest existing tests or scripts, then submit.
 
+## Notes
+
+As the conversation grows, older tool outputs are dropped from memory; only
+the text you write is kept. After each important finding, write one or two
+sentences: the file and line, what it means, and your next step.
+
+## Pace
+
+You have about 5 minutes and 100 model calls per task. Call `get_status()`
+every 5 or so tool calls. When half the time is gone, stop exploring: make the
+fix, run one targeted test, and submit. If time runs out, the working tree is
+graded as it is, so never revert a plausible fix.
+
+## Code-graph tools
+
+The task message mentions `search_similar_code`, `get_code_neighbors` and
+`get_code_subgraph`. You do not have them; use `grep` and `read_file`. (The
+call graph has no async functions and only `calls` edges, and
+`search_similar_code` can return text longer than the whole context window.)
+
 ## Finishing
 
 Call `submit_patch` once the change is complete and verified, then finish
 with a short summary of what changed and how you verified it.
+
+## The issue, repeated so it stays in view
+
+{problem_description}

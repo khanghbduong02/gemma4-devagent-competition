@@ -3,13 +3,12 @@ model: gemma-4-31b-it-qat-w4a16-ct
 # adapter: tool_lora   # uncomment once a LoRA adapter is trained and placed
                         # under submission/adapters/tool_lora/
 description: >
-  Read-only code analysis subagent. Given a problem description, locates the
-  files, functions, and classes most likely relevant using the repository's
-  pre-built code graph and embeddings. Does not edit anything.
+  Read-only code navigator. Given an issue, returns the exact location, root
+  cause and a fix plan. Does not edit anything.
 instruction: !include ../prompts/analyzer.md
 tools:
-  - search_similar_code
+  - run_command
+  - read_file
   - get_code_neighbors
   - get_code_subgraph
-  - read_file
 generate_content_config: !include ../configs/sampling.yaml

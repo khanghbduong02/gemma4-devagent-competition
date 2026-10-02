@@ -20,9 +20,15 @@ from google.adk.apps._configs import EventsCompactionConfig
 from swegemma.config import EvalConfig, build_submission_limits
 from swegemma.evaluate import Evaluator
 
-RUN_TAG = 'iter4'
+RUN_TAG = 'iter5'
 N_TASKS = 10
-ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588']
+# Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
+ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']
+# Test dependencies missing from the LOCAL wheel data (see check_test_deps.py). The
+# hosts confirmed the hidden tasks all pass with their gold patches, so this is a
+# local-only gap; tasks that mention them cannot be graded here, so the fill-in
+# tasks skip them. (Lower bound: existing tests may import them too.)
+ENV_BLOCKED = ['inline_snapshot', 'httpbin']
 
 DETAILS_DIR = WORKING_DIR / f'eval_details_{RUN_TAG}'
 DETAILS_DIR.mkdir(parents=True, exist_ok=True)
@@ -51,9 +57,15 @@ def pick_tasks(all_tasks, n, always):
     chosen = [by_id[i] for i in always if i in by_id]
     seen = {t.instance_id for t in chosen}
     by_repo = defaultdict(list)
+    skipped = 0
     for t in all_tasks:
-        if t.instance_id not in seen:
-            by_repo[t.repo].append(t)
+        if t.instance_id in seen:
+            continue
+        if any(m in (getattr(t, 'test_patch', '') or '') for m in ENV_BLOCKED):
+            skipped += 1
+            continue
+        by_repo[t.repo].append(t)
+    print(f'Skipped {skipped} env-blocked tasks when filling the sample')
     for group in zip_longest(*by_repo.values()):
         for t in group:
             if t is not None and len(chosen) < n:

@@ -169,6 +169,21 @@ The analyzer made 8-15 calls despite the 6-call cap and delegated in only 7/10.
 - Resolved tasks (15589, 4077) were found with grep/read_file, not the graph
   tools.
 
+## Dataset and environment facts (check_test_deps.py)
+
+- 129 tasks: fastapi 67, rich 48, requests 13, httpx 1.
+- `inline_snapshot`, `httpbin`, `pytest_httpbin` are NOT in either wheel
+  directory. Hidden tests mention inline_snapshot in 18 fastapi tasks and
+  httpbin in 8 of 13 requests tasks (26/129 = 20%, a lower bound because
+  existing tests can import them too). Confirmed at runtime by
+  `ModuleNotFoundError: inline_snapshot` in 14962/15030.
+- Probably unsolvable in the real scoring environment too if it uses the same
+  data; unverified. Local score should exclude them.
+- Pygments in the data is 2.21.0, which likely explains the rich_4070
+  `IPython` vs `Python` lexer failures.
+- LoRA data is scarce: 129 tasks total, only ~100 gradable, and a 2/10 resolve
+  rate gives few positive trajectories. A hold-out set must come out of that.
+
 ## Iteration 4 plan
 
 - `system.md`: malformed-call rule (one retry, then run_command heredoc),
@@ -180,7 +195,9 @@ The analyzer made 8-15 calls despite the 6-call cap and delegated in only 7/10.
   accepts. If one works, put it in analyzer.md. If none works, consider removing
   the analyzer from `agent.yaml`.
 - `diagnose_traces.py` now reports MALFORMED calls and EMPTY search results.
-- RUN_TAG is `iter4`.
+- RUN_TAG is `iter4`. The eval cell keeps the 5 gradable iter3 tasks
+  (15661, 15588, 15589, httpx_3672, rich_4077) for comparison and fills the
+  other 5 with env-clean tasks.
 
 
 - Run `check_test_deps.py` (free) to see if inline_snapshot/httpbin wheels are
@@ -191,3 +208,19 @@ The analyzer made 8-15 calls despite the 6-call cap and delegated in only 7/10.
 - Later: LoRA data. Check task count per repo (printed by the check cell).
 
 Result: _(fill in after the next run)_
+
+
+## Iteration 5: changes from the competitor review (see docs/competitor_review.md)
+
+- `sampling.yaml`: thinking OFF (`include_thoughts: false`), `top_k: 40`, 8192 output tokens.
+- `eval_config.yaml` (new, replaces whatever we had): 120 s per command, 5 min, 100 turns, 100 tool calls.
+- `code_analyzer.yaml`: adds `run_command`, removes `search_similar_code`.
+- `analyzer.md` v5: 8-call cap, grep-first, fixed answer format, issue repeated at the end.
+- `system.md`: tail-first test output, notes for compaction, pace section, graph tools not used, issue repeated.
+- `diagnose_traces.py` projects the full-run hours; `verify_prompts.py` prints harness versions.
+- Corrections: env-blocked tasks are local-only gaps; the empty search results are not a regression
+  (the tool only matches existing node names); `probe_search_tool.py` removed.
+- Open: compaction_interval is 5 in HARNESS_README but 15 in the hosts' starter notebook; we use 5.
+- Unverified: `{problem_description}` inside the analyzer instruction (the walkthrough does the same).
+
+Result: _(fill in after the iteration 5 run)_

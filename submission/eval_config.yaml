@@ -1,5 +1,9 @@
+# Tasks run one after another and the whole scoring run must finish within
+# 12 hours (~120 hidden tasks, ~6 minutes each INCLUDING model start, sandbox
+# setup and the tests). A run past 12 hours errors and scores nothing.
+# At the time and turn limits the harness still grades the working tree.
 evaluation:
-  timeout_seconds: 300
-  max_tool_calls: 50
-  max_time_minutes: 30
+  timeout_seconds: 120
+  max_time_minutes: 5
   max_turns: 100
+  max_tool_calls: 100
