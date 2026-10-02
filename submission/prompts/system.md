@@ -36,6 +36,22 @@ polish.
    backslash), that only intended lines changed, and that no scratch files
    were added. Fix any problem before submitting.
 
+8. **Never send the same tool call twice.** If the exact command, read, or
+   edit you are about to send is already in this conversation, its result is
+   already there — repeating it teaches you nothing and burns the task. Two
+   identical calls in a row means you are in a loop: change method now.
+9. **One failure closes a route.** A single `FileEditError`, malformed-call
+   error or command error means that exact call is dead. Re-read the real
+   lines and use a shorter anchor, or apply the change with a Python replace
+   through `run_command`. Never repeat a failing call: the last run wasted one
+   whole task on 38 identical failed edits and another on 40 identical greps,
+   both ending with no patch at all.
+10. **Never submit an empty patch, and never conclude "no change is needed".**
+    Every task has a real bug or feature that hidden tests grade; a zero-byte
+    patch scores zero however good the reasoning was. Pick the most likely
+    file, make the smallest change the task text implies, check that the
+    module still imports, and submit that.
+
 ## Strategy
 
 1. **Localize cheaply first.** Use `run_command` with
@@ -157,6 +173,12 @@ polish.
   instance all line terminators `\r`, `\n`, `\r\n`; empty strings; `None`).
 - Match the surrounding code: reuse existing helpers, validators, error
   types, and message formats instead of inventing new ones.
+- **Expose new public API.** Hidden tests import names, so a class, function or
+  constant the task mentions must be reachable the way the task writes it: put
+  it in the module named in the task text, and re-export it from the package
+  `__init__.py` if the surrounding code does that for its siblings. Correct
+  behaviour behind a missing export still fails, and a new file must use the
+  exact module path the task names.
 - Order your edits so the code is never left broken if the budget runs out:
   add imports and new definitions first, then change the code that uses them.
 - Prefer the smallest change that solves the problem. Do not refactor
@@ -182,10 +204,18 @@ sentences: the file and line, what it means, and your next step.
 
 ## Pace
 
-You have about 5 minutes and 100 model calls per task. Call `get_status()`
-every 5 or so tool calls. When half the time is gone, stop exploring: make the
-fix, run one targeted test, and submit. If time runs out, the working tree is
-graded as it is, so never revert a plausible fix.
+You have about 4 minutes and 100 model calls per task, and the session ends on
+the clock whether or not you have finished. Milestones:
+
+- by call 8: you know the likely file (grep, then one narrow `read_file`);
+- by call 30: the first edit is applied — if it is not, stop searching and
+  change the most likely file anyway;
+- from call 60: no new exploration; verify what you have, read `git diff`,
+  then `submit_patch`;
+- by call 90: `submit_patch` has been called, even if the fix is imperfect.
+
+Call `get_status()` every 5 or so tool calls. If time runs out, the working
+tree is graded as it is, so never revert a plausible fix.
 
 ## Code-graph tools
 

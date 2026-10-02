@@ -4,10 +4,12 @@ top_k: 40
 # 32768-token window minus max_output_tokens is all the prompt may use; a longer
 # prompt is a hard error that discards the patch. 8192 leaves ~24k for input.
 max_output_tokens: 8192
-# Thinking OFF: every scoring public notebook (0.06-0.12) runs without it, and
-# with thinking on the model's thoughts are lost between tool calls (ADK sends
-# reasoning_content, vLLM reads reasoning), so it re-derives its reasoning every
-# step. include_thoughts: false wins over thinking_budget.
+# Thinking ON again in iteration 6. With `include_thoughts: false` the model
+# had nothing to generate between tool calls and degenerated into repeating the
+# identical call: iteration 5 had 355 of 656 calls (54%) byte-identical, one
+# task issued the same grep ~40 times at ~1 s each and another retried one
+# failing edit 38 times. Iterations 0-4 ran thinking on and had no storms.
+# include_thoughts: false wins over thinking_budget, so this flag is the switch.
 thinking_config:
   thinking_budget: 4096
-  include_thoughts: false
+  include_thoughts: true

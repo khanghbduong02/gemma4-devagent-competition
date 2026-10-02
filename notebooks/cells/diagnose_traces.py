@@ -22,7 +22,8 @@ def trunc(x, n=200):
 
 print("=" * 90)
 print(f"{'task':<18}{'steps':>6}{'calls':>7}{'edit_fail':>10}{'cmd_err':>8}"
-      f"{'dup_calls':>10}{'git_reset':>10}{'submitted':>10}{'tokens':>10}")
+      f"{'dup_calls':>10}{'repeat_run':>11}{'edits':>7}{'git_reset':>10}"
+      f"{'submitted':>10}{'tokens':>10}")
 
 for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     t = json.load(open(path))
@@ -30,6 +31,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     calls = Counter()
     edit_fail = cmd_err = git_reset = 0
     sigs = Counter()
+    seq = []
     submitted = False
     failed_previews = []
     malformed = empty_search = 0
@@ -38,7 +40,9 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
             name = tc.get("function_name") or tc.get("name")
             args = tc.get("arguments") or tc.get("args")
             calls[name] += 1
-            sigs[(name, json.dumps(args, sort_keys=True, default=str))] += 1
+            sig = (name, json.dumps(args, sort_keys=True, default=str))
+            sigs[sig] += 1
+            seq.append(sig)
             if name == "submit_patch":
                 submitted = True
             cmd = json.dumps(args, default=str)
@@ -60,11 +64,30 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
             if "CommandError" in blob:
                 cmd_err += blob.count("CommandError")
     dup = sum(v - 1 for v in sigs.values() if v > 1)
+    # Longest run of the SAME call back to back: iteration 5's failure shape was
+    # a verbatim repeat storm (40 identical greps, 38 identical failed edits),
+    # so the streak matters more than the total duplicate count.
+    run = best_run = 0
+    best_sig = None
+    for i, sig in enumerate(seq):
+        run = run + 1 if i and sig == seq[i - 1] else 1
+        if run > best_run:
+            best_run, best_sig = run, sig
+    edits = calls.get("edit_file", 0) + calls.get("write_file", 0)
+    top_sig, top_n = sigs.most_common(1)[0] if sigs else ((None, None), 0)
     fm = t.get("final_metrics", {})
     name = os.path.basename(path).replace("trace_", "").replace(".json", "")
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
-          f"{dup:>10}{git_reset:>10}{str(submitted):>10}{fm.get('total_tokens', 0):>10}")
+          f"{dup:>10}{best_run:>11}{edits:>7}{git_reset:>10}{str(submitted):>10}"
+          f"{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
+    if best_run > 2 and best_sig:
+        print(f"   REPEAT STORM: {best_run} x the same call -> "
+              f"{trunc(best_sig[0] + ' ' + best_sig[1], 150)}")
+    if top_n > 2 and top_sig[0]:
+        print(f"   most repeated call: {top_n} x {trunc(top_sig[0] + ' ' + top_sig[1], 150)}")
+    if edits == 0:
+        print("   NO EDIT ATTEMPTED -> empty patch unless run_command wrote the fix")
     print("   analyzer prompt loaded ([analyzer v5] seen in trace):", "[analyzer v5]" in json.dumps(t, default=str))
     print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
     for pv in failed_previews[:4]:
@@ -97,6 +120,15 @@ if details_dir and details_dir.exists():
     proj_h = (mean_s + 60) * 120 / 3600
     print(f"Mean agent time {mean_s:.0f}s, slowest {worst_s:.0f}s -> projected full run "
           f"~{proj_h:.1f} h for 120 tasks (limit 12 h; local GPU may differ from 4x L4)")
+    timeouts = sum(1 for r in rows if "timeout" in (r.get("error_message") or "").lower())
+    empties = sum(1 for r in rows if not (r.get("patch") or "").strip())
+    print(f"Timeouts: {timeouts}/{len(rows)} | empty patches: {empties}/{len(rows)}")
+    try:  # set by the eval cell; shows the worst case the shipped cap allows
+        cap = float(max_time_minutes) * 60  # noqa: F821
+        print(f"Worst case at the {max_time_minutes:g}-min cap: "  # noqa: F821
+              f"({cap:.0f} + 60) * 120 / 3600 = {(cap + 60) * 120 / 3600:.1f} h")
+    except NameError:
+        pass
     for r in rows:
         if not r["resolved"]:
             print("\n" + "-" * 90)
