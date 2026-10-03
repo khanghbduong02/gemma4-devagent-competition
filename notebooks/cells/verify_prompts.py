@@ -50,28 +50,35 @@ system_flat = flat("prompts/system.md")
 analyzer_flat = flat("prompts/analyzer.md")
 
 assert "## Hard rules (read first)" in system_flat, "system.md is the OLD version"
-assert "## Pace" in system_flat and "{problem_description}" in system_flat, "system.md is not the iteration-6 version"
+assert "## Pace" in system_flat and "{problem_description}" in system_flat, "system.md is not the iteration-6+ version"
 assert "mandatory input parameters" in system_flat, "system.md lacks the malformed-call rule"
 assert "Never send the same tool call twice" in system_flat, "system.md lacks the loop-breaker rule"
 assert "Never submit an empty patch" in system_flat, "system.md lacks the empty-patch rule"
+assert "Never rewrite or regenerate a tracked file" in system_flat, "system.md lacks the no-rewrite rule"
+assert "about 20 calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+assert "by call 6" in system_flat, "system.md lacks the first-edit-by-call-6 milestone"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
 
 sampling = load_yaml("configs/sampling.yaml")
 assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
-assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must be ON in iteration 6"
+assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
 
 ev = load_yaml("eval_config.yaml")["evaluation"]
 # (cap + 60 s setup/verify) * 120 tasks must stay well under the 12 h limit
 assert ev["max_time_minutes"] <= 4, f"per-task time cap too high for a 12h run: {ev}"
+# The harness warns near these caps; at 100 they never fire inside 4 minutes.
+assert ev["max_tool_calls"] <= 30 and ev["max_turns"] <= 30, f"caps too large to warn in time: {ev}"
 
 root_cfg = load_yaml("agent.yaml")
 assert root_cfg["instruction"].lstrip().startswith("You are an autonomous software engineering agent"), (
     "agent.yaml instruction did not resolve to prompts/system.md"
 )
 assert root_cfg["generate_content_config"] == sampling, "agent.yaml sampling include did not resolve"
+# Iteration 7 removed the code_analyzer AgentTool: 0/10 traces called it in
+# iterations 5 and 6 while it cost schema tokens on every request.
 delegates = [t["agent_tool"]["config_path"] for t in root_cfg["tools"] if isinstance(t, dict)]
-assert delegates == ["sub_agents/code_analyzer.yaml"], f"unexpected delegations: {delegates}"
+assert delegates == [], f"iteration 7 ships no sub-agent; found {delegates}"
 
 analyzer_cfg = load_yaml("sub_agents/code_analyzer.yaml")
 assert "run_command" in analyzer_cfg["tools"], "analyzer needs run_command for grep"
@@ -79,7 +86,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: iteration-6 prompts and configs are in place, all !include tags resolved")
+print("OK: iteration-7 prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

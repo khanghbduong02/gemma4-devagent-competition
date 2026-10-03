@@ -20,7 +20,7 @@ from google.adk.apps._configs import EventsCompactionConfig
 from swegemma.config import EvalConfig, build_submission_limits
 from swegemma.evaluate import Evaluator
 
-RUN_TAG = 'iter6'
+RUN_TAG = 'iter7'
 N_TASKS = 10
 # Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
 ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']

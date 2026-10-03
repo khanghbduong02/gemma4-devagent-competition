@@ -81,18 +81,38 @@ Notebook with the competition's wheelhouse dataset and model instance
 attached (air-gapped, `nvidiaL4` accelerator, Python 3.12.13). This cannot
 be replicated locally on Windows.
 
-Use `notebooks/` — a fork of the official
+Use `notebooks/gemma-4-developer-agent-khang-duong.ipynb` — a fork of the
+official
 [Getting Started notebook](https://www.kaggle.com/code/ryanholbrook/getting-started-gemma-4-developer-agent)
-that clones this repo and points `AGENT_DIR` at `submission/`, instead of
-using the notebook's built-in `sample_submission` copy.
+whose copy cell unpacks the `bokhangnghunh/gemma4-devagent-submission`
+dataset into `/kaggle/working/submission`, instead of using the notebook's
+built-in `sample_submission` copy. That dataset *is* `submission/` here, so
+the run only sees what was uploaded — see step 5.
 
 **Notebook setup checklist:**
 - Attach: competition data, `gemma-4-developer-agent-wheelhouse` dataset, the Gemma 4 model instance
 - Add a `GITHUB_TOKEN` Kaggle Secret if this repo is private
-- Clone this repo and set `AGENT_DIR = REPO_DIR / 'submission'`
+- Set `AGENT_DIR = Path('/kaggle/working/submission')` (the copy cell puts
+  the dataset there)
 - **Do not** run the leftover `sample_submission` copy/overwrite cell from
   the original starter notebook — it will overwrite `AGENT_DIR` and crash.
   Delete or skip that cell entirely.
+- After editing a file in `notebooks/cells/`, re-paste it into the notebook
+  cell named in its header, then Save & Run All.
+
+### 5. Upload the submission dataset (only when `submission/` changes)
+
+The notebook reads the agent from the `bokhangnghunh/gemma4-devagent-submission`
+dataset, so prompt or config edits do nothing until a new dataset version is
+uploaded. Use exactly this form; `--dir-mode zip` is required:
+
+```bash
+kaggle datasets version -p submission --dir-mode zip -m "iteration 6: thinking on, loop-breaker rules, 4-min cap"
+```
+
+The message names the iteration and its headline changes, the same shape as the
+commit subject. `verify_prompts.py` asserts the new markers, so a stale version
+fails at the verification cell instead of silently re-running the old prompts.
 
 ## What's versioned vs. not
 

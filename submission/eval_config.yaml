@@ -5,8 +5,12 @@
 # packaging. At 5 minutes the same arithmetic is already 12.0 h, and iteration
 # 5 hit the cap on 6 of 10 tasks, so 4 is the largest safe cap.
 # At the time and turn limits the harness still grades the working tree.
+# max_turns / max_tool_calls were 100, but iterations 5-6 used only 6-99 and 6-28
+# calls per task, so the harness `budget_warning` never fired inside the
+# 4-minute clock. 30 is near the real ceiling (about 20 decisive calls at ~13 s
+# each) and makes the warning arrive while there is still time to submit.
 evaluation:
   timeout_seconds: 120
   max_time_minutes: 4
-  max_turns: 100
-  max_tool_calls: 100
+  max_turns: 30
+  max_tool_calls: 30

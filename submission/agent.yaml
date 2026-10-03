@@ -3,6 +3,10 @@ model: gemma-4-31b-it-qat-w4a16-ct
 # adapter: main_lora   # uncomment once a LoRA adapter is trained and placed
                         # under submission/adapters/main_lora/
 instruction: !include prompts/system.md
+# The `code_analyzer` AgentTool was removed in iteration 7: it was declared but
+# never called in iterations 5 and 6 (0/10 traces each), so it only cost tool
+# schema tokens on every request. sub_agents/code_analyzer.yaml is kept on disk
+# for a later iteration; re-add the agent_tool block to re-enable it.
 tools:
   - run_command
   - read_file
@@ -10,7 +14,4 @@ tools:
   - write_file
   - get_status
   - submit_patch
-  - agent_tool:
-      config_path: sub_agents/code_analyzer.yaml
-      skip_summarization: true
 generate_content_config: !include configs/sampling.yaml

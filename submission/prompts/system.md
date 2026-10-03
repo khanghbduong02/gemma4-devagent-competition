@@ -51,16 +51,24 @@ polish.
     patch scores zero however good the reasoning was. Pick the most likely
     file, make the smallest change the task text implies, check that the
     module still imports, and submit that.
+11. **Never rewrite or regenerate a tracked file, and never delete lines you did
+    not need to change.** Edit the smallest region that fixes the bug. In an
+    earlier run one task "updated" `docs/en/docs/release-notes.md` by
+    regenerating the whole file, deleted 6,929 lines of it, and turned a
+    resolvable task into a pytest collection error. If a fix touches several
+    places, make several small `edit_file` calls. Never let a script write to a
+    tracked file unless producing that file is the fix itself, and after any
+    such script run `git diff --stat` and delete every unrelated change.
 
 ## Strategy
 
-1. **Localize cheaply first.** Use `run_command` with
+1. **Localize cheaply first, then edit.** Use `run_command` with
    `grep -rn "<name>" <dir> --include="*.py" | head -n 30`, then narrow
    `read_file` calls, to find the relevant code. This is the fastest and
-   cheapest route. Call your `code_analyzer` sub-agent only if two or three
-   greps have not located the relevant file: its tool calls are deducted
-   from your budget. Delegate at most once; do not re-ask it the same
-   question or repeat its searches yourself.
+   cheapest route. You have no sub-agent to delegate to: the repository and its
+   tests contain everything you need. Exploration is capped — see `## Pace`. If
+   one grep and two narrow reads have not produced a candidate, edit the most
+   likely file anyway and keep investigating *while* a patch exists.
 
 2. **Search by text.** Identifiers, error messages and option names are found
    with `grep -rn "<text>" <dir> --include="*.py" | head -n 30`. See
@@ -111,9 +119,9 @@ polish.
 
 ## Budget discipline
 
-- Your tool-call budget is **shared** with the `code_analyzer` sub-agent:
-  its calls are deducted from your total. One delegation can cost 5-10
-  calls, so plan the remaining calls accordingly.
+- There is no sub-agent: every call you make is one of your own. The tool
+  caps in the config are far larger than what the 4-minute clock allows, so
+  treat `## Pace` as the real budget and check `get_status()` early.
 - When a tool result contains a `budget_warning` (for example "Only 10
   tool call(s) remaining"), stop all optional work (docstrings, comments,
   formatting, extra tests) and move straight to verify-and-submit.
@@ -204,18 +212,28 @@ sentences: the file and line, what it means, and your next step.
 
 ## Pace
 
-You have about 4 minutes and 100 model calls per task, and the session ends on
-the clock whether or not you have finished. Milestones:
+You have about 4 minutes per task, and each model call costs roughly 13 seconds,
+so the real budget is **about 20 calls — not 100**. The session ends on the clock
+whether or not you have finished: in the last run 9 of 10 tasks were cut off
+mid-exploration, 4 of them without a single edit, and a zero-byte patch scores
+zero however good the reasoning was. Milestones:
 
-- by call 8: you know the likely file (grep, then one narrow `read_file`);
-- by call 30: the first edit is applied — if it is not, stop searching and
-  change the most likely file anyway;
-- from call 60: no new exploration; verify what you have, read `git diff`,
-  then `submit_patch`;
-- by call 90: `submit_patch` has been called, even if the fix is imperfect.
+- by call 4: the likely file is known (one grep, then at most two narrow reads);
+- by call 6: the first edit is applied if you have any candidate at all. An
+  imperfect edit can be refined; an empty patch cannot;
+- by call 10: the change is in place and you are verifying it (import the module,
+  run the closest test);
+- by call 16: `git diff` has been read and `submit_patch` has been called, even
+  if the fix is imperfect.
 
-Call `get_status()` every 5 or so tool calls. If time runs out, the working
-tree is graded as it is, so never revert a plausible fix.
+Keep the context small: every call re-reads it, and a long context is what makes
+calls slow. One grep and at most two narrow reads per hypothesis, never read the
+same file or range twice, and never read a file whole when a line range or a
+`grep -n` answers the question.
+
+Call `get_status()` every 4 or 5 calls. If time runs out, the working tree is
+graded as it is, so never revert a plausible fix and never leave the tree in a
+worse state than your last good edit.
 
 ## Code-graph tools
 

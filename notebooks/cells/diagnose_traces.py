@@ -20,6 +20,19 @@ def trunc(x, n=200):
     return s if len(s) <= n else s[:n] + f"... [+{len(s) - n}]"
 
 
+def patch_line_counts(patch):
+    """Added / removed line counts, ignoring the +++ and --- file headers."""
+    added = removed = 0
+    for ln in (patch or "").splitlines():
+        if ln.startswith("+++") or ln.startswith("---"):
+            continue
+        if ln.startswith("+"):
+            added += 1
+        elif ln.startswith("-"):
+            removed += 1
+    return added, removed
+
+
 print("=" * 90)
 print(f"{'task':<18}{'steps':>6}{'calls':>7}{'edit_fail':>10}{'cmd_err':>8}"
       f"{'dup_calls':>10}{'repeat_run':>11}{'edits':>7}{'git_reset':>10}"
@@ -109,9 +122,21 @@ if details_dir and details_dir.exists():
     rows = [json.loads(p.read_text()) for p in sorted(details_dir.glob("*.json"))]
     print(f"\nOutcome per task ({details_dir.name})")
     for r in rows:
+        calls = r["tool_calls"]
+        # ~13 s per model call is the real constraint in iterations 6-7: the
+        # 4-minute cap allows about 18 decisive calls, so s/call decides how
+        # much of the task the agent can see.
+        spc = r["duration_seconds"] / calls if calls else 0.0
+        added, removed = patch_line_counts(r.get("patch"))
+        flags = ""
+        if removed > 40:
+            flags += "  <-- WHOLE-FILE REWRITE?"
+        if "Failed to apply test_patch" in (r.get("error_message") or ""):
+            flags += "  <-- HARNESS-BLOCKED (test_patch)"
         print(f"  {r['id']:<22} resolved={r['resolved']!s:<6} exit={r['exit_code']!s:<4} "
-              f"calls={r['tool_calls']!s:<4} patch_chars={len(r['patch']):<6} "
-              f"{r['duration_seconds']:.0f}s {r['error_message'][:80]}")
+              f"calls={calls!s:<4} {spc:>4.1f}s/call patch_chars={len(r['patch']):<7} "
+              f"+{added}/-{removed:<5} {r['duration_seconds']:.0f}s "
+              f"{r['error_message'][:60]}{flags}")
     print(f"\nResolved {sum(r['resolved'] for r in rows)}/{len(rows)}")
     mean_s = sum(r["duration_seconds"] for r in rows) / len(rows)
     worst_s = max(r["duration_seconds"] for r in rows)
@@ -122,7 +147,18 @@ if details_dir and details_dir.exists():
           f"~{proj_h:.1f} h for 120 tasks (limit 12 h; local GPU may differ from 4x L4)")
     timeouts = sum(1 for r in rows if "timeout" in (r.get("error_message") or "").lower())
     empties = sum(1 for r in rows if not (r.get("patch") or "").strip())
-    print(f"Timeouts: {timeouts}/{len(rows)} | empty patches: {empties}/{len(rows)}")
+    empty_timeouts = sum(1 for r in rows if "timeout" in (r.get("error_message") or "").lower()
+                         and not (r.get("patch") or "").strip())
+    rewrites = sum(1 for r in rows if patch_line_counts(r.get("patch"))[1] > 40)
+    blocked = sum(1 for r in rows
+                  if "Failed to apply test_patch" in (r.get("error_message") or ""))
+    total_calls = sum(r["tool_calls"] for r in rows)
+    print(f"Timeouts: {timeouts}/{len(rows)} | empty patches: {empties}/{len(rows)} "
+          f"(all of them timeouts: {empty_timeouts}) | patches deleting >40 lines: {rewrites} "
+          f"| harness-blocked test_patch: {blocked}")
+    if total_calls:
+        print(f"Mean {mean_s / total_calls * len(rows):.1f}s per model call "
+              f"({total_calls} calls in {sum(r['duration_seconds'] for r in rows):.0f}s total)")
     try:  # set by the eval cell; shows the worst case the shipped cap allows
         cap = float(max_time_minutes) * 60  # noqa: F821
         print(f"Worst case at the {max_time_minutes:g}-min cap: "  # noqa: F821

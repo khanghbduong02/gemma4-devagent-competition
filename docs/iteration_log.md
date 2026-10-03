@@ -291,3 +291,85 @@ What to compare with iteration 5: repeat-run column (was 40 and 38), calls per
 task (was 17-99), timeouts (6/10), empty patches (3/10), resolved (0/10), and the
 projected hours. Iteration 6 also changes the cap, so read `repeat_run` for the
 hypothesis and `resolved` for the outcome.
+
+Result (iteration 6, 10 tasks): **0/10 resolved**, but the hypothesis held and the
+run exposed a different bottleneck. `verify_prompts.py` printed
+`OK: iteration-6 prompts and configs are in place`, so the dataset was current
+(`sampling: include_thoughts=True, max_output_tokens=8192`;
+`eval_config: timeout 120 s, cap 4 min, 100 turns, 100 tool calls`).
+
+| Task | Calls | dup | repeat_run | Edits | Patch chars | Why it did not resolve |
+|---|---|---|---|---|---|---|
+| fastapi_15023 | 25 | 3 | 2 | 0 | 0 | 4-min timeout; no edit attempted |
+| fastapi_15280 | 17 | 1 | 1 | 0 | 0 | 4-min timeout; no edit attempted |
+| fastapi_15588 | 26 | 1 | 1 | 7 | 1380 | 4-min timeout; 6 failed / 18 pass (`must be a single line` vs `must not contain newlines`) |
+| fastapi_15589 | 8 | 0 | 1 | 0 | 0 | 4-min timeout after only 8 calls; no edit attempted |
+| fastapi_15661 | 17 | 3 | 1 | 1 | **662,823** | 4-min timeout; rewrote `docs/en/docs/release-notes.md`, deleting 6,929 lines -> collection error |
+| httpx_3672 | 24 | 0 | 1 | 3 | 1251 | 4-min timeout; import error in `tests/test_parsers.py` |
+| requests_7315 | 15 | 1 | 1 | 2 | 1111 | Harness: `test_patch` failed to apply in all 9 strategies -> exit -1 |
+| requests_7427 | 6 | 0 | 1 | 1 | 860 | 4-min timeout after only 6 calls (40 s per call) |
+| rich_4070 | 22 | 0 | 1 | 6 | 3266 | 4-min timeout; no test output shown |
+| rich_4077 | 28 | 0 | 1 | 1 | 1189 | 4-min timeout |
+
+Findings:
+- **The repeat storm is gone.** 188 calls total across the 10 tasks (iteration 5:
+  656), longest back-to-back identical run 2 (was 40 and 38), duplicate calls
+  0-3 per task (was 9-76). Iterations 0-4 ran thinking on with no such loops, so
+  `include_thoughts: true` is confirmed as the cause, not a prompt-adherence fix.
+- **The bottleneck moved to the clock.** 9/10 tasks ended on the 4-minute cap and
+the agents were still exploring when it hit, not stuck: the wall clock allows about
+18 decisive calls at ~13 s each, but `## Pace` told them to expect 100 calls and to
+edit by call 30. Milestone-wise the instruction was unreachable, and the run paid
+for it: 4/10 tasks never made a single edit (3 scored zero-byte patches) and one
+spent 244 s in 6 calls (40 s per call) because its reads were huge.
+- **New destructive mode: whole-file regeneration.** fastapi_15661 produced a
+662,823-character patch by rewriting `docs/en/docs/release-notes.md` from the top
+of the file down, deleting 6,929 lines of history; pytest then failed at
+collection. The old rules banned destructive *git* commands but not destructive
+*writes*.
+- **The analyzer is dead weight.** `[analyzer v5]` is absent from all 10 traces for
+the second run in a row (iteration 3 delegated in 7/10). Its `AgentTool` entry
+still costs schema tokens on every request and offers a sub-agent that would spend
+several of the ~18 available calls invisibly.
+- **A second harness-blocked task.** `requests_7315` is not our failure: the
+harness could not apply its own `test_patch` (`tests/test_adapters.py:1 patch does
+not apply`, then `does not match index`, then `-p0: No such file`), so the task
+reports exit -1 whatever the agent submits. Treat it like the env-blocked tasks
+(`inline_snapshot`, `httpbin`): exclude it from the local metric.
+- Closest to resolving: fastapi_15588 (6 failed / 18 passed, only the message text
+is wrong) and rich_4070/4077, both of which shipped real patches but ran out of
+time before verifying.
+- Budget: mean 245 s, slowest 250 s -> 10.2 h projected for 120 tasks; the shipped
+4-min cap makes the worst case `(240 + 60) * 120 / 3600 = 10.0 h`.
+
+## Iteration 7 plan (fit the fix inside the clock)
+
+Hypothesis: the prompt's call-count milestones were written for a budget that does
+not exist. With ~13 s per model call, a 4-minute task is about 18 calls, so
+"first edit by call 30" means "never edit": 4/10 tasks finished with no edit and
+3 patches were empty. Explaining the real budget and demanding an early, imperfect
+edit should convert exploration into gradable patches.
+
+Changes:
+- `prompts/system.md`: `## Pace` rewritten around "about 20 calls, ~13 s each"
+  with milestones at calls 4 / 6 / 10 / 16; strategy step 1 now caps pre-edit
+  exploration at one grep plus two narrow reads; new hard rule 11 bans rewriting
+  or regenerating a tracked file (the 662,823-character release-notes patch) and
+  bans deleting lines other than the ones being changed.
+- `eval_config.yaml`: `max_turns` / `max_tool_calls` 100 -> 30. The harness warns
+  near the cap; with 100 it never warned (real usage was 6-28 calls). 30 also caps
+  the wall clock spent per task if the model ever runs fast.
+- `agent.yaml`: removes the `code_analyzer` `AgentTool` (0/10 traces called it in
+  iterations 5 and 6). `sub_agents/code_analyzer.yaml` stays on disk for a later
+  iteration that trains or fixes a sub-agent; the root config no longer advertises
+  it.
+- `diagnose_traces.py`: `s/call` column (the new binding constraint), a
+  WHOLE-FILE REWRITE flag for patches that delete more than 40 lines, "timeouts
+  with no edit" next to the empty-patch count, and a note for harness-blocked
+  `test_patch` failures.
+- `verify_prompts.py`: asserts the new pace wording, rule 11, `max_tool_calls <= 30`
+  and that the root config declares no `agent_tool`.
+
+What to compare with iteration 6: `s/call` and calls per task (was 6-28 at 13 s),
+timeouts (9/10), tasks with no edit (4/10), empty patches (3/10), patches over
+40 deleted lines (1, the 662k rewrite), resolved (0/10).
