@@ -57,6 +57,14 @@ assert "Never submit an empty patch" in system_flat, "system.md lacks the empty-
 assert "Never rewrite or regenerate a tracked file" in system_flat, "system.md lacks the no-rewrite rule"
 assert "about 20 calls" in system_flat, "system.md pace is not calibrated to the real call budget"
 assert "by call 6" in system_flat, "system.md lacks the first-edit-by-call-6 milestone"
+# Iteration 8: the failures were decisions at the edit step, so the assertions now
+# pin the rules that fix them (test-file edits, import deletion, wrong target,
+# docs_src examples) and the read cap that keeps calls cheap.
+assert "Never edit test files or runner configuration" in system_flat, "system.md lacks the test-file rule"
+assert "Never delete imports or definitions" in system_flat, "system.md lacks the defer-not-delete rule"
+assert "Fix the object that owns the wrong behavior" in system_flat, "system.md lacks the fix-the-named-object rule"
+assert "Docs tasks edit the example, not the prose" in system_flat, "system.md lacks the docs_src rule"
+assert "third consecutive read-only call" in system_flat, "system.md lacks the read-cap rule"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
 
@@ -86,7 +94,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: iteration-7 prompts and configs are in place, all !include tags resolved")
+print("OK: iteration-8 prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

@@ -373,3 +373,94 @@ Changes:
 What to compare with iteration 6: `s/call` and calls per task (was 6-28 at 13 s),
 timeouts (9/10), tasks with no edit (4/10), empty patches (3/10), patches over
 40 deleted lines (1, the 662k rewrite), resolved (0/10).
+
+Result (iteration 7, 10 tasks): **0/10 resolved**. `verify_prompts.py` printed
+`OK: iteration-7 prompts and configs are in place, all !include tags resolved`, so
+the dataset was current (`sampling: thinking on, max_output_tokens 8192`;
+`eval_config: timeout 120 s, cap 4 min, 30 turns, 30 tool calls`).
+
+| Task | Calls | s/call | Edits | Patch chars | +/- | Why it did not resolve |
+|---|---|---|---|---|---|---|
+| fastapi_15023 | 23 | 10.6 | 0 | 0 | +0/-0 | 4-min timeout; no edit (13 reads, 10 commands) |
+| fastapi_15280 | 29 | 7.3 | 0 | 0 | +0/-0 | hit the 30-call cap; no edit (24 `read_file`) |
+| fastapi_15588 | 14 | 15.1 | 4 | 1396 | +14/-4 | exit 1; 6 failed / 18 pass (`must be a single line` vs `must not contain newlines`) |
+| fastapi_15589 | 17 | 14.4 | 0 | 0 | +0/-0 | 4-min timeout; no edit |
+| fastapi_15661 | 13 | 18.9 | 0 | 0 | +0/-0 | 4-min timeout; no edit |
+| httpx_3672 | 18 | 13.5 | 3 | 1106 | +11/-2 | exit 2; collection `AttributeError: module 'httpx' has no attribute 'Stream'` |
+| requests_7315 | 15 | 15.5 | 2 | 1464 | +10/-4 | exit -1; harness `test_patch` failed to apply in all 9 strategies |
+| requests_7427 | 9 | 27.1 | 1 | 1020 | +9/-4 | exit 1; 7 failed / 209 pass, including tests unrelated to the task |
+| rich_4070 | 22 | 10.3 | 15 | 3632 | +16/-16 | exit 1; `NameError: name 'escape' is not defined` (also `getpass`, `zlib`) after deleting imports; 8 identical malformed `edit_file` calls |
+| rich_4077 | 24 | 10.2 | 1 | 571 | +3/-1 | exit 1; 1 failed `FileProxy.isatty`; the edit went to `rich/console.py` |
+
+Findings:
+- **Rules 8-11 held, but the pace rewrite did not convert exploration into
+  edits.** Longest back-to-back identical call run is 1 everywhere except
+  rich_4070's 8 malformed `edit_file` retries; 0 patches deleted more than 40 lines
+  (iteration 6 shipped one 662,823-character rewrite); 4/10 tasks ended with no
+  edit at all. One of them, fastapi_15280, burned all 30 calls on 24 `read_file`
+  calls without writing a line. The milestones are being read, not obeyed.
+- **New failure mode: deleting instead of deferring.** rich_4070's statement says
+  "reduce Console and RichHandler import time by deferring unused imports" and
+  even lists which imports to defer; the agent deleted eight of them instead, and
+  the patch died with `NameError` (`escape`, `getpass`, `zlib`) at test time.
+- **New failure mode: fixing the caller instead of the owner.** rich_4077 is a
+  one-line `FileProxy.isatty` in `rich/file_proxy.py`; the failing test names
+  `FileProxy`, but the agent edited `rich/console.py` (`Console._is_terminal`) and
+  the test did not move.
+- **Three of the ten are unlearnable hidden interfaces; do not tune against
+  them.** fastapi_15588's hidden test wants `SSE '<field>' must be a single line`
+  and that wording is in neither the statement nor the repository, so the 6-failed
+  near-miss is a guess. fastapi_15280's statement is the 64-character title
+  `Add support for @app.vibe()` and the test wants `FastAPIError("Are you kidding
+  me? Happy April Fool's")`. fastapi_15661's test imports seven names from
+  `scripts/prepare_release.py` while its statement is a title plus an external PR
+  link. A prompt change cannot recover these; the other seven tasks decide the
+  score.
+- **Local scoring is untrustworthy for src-layout repos.** The subprocess sandbox
+  cannot install the workspace (`ensurepip unavailable in sandbox ..., creating
+  venv without pip`) and its fast-path `.pth` adds the repo root, not `src/`, so
+  for `src/httpx` and `src/requests` the tests import the released wheels from
+  `wheels/` (httpx 0.28.1 exports no `Stream`; the snapshot's
+  `src/httpx/__init__.py` does). httpx_3672 and requests_7427 measure that
+  mismatch, and requests_7315's snapshot lacks the `base_commit` object its
+  `test_patch` context needs, so the harness cannot even apply its own patch
+  there. The trustworthy local subset is the 7 fastapi/rich tasks: iteration 7
+  resolved **0/7** of them. The real harness is Docker and may not have the wheel
+  problem; keep reading the 7-task subset until a real submission says otherwise.
+- Closest to resolving: rich_4077 (one file away), rich_4070 (one verb away),
+  fastapi_15588 (one unguessable string away), fastapi_15589 (a four-line fix the
+  agent was still reading when the clock ran out).
+- Budget: mean 235 s, slowest 245 s -> 9.8 h projected for 120 tasks (iteration 6:
+  10.2 h); 12.8 s per model call over 184 calls; 6/10 timeouts (was 9/10).
+
+## Iteration 8 plan (edit or submit)
+
+Hypothesis: the last two runs failed at the edit step, not at localization. Four
+tasks never edited at all; of the six that did, three shipped a patch whose only
+problem was the wrong target (4077: the caller, not the class), the wrong verb
+(4070: delete, not defer) or an unguessable string (15588). If the prompt forces
+an early edit, caps reading, treats "defer" as "move, never delete" and routes the
+fix to the object named in the task text or traceback, the near-misses should
+convert and the empty-patch count should fall.
+
+Changes:
+- `prompts/system.md`: hard rules 12-15 - never edit test files or runner
+  configuration (they are reset before verification anyway); never delete imports
+  or definitions, defer an import by moving it inside the function that uses it;
+  fix the class/function/module that owns the wrong behavior, not its caller; docs
+  tasks edit the `docs_src/...` example, not `docs/en/` prose. `## Pace` gains a
+  structural rule: never make a third consecutive read-only call, and budget at
+  most 4 `read_file` calls per task (`grep -n -B 3 -A 10` windows instead).
+- `eval_phase1.py`: `RUN_TAG='iter8'`; the final line also prints the resolved
+  count for the locally trustworthy 7-task subset (httpx/requests excluded as
+  wheels-shadowed or harness-blocked).
+- `diagnose_traces.py`: first-edit call index, `read_file` count and test-file
+  edit count per trace; `IMPORT LINES DELETED` / `PATCH TOUCHES TEST FILES` flags;
+  summary counts for both.
+- `verify_prompts.py`: asserts for the four new rules and the read cap; success
+  line says iteration 8.
+
+What to compare with iteration 7: tasks with no edit (4/10), empty patches (4/10),
+first-edit call index, `read_file` calls per task (2-24), patches deleting imports
+(1), patches touching tests (1), resolved (0/10 and 0/7), s/call (12.8), timeouts
+(6/10).

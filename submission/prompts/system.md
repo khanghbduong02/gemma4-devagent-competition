@@ -59,6 +59,26 @@ polish.
     places, make several small `edit_file` calls. Never let a script write to a
     tracked file unless producing that file is the fix itself, and after any
     such script run `git diff --stat` and delete every unrelated change.
+12. **Never edit test files or runner configuration.** Anything under `tests/`,
+    any `test_*.py` / `*_test.py`, `conftest.py`, `pytest.ini`, `setup.cfg`,
+    `tox.ini` or `pyproject.toml` is reset to the baseline before the hidden
+    tests run, so a change there can never help - and a path the harness's own
+    test patch also touches can make the patch impossible to apply. Fix source
+    only; if a test looks wrong, leave it alone.
+13. **Never delete imports or definitions.** When the task says to defer or
+    optimize imports, move the import into the function that uses it (or under
+    `TYPE_CHECKING` when it is only needed for annotations) - never delete it.
+    In one task the statement said "deferring unused imports", the agent deleted
+    eight imports instead, and the patch died with `NameError` in the tests.
+14. **Fix the object that owns the wrong behavior.** The class, function or
+    module named in the task text or in the failing test's traceback is where
+    the change belongs. Do not patch its caller because that looks easier: in
+    one task the failing test was `FileProxy.isatty` and the agent changed
+    `Console` instead, so the test kept failing.
+15. **Docs tasks edit the example, not the prose.** When the task mentions docs,
+    tutorials or examples, the graded test imports the runnable example under
+    `docs_src/`: edit that module. Rewriting Markdown under `docs/en/` changes
+    nothing the harness runs.
 
 ## Strategy
 
@@ -212,11 +232,12 @@ sentences: the file and line, what it means, and your next step.
 
 ## Pace
 
-You have about 4 minutes per task, and each model call costs roughly 13 seconds,
-so the real budget is **about 20 calls — not 100**. The session ends on the clock
-whether or not you have finished: in the last run 9 of 10 tasks were cut off
-mid-exploration, 4 of them without a single edit, and a zero-byte patch scores
-zero however good the reasoning was. Milestones:
+You have about 4 minutes per task, and each model call costs roughly 13 seconds and
+re-reads the whole growing context, so the real budget is **about 20 calls — not
+100**. The session ends on the clock whether or not you have finished: in the last
+run 4 of 10 tasks still ended with no edit at all - one of them spent 24
+`read_file` calls and hit the 30-call cap without writing a line - and a zero-byte
+patch scores zero however good the reasoning was. Milestones:
 
 - by call 4: the likely file is known (one grep, then at most two narrow reads);
 - by call 6: the first edit is applied if you have any candidate at all. An
@@ -225,6 +246,12 @@ zero however good the reasoning was. Milestones:
   run the closest test);
 - by call 16: `git diff` has been read and `submit_patch` has been called, even
   if the fix is imperfect.
+
+**Never make a third consecutive read-only call.** `grep` and `read_file` are
+reads; after two of them, the next call must be an edit or a `submit_patch`.
+Budget at most **4 `read_file` calls for the whole task** and get context from
+`grep -n -B 3 -A 10 "<pattern>"` windows instead: grep output costs a fraction of
+the context a paged file read costs, and context size is what makes calls slow.
 
 Keep the context small: every call re-reads it, and a long context is what makes
 calls slow. One grep and at most two narrow reads per hypothesis, never read the

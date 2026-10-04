@@ -20,17 +20,29 @@ def trunc(x, n=200):
     return s if len(s) <= n else s[:n] + f"... [+{len(s) - n}]"
 
 
-def patch_line_counts(patch):
-    """Added / removed line counts, ignoring the +++ and --- file headers."""
-    added = removed = 0
+# Iteration 8 checks: a patch that deletes import lines or touches test files can
+# never help (hard rules 12-13), so both are counted and flagged.
+TEST_PATH_RE = re.compile(r"(^|/)(tests?/)|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$|(^|/)pytest\.ini$")
+
+
+def patch_stats(patch):
+    """Line counts plus the iteration-8 checks: deleted imports, test-file paths."""
+    added = removed = deleted_imports = 0
+    touches_tests = False
     for ln in (patch or "").splitlines():
         if ln.startswith("+++") or ln.startswith("---"):
+            path = ln[4:].strip()
+            if TEST_PATH_RE.search(path):
+                touches_tests = True
             continue
         if ln.startswith("+"):
             added += 1
         elif ln.startswith("-"):
             removed += 1
-    return added, removed
+            body = ln[1:].lstrip()
+            if body.startswith("import ") or body.startswith("from "):
+                deleted_imports += 1
+    return added, removed, deleted_imports, touches_tests
 
 
 print("=" * 90)
@@ -48,16 +60,29 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     submitted = False
     failed_previews = []
     malformed = empty_search = 0
+    first_edit = None
+    read_calls = test_edits = call_no = 0
     for s in steps:
         for tc in s.get("tool_calls") or []:
             name = tc.get("function_name") or tc.get("name")
-            args = tc.get("arguments") or tc.get("args")
+            args = tc.get("arguments") or tc.get("args") or {}
             calls[name] += 1
+            call_no += 1
             sig = (name, json.dumps(args, sort_keys=True, default=str))
             sigs[sig] += 1
             seq.append(sig)
             if name == "submit_patch":
                 submitted = True
+            if name == "read_file":
+                read_calls += 1
+            if name in ("edit_file", "write_file"):
+                if first_edit is None:
+                    first_edit = call_no
+                target = ""
+                if isinstance(args, dict):
+                    target = str(args.get("filepath") or args.get("file_path") or args.get("path") or "")
+                if TEST_PATH_RE.search(target):
+                    test_edits += 1
             cmd = json.dumps(args, default=str)
             if name == "run_command" and any(
                 k in cmd for k in ("git checkout", "git reset", "git stash", "git clean")
@@ -94,6 +119,8 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
           f"{dup:>10}{best_run:>11}{edits:>7}{git_reset:>10}{str(submitted):>10}"
           f"{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
+    print(f"   first edit at call: {first_edit} | read_file calls: {read_calls} "
+          f"| test-file edits: {test_edits}")
     if best_run > 2 and best_sig:
         print(f"   REPEAT STORM: {best_run} x the same call -> "
               f"{trunc(best_sig[0] + ' ' + best_sig[1], 150)}")
@@ -127,10 +154,14 @@ if details_dir and details_dir.exists():
         # 4-minute cap allows about 18 decisive calls, so s/call decides how
         # much of the task the agent can see.
         spc = r["duration_seconds"] / calls if calls else 0.0
-        added, removed = patch_line_counts(r.get("patch"))
+        added, removed, deleted_imports, touches_tests = patch_stats(r.get("patch"))
         flags = ""
         if removed > 40:
             flags += "  <-- WHOLE-FILE REWRITE?"
+        if deleted_imports:
+            flags += f"  <-- {deleted_imports} IMPORT LINES DELETED"
+        if touches_tests:
+            flags += "  <-- PATCH TOUCHES TEST FILES"
         if "Failed to apply test_patch" in (r.get("error_message") or ""):
             flags += "  <-- HARNESS-BLOCKED (test_patch)"
         print(f"  {r['id']:<22} resolved={r['resolved']!s:<6} exit={r['exit_code']!s:<4} "
@@ -149,12 +180,15 @@ if details_dir and details_dir.exists():
     empties = sum(1 for r in rows if not (r.get("patch") or "").strip())
     empty_timeouts = sum(1 for r in rows if "timeout" in (r.get("error_message") or "").lower()
                          and not (r.get("patch") or "").strip())
-    rewrites = sum(1 for r in rows if patch_line_counts(r.get("patch"))[1] > 40)
+    rewrites = sum(1 for r in rows if patch_stats(r.get("patch"))[1] > 40)
     blocked = sum(1 for r in rows
                   if "Failed to apply test_patch" in (r.get("error_message") or ""))
+    deleted_imp = sum(patch_stats(r.get("patch"))[2] for r in rows)
+    test_touch = sum(1 for r in rows if patch_stats(r.get("patch"))[3])
     total_calls = sum(r["tool_calls"] for r in rows)
     print(f"Timeouts: {timeouts}/{len(rows)} | empty patches: {empties}/{len(rows)} "
           f"(all of them timeouts: {empty_timeouts}) | patches deleting >40 lines: {rewrites} "
+          f"| patches deleting imports: {deleted_imp} | patches touching tests: {test_touch} "
           f"| harness-blocked test_patch: {blocked}")
     if total_calls:
         print(f"Mean {mean_s / total_calls * len(rows):.1f}s per model call "

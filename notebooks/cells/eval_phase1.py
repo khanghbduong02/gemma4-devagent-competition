@@ -20,7 +20,7 @@ from google.adk.apps._configs import EventsCompactionConfig
 from swegemma.config import EvalConfig, build_submission_limits
 from swegemma.evaluate import Evaluator
 
-RUN_TAG = 'iter7'
+RUN_TAG = 'iter8'
 N_TASKS = 10
 # Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
 ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']
@@ -164,3 +164,15 @@ display(submission_df)
 
 done = [json.loads(p.read_text()) for p in sorted(DETAILS_DIR.glob('*.json'))]
 print(f"\nResolved {sum(d['resolved'] for d in done)}/{len(done)} tasks in this run ({RUN_TAG})")
+
+# Locally untrustworthy tasks, excluded only from the reported subtotal: the
+# subprocess sandbox cannot install a src-layout workspace (its venv has no pip,
+# and the .pth fast path adds the repo root but not src/), so httpx/requests run
+# against the released wheels in DATA_DIR/wheels, and requests_7315's snapshot
+# also lacks the base_commit object its test_patch context needs. They stay in the
+# sample for run-to-run comparability; read the 7 fastapi/rich tasks for prompt
+# changes and the 10-task line only across runs with the same confounds.
+LOCAL_UNTRUSTED = ['httpx_3672', 'requests_7315', 'requests_7427']
+trusted = [d for d in done if d['id'] not in LOCAL_UNTRUSTED]
+print(f"Locally trustworthy subset ({len(trusted)} tasks, wheels/snapshot confounds "
+      f"excluded): resolved {sum(d['resolved'] for d in trusted)}/{len(trusted)}")
