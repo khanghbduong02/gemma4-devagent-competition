@@ -236,3 +236,30 @@ try:
             break
 except Exception as exc:
     print("\nSandbox probe failed:", exc)
+# Iteration 9 extension: did the eval cell's src-layout fix take? PATCHED means
+# the sandbox venv now prefers the workspace source over the released wheels,
+# so httpx/requests scores from this run can be trusted.
+_report = globals().get("SRC_FIX_REPORT")
+if _report is not None:
+    print("\n[src-fix report]")
+    for _line in _report:
+        print("  ", _line)
+    if not any(str(_l).startswith("PATCHED") for _l in _report):
+        print("   -> no PATCHED line: src-layout tasks are still wheel confounded this run")
+else:
+    print("\n[src-fix report] not available; run the eval cell in this session first")
+
+# Iteration 9 extension: capture the exact build_agent_prompt text so
+# training/export_sft.py can replace its RECONSTRUCTED standard-instructions
+# section with the real wording. The Phase 1 transcript holds it verbatim.
+_logs = sorted(Path(WORKING_DIR).glob("results/logs/*.log"))  # noqa: F821
+if _logs:
+    _txt = _logs[0].read_text(encoding="utf-8", errors="replace")
+    _at = _txt.find("You are evaluating a software engineering task")
+    print(f"\n[prompt capture] from {_logs[0].name} (marker at {_at}):")
+    if _at >= 0:
+        print(_txt[_at:_at + 5000])
+    else:
+        print(_txt[:3500])
+else:
+    print("\n[prompt capture] no results/logs/*.log found")

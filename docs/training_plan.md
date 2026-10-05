@@ -135,3 +135,24 @@ the `adapter:` line commented out, and `package_submission.py` allows 3 GiB.
   adapter deployment cost; then a rank-16 SFT adapter A/B'd on the hold-out; RFT
   from resolving trajectories before GRPO; GRPO only with an external GPU, a
   trustworthy reward, and p >= 0.2 repeatable.
+
+## Status update at iteration 9 (exported, frozen, measured)
+
+- **SFT set built and verified.** `training/export_sft.py` produced 126
+  examples (102 train + 24 hold-out) as system + user + a single assistant
+  turn whose tool calls are the gold patch; every call was replayed against
+  the snapshot (reverse-apply check: 126/126, 0 errors). Three >40k-char
+  patches are skipped by default (`--max-patch-chars` raises the cap).
+- **Hold-out frozen at 24 tasks** (`training/holdout_tasks.json`; regenerate
+  and verify with `training/freeze_holdout.py --check`): 13 fastapi / 8 rich
+  / 2 requests / 1 httpx, env-blocked tasks excluded, flags for the
+  harness-blocked and src-layout tasks.
+- **Gate 1 now has its measurement cell** (`notebooks/cells/measure_adapter_kv.py`):
+  two vLLM starts, KV cache size + `max_model_len` report, sample-adapter
+  no-op check, and a verdict against the 10-30k-token prompts. Not yet run.
+- **Local reward sharpened:** the eval cell patches the sandbox `.pth` writer
+  so src-layout repos import the workspace source instead of the released
+  wheels, once a run prints `[src-fix] PATCHED` for httpx/requests.
+- **Unchanged order:** iterate prompts until the local trusted subset resolves
+  >= 2/10 repeatably; submit once for a hidden number; only then spend GPU
+  time on an adapter.

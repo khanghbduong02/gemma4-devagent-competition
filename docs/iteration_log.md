@@ -555,3 +555,74 @@ What to compare with iteration 8: tasks with no edit (5/10), empty patches
 (5/10), timeouts (8/10), first-edit call index (3/3/4/4/16 for the tasks that
 edited), `read_file` calls (3-14), patches deleting imports (13), import smoke
 tests (new metric, 0 in iteration 8), resolved (0/10 and 0/7), s/call (12.4).
+
+## Iteration 9 extension (requested while iter9 was unrun): SFT export, frozen hold-out, sandbox src-layout fix, Gate-1 cell
+
+Four requested changes landed after the iteration 9 plan edits. Nothing in
+`submission/` changed, so the dataset version and the scored bundle are
+unchanged; **cells 5, 14 and 18 must be re-pasted** (5 and 14 were already
+DIFF for iteration 9; 14 and 18 gained more changes now).
+
+### `training/export_sft.py` + `training/holdout_tasks.json` (new; run locally with Python 3.13)
+- One example per task: system = `prompts/system.md` with
+  `{problem_description}` rendered; user = a `build_agent_prompt`
+  reconstruction (HARNESS_README 5.2; the "0-5" standard instructions are
+  marked RECONSTRUCTED until the diagnose cell captures the real text from
+  `results/logs/*.log`); assistant = one turn whose `tool_calls` are
+  `edit_file`/`write_file` calls built from the gold diff plus a final
+  `submit_patch()`. `submit_patch` takes no arguments (HARNESS_README 6.1), so
+  the patch cannot ride on that call; it rides on the preceding edits.
+- Every emitted call is replayed against the task snapshot before the example
+  is written. A separate reverse-apply check (apply the emitted calls, then
+  un-apply the gold hunks) confirms all 126 examples return exactly to the
+  snapshot: 126 checked, 0 errors.
+- Outputs in `training/data/`: `sft_train.jsonl` (102), `sft_holdout.jsonl`
+  (24), `manifest.json` (input hashes, skipped list, template notes). Three
+  tasks are skipped by the default 40k-char patch cap (`fastapi_14609`,
+  `fastapi_15745`, `rich_3930`); raise `--max-patch-chars` to include them.
+- Hold-out frozen at 24 tasks: the 10 dev-sample tasks + 8 fastapi + 6 rich,
+  picked at evenly spaced indices from the non-env-blocked pool so the picks
+  spread instead of clustering. Regenerate/verify with
+  `python training/freeze_holdout.py --check`. `requests_7315` carries
+  `harness_blocked`; the three src-layout tasks carry `src_layout`.
+- Snapshot finding: snapshot `.git` HEAD differs from the `base_commit` in
+  `tasks.jsonl` for every sampled task, but content checks (15661's new file
+  absent, rich_4070's pre-gold imports, requests_7315's gold lines present)
+  show snapshots are pre-gold, so they are valid as the verification baseline
+  - they are exactly what the agent starts from.
+
+### `eval_phase1.py`: src-layout wheel fix (no longer waiting on the probe output)
+- The probe found its target statically: the competition ships `sandbox/setup.py`,
+  whose `execute_fast_path()` writes `workspace_paths.pth` with the workspace
+  root and its immediate subdirectories, which `site.py` APPENDS after
+  site-packages. A released wheel then shadows the workspace source for
+  src-layout repos (`httpx_3672`, `requests_7315`, `requests_7427`).
+- The eval cell now self-locates the setup script (installed `swegemma` package
+  and the read-only `DATA_DIR/sandbox` copy), rewrites the `write_text()` to
+  also emit executable `import sys; sys.path.insert(...)` .pth lines for the
+  workspace root and package/`src` subdirectories, and prints a `[src-fix]`
+  report. `PATCHED` means this run's httpx/requests numbers are trustworthy
+  for the first time; anything else is spelled out for the next iteration.
+- Verified locally against the shipped `sandbox/setup.py`: the patched file
+  compiles, the generated `.pth` puts workspace then `workspace/src` ahead of
+  site-packages at interpreter startup, and a second run reports
+  `already patched`.
+- Dev-loop measurement fix only; it never touches `submission/` or
+  `submission.zip`.
+
+### `measure_adapter_kv.py` (new cell, Gate 1)
+- Starts vLLM twice (ports 8111/8112; no adapter vs the sample adapter in a
+  copy of the submission), reports the GPU KV cache size from the server log
+  or the `/metrics` `num_gpu_blocks * block_size` fallback, the served
+  `max_model_len`, start time, and whether the sample `lora_B` weights are all
+  zero. Prints a verdict against the 10-30k-token prompt range. Run once
+  before the main vLLM cell; skip it for a scored run.
+
+### `diagnose_traces.py`
+- Prints the `[src-fix]` report and 5000 characters of the first
+  `results/logs/*.log` from the `You are evaluating...` marker, capturing the
+  exact `build_agent_prompt` text for `export_sft.py`.
+
+### Leaderboard submission
+- `docs/leaderboard_submission.md` is the one-submission walkthrough plus the
+  calibration rules for comparing the hidden score with the local 0/10.

@@ -6,3 +6,4 @@ __pycache__/
 submission.zip
 *.zip
 .env
+training/data/

@@ -1,0 +1,145 @@
+{
+  "frozen_at": "iteration 9 (2026-10-04), before any training run",
+  "purpose": "Never train on these tasks. They measure whether a trained adapter (or an RFT/GRPO policy) beats the base bundle on tasks the training data excluded.",
+  "selection_rule": "Keep the 10 iteration 5-9 dev-sample tasks; fill each repo quota (13 fastapi, 8 rich, 2 requests, 1 httpx = 24) from the non-env-blocked pool sorted by instance_id at evenly spaced indices. Regenerate with training/freeze_holdout.py.",
+  "counts": {
+    "Textualize/rich": 8,
+    "encode/httpx": 1,
+    "fastapi/fastapi": 13,
+    "psf/requests": 2,
+    "total": 24
+  },
+  "environment_note": "env-blocked = test_patch needs inline_snapshot/httpbin (not in the local wheelhouse; hidden grading is unaffected); harness_blocked = requests_7315 whose test_patch cannot apply to the shipped snapshot.",
+  "tasks": [
+    {
+      "instance_id": "fastapi_15661",
+      "repo": "fastapi/fastapi",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "fastapi_15588",
+      "repo": "fastapi/fastapi",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "fastapi_15589",
+      "repo": "fastapi/fastapi",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "httpx_3672",
+      "repo": "encode/httpx",
+      "source": "dev sample",
+      "flags": [
+        "src_layout"
+      ]
+    },
+    {
+      "instance_id": "rich_4077",
+      "repo": "Textualize/rich",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "fastapi_15280",
+      "repo": "fastapi/fastapi",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "requests_7427",
+      "repo": "psf/requests",
+      "source": "dev sample",
+      "flags": [
+        "src_layout"
+      ]
+    },
+    {
+      "instance_id": "rich_4070",
+      "repo": "Textualize/rich",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "fastapi_15023",
+      "repo": "fastapi/fastapi",
+      "source": "dev sample"
+    },
+    {
+      "instance_id": "requests_7315",
+      "repo": "psf/requests",
+      "source": "dev sample",
+      "flags": [
+        "harness_blocked",
+        "src_layout"
+      ]
+    },
+    {
+      "instance_id": "fastapi_11194",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_13920",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_14297",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_14371",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_14479",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_14794",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_15785",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "fastapi_9753",
+      "repo": "fastapi/fastapi",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_2725",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_3105",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_3471",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_3676",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_3934",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    },
+    {
+      "instance_id": "rich_4079",
+      "repo": "Textualize/rich",
+      "source": "added at freeze"
+    }
+  ]
+}

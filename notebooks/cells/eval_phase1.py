@@ -20,6 +20,134 @@ from google.adk.apps._configs import EventsCompactionConfig
 from swegemma.config import EvalConfig, build_submission_limits
 from swegemma.evaluate import Evaluator
 
+# ---------------------------------------------------------------------------
+# src-layout fix (iteration 9 extension)
+# ---------------------------------------------------------------------------
+# The subprocess sandbox installs the workspace through sandbox/setup.py's
+# execute_fast_path(), which writes a workspace_paths.pth containing the
+# workspace root and its immediate subdirectories. site.py APPENDS those
+# paths, so they land AFTER site-packages, and a released wheel of the same
+# distribution shadows the workspace source: httpx_3672, requests_7315 and
+# requests_7427 were graded against wheels/httpx-0.28.1 etc. no matter what
+# the agent patched. This helper rewrites that .pth writer so it also emits
+# executable `import sys; sys.path.insert(...)` lines for the workspace root
+# and for immediate subdirectories that are packages or are named src, which
+# puts the workspace ahead of site-packages in every later sandbox python.
+#
+# It self-locates the setup script in the installed swegemma package and also
+# reports the read-only competition copy. Every run prints [src-fix] lines;
+# if none says PATCHED, the httpx/requests scores in this run are still wheel
+# confounded (the diagnose cell prints the same report at the end). This is a
+# development-loop measurement fix only: it never touches the submission and
+# is not part of submission.zip.
+SRC_FIX_REPORT = []
+
+
+def patch_src_layout_shadowing(data_dir=None, search_roots=None, verbose=True):
+    """Put the workspace ahead of site-packages in the subprocess sandbox venv.
+
+    Rewrites the write_text() that produces workspace_paths.pth inside the
+    sandbox setup script (swegemma package copy, or data_dir/sandbox/setup.py),
+    appending executable .pth lines that insert the workspace paths at the
+    front of sys.path. Idempotent; returns the report list.
+    """
+    global SRC_FIX_REPORT
+    import os
+    import re
+    from pathlib import Path
+
+    marker = '_swegemma_src_fix'
+    # Replacement source for:  <lhs>.write_text("\n".join(paths_to_add) + "\n")
+    replacement = (
+        '@INDENT@@LHS@.write_text(\n'
+        '@INDENT@    "\\n".join(paths_to_add) + "\\n"\n'
+        '@INDENT@    + "".join(\n'
+        '@INDENT@        # _swegemma_src_fix: executable .pth lines run at interpreter startup\n'
+        '@INDENT@        f"import sys; sys.path.insert({_i}, {_p!r})\\n"\n'
+        '@INDENT@        for _i, _p in enumerate(\n'
+        '@INDENT@            _p for _p in paths_to_add\n'
+        '@INDENT@            if _p == paths_to_add[0]\n'
+        '@INDENT@            or os.path.basename(_p) == "src"\n'
+        '@INDENT@            or os.path.exists(os.path.join(_p, "__init__.py"))\n'
+        '@INDENT@        )\n'
+        '@INDENT@    )\n'
+        '@INDENT@)'
+    )
+    needle = re.escape('"\\n".join(paths_to_add)')
+    pattern = re.compile(
+        r'(?P<indent>[ \t]*)(?P<lhs>[\w.]+)\.write_text\(\s*' + needle + r'\s*(?:\+\s*"\\n"\s*)?\)'
+    )
+
+    if search_roots is None:
+        roots = []
+        try:
+            import swegemma
+
+            roots.append(Path(swegemma.__file__).resolve().parent)
+        except Exception as exc:  # noqa: BLE001 - report and keep going
+            roots.append(None)
+            swegemma_error = repr(exc)
+        else:
+            swegemma_error = None
+        if data_dir:
+            dd = Path(str(data_dir))
+            if dd.exists():
+                roots.append(dd / 'sandbox' if (dd / 'sandbox').is_dir() else dd)
+    else:
+        roots = [Path(p) for p in search_roots]
+        swegemma_error = None
+
+    report = []
+    if swegemma_error is not None:
+        report.append(f'swegemma import failed: {swegemma_error}')
+    seen = set()
+    for root in roots:
+        if root is None or not root.exists():
+            continue
+        for path in sorted(root.rglob('*.py')):
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                text = path.read_text(encoding='utf-8', errors='replace')
+            except Exception as exc:  # noqa: BLE001
+                report.append(f'unreadable: {path} ({exc})')
+                continue
+            if 'workspace_paths.pth' not in text and 'def execute_fast_path' not in text:
+                continue
+            if marker in text:
+                report.append(f'already patched: {path}')
+                continue
+            new_text, count = pattern.subn(
+                lambda m: replacement.replace('@INDENT@', m.group('indent')).replace('@LHS@', m.group('lhs')),
+                text,
+            )
+            if count == 0:
+                snippet = [ln.strip() for ln in text.splitlines() if 'workspace_paths.pth' in ln or 'write_text' in ln][:3]
+                report.append(f'pattern not found in {path}; relevant lines: {snippet}')
+                continue
+            try:
+                path.write_text(new_text, encoding='utf-8')
+                report.append(f'PATCHED {path} ({count} site)')
+            except Exception as exc:  # noqa: BLE001 - read-only input mounts are expected
+                report.append(f'found but not writable: {path} ({exc})')
+
+    SRC_FIX_REPORT = report
+    if verbose:
+        for line in report:
+            print(f'[src-fix] {line}', flush=True)
+        if not any(line.startswith('PATCHED') for line in report):
+            print(
+                '[src-fix] WARNING: no sandbox setup script was patched - httpx/requests '
+                'grading may still use the released wheels this run',
+                flush=True,
+            )
+    return report
+
+
+patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
+
 RUN_TAG = 'iter9'
 N_TASKS = 10
 # Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
