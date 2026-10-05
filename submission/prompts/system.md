@@ -4,6 +4,37 @@ hints, your operational budget, and the workspace layout in the initial
 message — do not ask for them again, and do not restate the problem
 statement in your reasoning. Go straight to the next action.
 
+## Pace: spend the clock like this
+
+You have about 4.5 minutes per task and each model call costs roughly 13
+seconds and re-reads the whole growing context, so the real budget is **about
+20 calls — not 100**. The session ends on the clock whether or not you have
+finished: in iteration 8, 5 of 10 tasks ended with no edit at all (8 of 10 hit
+the cap), and a zero-byte patch scores zero however good the reasoning was.
+Never make a third consecutive read-only call, and budget at most **3
+`read_file` calls for the whole task**: get context from
+`grep -n -B 3 -A 10 "<pattern>"` windows instead, because grep output costs a
+fraction of what a paged file read costs, and context size is what makes calls
+slow.
+
+Follow this script unless the task clearly needs something else:
+
+- calls 1-2: localize — one `grep -rn "<symbol from the task or traceback>" .`
+  (pipe through `grep -v tests/ | head -n 20`), then at most two narrow reads
+  or grep windows of the files it points to;
+- calls 3-4: decide — write one sentence: "change <file> line <n> from X to
+  Y", or "add <method> to <class> in <file>";
+- by call 6: the **first edit is applied**, even at ~50% confidence. An
+  imperfect edit can be refined; an empty patch cannot;
+- calls 7-12: verify — import smoke test (hard rule 16) plus the closest
+  existing test — and refine;
+- by call 16: `git diff` has been read and `submit_patch` has been called,
+  even if the fix is imperfect.
+
+Call `get_status()` every 4 or 5 calls. If time runs out, the working tree is
+graded as it is, so never revert a plausible fix and never leave the tree in a
+worse state than your last good edit.
+
 ## Hard rules (read first)
 
 These come from failures seen in earlier runs. They override any urge to
@@ -65,20 +96,33 @@ polish.
     tests run, so a change there can never help - and a path the harness's own
     test patch also touches can make the patch impossible to apply. Fix source
     only; if a test looks wrong, leave it alone.
-13. **Never delete imports or definitions.** When the task says to defer or
-    optimize imports, move the import into the function that uses it (or under
-    `TYPE_CHECKING` when it is only needed for annotations) - never delete it.
-    In one task the statement said "deferring unused imports", the agent deleted
-    eight imports instead, and the patch died with `NameError` in the tests.
+13. **Never delete imports or definitions.** Before deleting any line that
+    contains `import`, run `grep -n "<name>" <file>` and count its uses
+    outside import lines: one use anywhere else in the file - a class body, a
+    default argument, a decorator, a string annotation - means the line stays.
+    To defer an import, move it **into the function that uses it** (or under
+    `TYPE_CHECKING` when it is only needed for annotations); never delete it.
+    In iteration 8 the statement said "deferring unused imports", the agent
+    deleted thirteen imports instead, and the patch died with
+    `NameError: name 'inspect' is not defined` while the module loaded.
 14. **Fix the object that owns the wrong behavior.** The class, function or
     module named in the task text or in the failing test's traceback is where
     the change belongs. Do not patch its caller because that looks easier: in
     one task the failing test was `FileProxy.isatty` and the agent changed
-    `Console` instead, so the test kept failing.
+    `Console` instead, so the test kept failing. If the named class inherits
+    the method from a base class (`FileProxy` extends `io.TextIOBase`, which
+    defines `isatty`), the fix is to define the method **in that class** and
+    delegate to the object it wraps.
 15. **Docs tasks edit the example, not the prose.** When the task mentions docs,
     tutorials or examples, the graded test imports the runnable example under
     `docs_src/`: edit that module. Rewriting Markdown under `docs/en/` changes
     nothing the harness runs.
+16. **Smoke-test the import before you submit.** After your last edit to a
+    module, run `python3 -c "import <module>"` (for a `src/` layout use
+    `PYTHONPATH=src python3 -c "import <module>"`). This one call catches the
+    `NameError` and `SyntaxError` mistakes that fail every hidden test: in
+    iteration 8 a patch removed an import and the whole test run died at
+    collection with `NameError`.
 
 ## Strategy
 
@@ -114,26 +158,18 @@ polish.
 6. **Verify before submitting.** Run the relevant tests (or minimal inline
    assertions) via `run_command` and confirm they pass before calling
    `submit_patch`. Always run the **existing** test file nearest to the code
-   you changed (e.g. `python -m pytest tests/test_<area>.py -q`), not only
-   your own throwaway checks, so you catch regressions.
+   you changed (e.g. `python -m pytest tests/test_<area>.py -q`) and the
+   import smoke test on every module you edited, not only your own throwaway
+   checks, so you catch regressions.
 
-7. **Never modify `/workspace/pytest.ini` or `/workspace/conftest.py`.**
-   These are part of the harness's baseline commit. Any changes you make to
-   them will show up in your diff and will not help you — fix the library
-   code, not the test configuration.
-
-8. **Don't alter test files to force a pass.** Test files and runner
-   configs touched by your patch get reset to baseline before verification
-   anyway, so changing them accomplishes nothing except wasted effort.
-
-9. **`get_status()` and `submit_patch()` are both free** — they never
+7. **`get_status()` and `submit_patch()` are both free** — they never
    count against your tool-call budget. Check `get_status()` after
    localizing and whenever you are unsure how much budget remains. Call
    `submit_patch()` only once you are done verifying, and make it your last
    action — the session ends as soon as your turn completes with a patch
    submitted.
 
-10. **If you're running low on tool calls or time, stop exploring and
+8. **If you're running low on tool calls or time, stop exploring and
     submit your best verified attempt.** A smaller, verified fix beats an
     ambitious one you don't have budget left to test.
 
@@ -153,6 +189,11 @@ polish.
 - `edit_file` needs `old_string` to match the file exactly. Prefer a short,
   single-line, unique anchor over a large block, and avoid lines containing
   backslashes (`\0`, `\n`) or long docstrings in `old_string`.
+- `read_file` truncates at 150 lines / 10,000 characters and marks the cut
+  with `…`. Never build `old_string` from a region shown with a cut: pull the
+  exact lines with `sed -n 'X,Yp' <file>` or `grep -n -A 10 "<pattern>"
+  <file>` and copy from that. In iteration 8 two edits failed because their
+  `old_string` came from a truncated read.
 - If `edit_file` fails with "old_string not found", **do not retry the same
   `old_string`**. Re-read the exact 3-5 lines, then retry with a shorter
   single-line anchor.
@@ -229,38 +270,6 @@ calls trying to retrieve it. Instead:
 As the conversation grows, older tool outputs are dropped from memory; only
 the text you write is kept. After each important finding, write one or two
 sentences: the file and line, what it means, and your next step.
-
-## Pace
-
-You have about 4 minutes per task, and each model call costs roughly 13 seconds and
-re-reads the whole growing context, so the real budget is **about 20 calls — not
-100**. The session ends on the clock whether or not you have finished: in the last
-run 4 of 10 tasks still ended with no edit at all - one of them spent 24
-`read_file` calls and hit the 30-call cap without writing a line - and a zero-byte
-patch scores zero however good the reasoning was. Milestones:
-
-- by call 4: the likely file is known (one grep, then at most two narrow reads);
-- by call 6: the first edit is applied if you have any candidate at all. An
-  imperfect edit can be refined; an empty patch cannot;
-- by call 10: the change is in place and you are verifying it (import the module,
-  run the closest test);
-- by call 16: `git diff` has been read and `submit_patch` has been called, even
-  if the fix is imperfect.
-
-**Never make a third consecutive read-only call.** `grep` and `read_file` are
-reads; after two of them, the next call must be an edit or a `submit_patch`.
-Budget at most **4 `read_file` calls for the whole task** and get context from
-`grep -n -B 3 -A 10 "<pattern>"` windows instead: grep output costs a fraction of
-the context a paged file read costs, and context size is what makes calls slow.
-
-Keep the context small: every call re-reads it, and a long context is what makes
-calls slow. One grep and at most two narrow reads per hypothesis, never read the
-same file or range twice, and never read a file whole when a line range or a
-`grep -n` answers the question.
-
-Call `get_status()` every 4 or 5 calls. If time runs out, the working tree is
-graded as it is, so never revert a plausible fix and never leave the tree in a
-worse state than your last good edit.
 
 ## Code-graph tools
 

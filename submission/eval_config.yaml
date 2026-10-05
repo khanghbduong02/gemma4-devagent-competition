@@ -1,9 +1,10 @@
 # Tasks run one after another and the whole scoring run must finish within
 # 12 hours (~120 hidden tasks). A run past 12 hours errors and scores nothing.
-# Worst case with a 4-minute cap: (240 s agent + ~60 s sandbox setup and
-# verification) * 120 tasks = 10.0 h, leaving room for model start and
-# packaging. At 5 minutes the same arithmetic is already 12.0 h, and iteration
-# 5 hit the cap on 6 of 10 tasks, so 4 is the largest safe cap.
+# Worst case with a 4.5-minute cap: (270 s agent + ~60 s sandbox setup and
+# verification) * 120 tasks = 11.0 h, leaving an hour for model start and
+# packaging. The 5-minute cap is already 12.0 h before any overhead, so 4.5 is
+# the ceiling. Iteration 8 hit the cap on 8 of 10 tasks (5 of them with no edit
+# at all), so the extra 30 s is the cheapest call budget available.
 # At the time and turn limits the harness still grades the working tree.
 # max_turns / max_tool_calls were 100, but iterations 5-6 used only 6-99 and 6-28
 # calls per task, so the harness `budget_warning` never fired inside the
@@ -11,6 +12,6 @@
 # each) and makes the warning arrive while there is still time to submit.
 evaluation:
   timeout_seconds: 120
-  max_time_minutes: 4
+  max_time_minutes: 4.5
   max_turns: 30
   max_tool_calls: 30

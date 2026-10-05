@@ -23,6 +23,9 @@ def trunc(x, n=200):
 # Iteration 8 checks: a patch that deletes import lines or touches test files can
 # never help (hard rules 12-13), so both are counted and flagged.
 TEST_PATH_RE = re.compile(r"(^|/)(tests?/)|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$|(^|/)pytest\.ini$")
+# Iteration 9: hard rule 16 asks for one `python3 -c "import <module>"` smoke
+# test after the edits; the count says whether that step happened at all.
+SMOKE_RE = re.compile(r"-c.{0,8}\b(from|import)\b")
 
 
 def patch_stats(patch):
@@ -46,6 +49,7 @@ def patch_stats(patch):
 
 
 print("=" * 90)
+smokes_by_task = {}
 print(f"{'task':<18}{'steps':>6}{'calls':>7}{'edit_fail':>10}{'cmd_err':>8}"
       f"{'dup_calls':>10}{'repeat_run':>11}{'edits':>7}{'git_reset':>10}"
       f"{'submitted':>10}{'tokens':>10}")
@@ -62,6 +66,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     malformed = empty_search = 0
     first_edit = None
     read_calls = test_edits = call_no = 0
+    import_smokes = 0
     for s in steps:
         for tc in s.get("tool_calls") or []:
             name = tc.get("function_name") or tc.get("name")
@@ -84,6 +89,8 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
                 if TEST_PATH_RE.search(target):
                     test_edits += 1
             cmd = json.dumps(args, default=str)
+            if name == "run_command" and SMOKE_RE.search(cmd):
+                import_smokes += 1
             if name == "run_command" and any(
                 k in cmd for k in ("git checkout", "git reset", "git stash", "git clean")
             ):
@@ -115,12 +122,13 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     top_sig, top_n = sigs.most_common(1)[0] if sigs else ((None, None), 0)
     fm = t.get("final_metrics", {})
     name = os.path.basename(path).replace("trace_", "").replace(".json", "")
+    smokes_by_task[name] = import_smokes
     print(f"{name:<18}{len(steps):>6}{sum(calls.values()):>7}{edit_fail:>10}{cmd_err:>8}"
           f"{dup:>10}{best_run:>11}{edits:>7}{git_reset:>10}{str(submitted):>10}"
           f"{fm.get('total_tokens', 0):>10}")
     print("   tool mix:", dict(calls))
     print(f"   first edit at call: {first_edit} | read_file calls: {read_calls} "
-          f"| test-file edits: {test_edits}")
+          f"| test-file edits: {test_edits} | import smoke tests: {import_smokes}")
     if best_run > 2 and best_sig:
         print(f"   REPEAT STORM: {best_run} x the same call -> "
               f"{trunc(best_sig[0] + ' ' + best_sig[1], 150)}")
@@ -164,6 +172,8 @@ if details_dir and details_dir.exists():
             flags += "  <-- PATCH TOUCHES TEST FILES"
         if "Failed to apply test_patch" in (r.get("error_message") or ""):
             flags += "  <-- HARNESS-BLOCKED (test_patch)"
+        if smokes_by_task and (r.get("patch") or "").strip() and not smokes_by_task.get(r["id"]):
+            flags += "  <-- NO IMPORT SMOKE TEST (rule 16)"
         print(f"  {r['id']:<22} resolved={r['resolved']!s:<6} exit={r['exit_code']!s:<4} "
               f"calls={calls!s:<4} {spc:>4.1f}s/call patch_chars={len(r['patch']):<7} "
               f"+{added}/-{removed:<5} {r['duration_seconds']:.0f}s "
@@ -208,3 +218,21 @@ if details_dir and details_dir.exists():
             print(f"--- patch ---\n{r['patch'][:1500] or '(EMPTY PREDICTION)'}")
 else:
     print("No eval_details_* folder found; run the new eval cell first.")
+
+# Iteration 9 probe: the subprocess sandbox grades src-layout repos against the
+# released wheels (its venv has no pip and the workspace .pth lands after
+# site-packages), so httpx/requests scores stay unreadable. Print what the
+# installed sandbox module exposes so the next iteration can patch the path
+# injection instead of guessing at it.
+try:
+    import inspect as _inspect
+    import swegemma.sandbox.subprocess as _sb
+    print("\nSandbox path-injection symbols:",
+          [n for n in dir(_sb) if any(k in n.lower() for k in ("pth", "path", "fast", "site"))])
+    for _fn in ("execute_fast_path", "_write_pth", "write_pth"):
+        if hasattr(_sb, _fn):
+            print(f"--- {_fn} (first 40 lines) ---")
+            print("\n".join(_inspect.getsource(getattr(_sb, _fn)).splitlines()[:40]))
+            break
+except Exception as exc:
+    print("\nSandbox probe failed:", exc)

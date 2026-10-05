@@ -109,3 +109,29 @@ the `adapter:` line commented out, and `package_submission.py` allows 3 GiB.
    or pivot to RFT on resolving trajectories.
 5. **GRPO last:** with an external GPU, a measured reward signal, and a local
    resolve rate of 2/10 or better.
+
+## Status update at iteration 8 (same order, two gates sharpened)
+
+- **Resolve rate is still 0/10** (iterations 5-8; iteration 3 was 2/10). The GRPO
+  trigger - a repeatable >= 2/10 - is unmet, so GRPO stays parked.
+- **The local reward is not yet a trainable signal.** 3 of the 10 sampled tasks
+  are unlearnable hidden interfaces (15588's exact message, 15280's April Fool's
+  string, 15661's seven-name module), and 3 more (httpx_3672, requests_7315,
+  requests_7427) are graded against the released wheels in the subprocess sandbox,
+  so they score 0 however good the src-layout patch is. A reward that is
+  constant-zero on 3 tasks and blind on 3 teaches nothing; iteration 9 ships a
+  sandbox probe towards fixing the src-layout measurement, and that must come
+  before any rollout collection.
+- **Calibrate local vs hidden first.** requests_7315 now carries the exact gold
+  change and still reads "unresolved" locally because of the wheel confound, so a
+  real submission is the only way to learn whether the local 0/10 undersells the
+  hidden score. Use the one-per-day submission before spending GPU time.
+- **Gate 1 is still unmeasured and still blocking.** The shipped
+  `gemma-4-31b-it-qat-w4a16-ct` checkpoint is compressed-tensors W4A16 with no
+  documented peft/QLoRA path; plan on a BF16 base (or a smaller Gemma) for any
+  training, and measure the adapter KV-cache cost (rank-128 slots, KV ~46k ->
+  ~7.6k reported) on the actual vLLM host before training.
+- **Unchanged order:** export the SFT set and freeze the hold-out now; measure
+  adapter deployment cost; then a rank-16 SFT adapter A/B'd on the hold-out; RFT
+  from resolving trajectories before GRPO; GRPO only with an external GPU, a
+  trustworthy reward, and p >= 0.2 repeatable.

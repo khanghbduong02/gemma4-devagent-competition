@@ -65,6 +65,14 @@ assert "Never delete imports or definitions" in system_flat, "system.md lacks th
 assert "Fix the object that owns the wrong behavior" in system_flat, "system.md lacks the fix-the-named-object rule"
 assert "Docs tasks edit the example, not the prose" in system_flat, "system.md lacks the docs_src rule"
 assert "third consecutive read-only call" in system_flat, "system.md lacks the read-cap rule"
+# Iteration 9: the pace block moves above the rules (salience) and the two
+# near-miss killers get a mechanical check (grep before deleting an import,
+# smoke-test the import after editing).
+assert "Pace: spend the clock like this" in system_flat, "system.md pace block is not at the top"
+assert "import smoke test" in system_flat, "system.md lacks the import smoke test"
+assert "count its uses" in system_flat, "system.md rule 13 lacks the grep-the-name check"
+assert "define the method" in system_flat, "system.md rule 14 lacks the inherited-method recipe"
+assert "sed -n 'X,Yp'" in system_flat, "system.md lacks the truncated-read anchor rule"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
 
@@ -73,8 +81,11 @@ assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
 assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
 
 ev = load_yaml("eval_config.yaml")["evaluation"]
-# (cap + 60 s setup/verify) * 120 tasks must stay well under the 12 h limit
-assert ev["max_time_minutes"] <= 4, f"per-task time cap too high for a 12h run: {ev}"
+# (cap + 60 s setup/verify) * 120 tasks must stay well under the 12 h limit.
+# Iteration 9: 4 -> 4.5 min, worst case (270 + 60) * 120 / 3600 = 11.0 h. Exact
+# equality, not <=, so a stale mounted dataset (cap 4) fails loudly here instead
+# of quietly running a shorter clock than the iteration was calibrated for.
+assert ev["max_time_minutes"] == 4.5, f"per-task cap is not the iteration-9 value: {ev}"
 # The harness warns near these caps; at 100 they never fire inside 4 minutes.
 assert ev["max_tool_calls"] <= 30 and ev["max_turns"] <= 30, f"caps too large to warn in time: {ev}"
 
@@ -94,7 +105,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: iteration-8 prompts and configs are in place, all !include tags resolved")
+print("OK: iteration-9 prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

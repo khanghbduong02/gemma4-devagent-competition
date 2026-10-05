@@ -464,3 +464,94 @@ What to compare with iteration 7: tasks with no edit (4/10), empty patches (4/10
 first-edit call index, `read_file` calls per task (2-24), patches deleting imports
 (1), patches touching tests (1), resolved (0/10 and 0/7), s/call (12.8), timeouts
 (6/10).
+
+## Iteration 8 Result (no test edits, defer-not-delete, fix the named object)
+
+`verify_prompts.py` printed `OK: iteration-8 prompts and configs are in place, all
+!include tags resolved`, so the mounted dataset was current (thinking on,
+`max_output_tokens` 8192; `eval_config`: 120 s, cap 4 min, 30 turns, 30 calls).
+Same 10 tasks; **0/10 resolved, 0/7 on the trustworthy subset**.
+
+| Task | Calls | s/call | Edits | Patch chars | +/- | Why it did not resolve |
+|---|---|---|---|---|---|---|
+| fastapi_15023 | 24 | 10.4 | 0 | 0 | +0/-0 | 4-min timeout; no edit (13 `read_file`, 11 commands) |
+| fastapi_15280 | 18 | 13.9 | 0 | 0 | +0/-0 | 4-min timeout; no edit (11 `read_file`) |
+| fastapi_15588 | 16 | 12.9 | 6 | 1356 | +14/-4 | exit 1; 6 failed / 18 pass: `\n` and `\r` are rejected, but the message says `must not contain newlines` and the test wants `must be a single line`; two edits failed on `old_string` copied from a truncated read |
+| fastapi_15589 | 12 | 21.0 | 0 | 0 | +0/-0 | 4-min timeout; had the `processed_keys` culprit at 106 s, wrote a 12.6k-character thought at 208 s, never edited |
+| fastapi_15661 | 16 | 15.7 | 0 | 0 | +0/-0 | 4-min timeout; no edit (8 `read_file`) |
+| httpx_3672 | 25 | 9.7 | 3 | 1841 | +13/-5 | exit 2, collection `module 'httpx' has no attribute 'Stream'` (wheel confound, untrusted) |
+| requests_7315 | 19 | 9.4 | 3 | 522 | +0/-2 | exit 1 (wheel confound): **rule 12 worked** - the agent edited `tests/test_adapters.py`, caught itself at 134 s, ran `git checkout` on it and submitted a clean src-only patch that is the exact gold change |
+| requests_7427 | 14 | 17.4 | 2 | 996 | +7/-4 | exit 1 (wheel confound): correct boundary logic; 7 failed / 209 pass, and the failures are unrelated tests failing against the released wheel |
+| rich_4070 | 25 | 9.8 | 6 | 2804 | +14/-14 | 4-min timeout; **13 import lines deleted** (rule 13 ignored) -> `NameError: name 'inspect' is not defined` while `rich/console.py` loads |
+| rich_4077 | 22 | 11.1 | 0 | 0 | +0/-0 | 4-min timeout; no edit; sent `python3 -c "import io; print(io.TextIOBase().isatty())"` three times and never opened `rich/file_proxy.py` (rule 14 ignored) |
+
+Findings:
+- **Rule 12 is the first rule to change behavior.** 0 patches touch test files
+  (iteration 7: 1) and requests_7315 self-corrected mid-task, which un-blocks the
+  one task the harness could not grade at all in iteration 7. That fix is
+  invisible locally (the wheel confound hides it), so it is the strongest
+  argument for a real submission of this bundle.
+- **Rule 13 backfired.** rich_4070 was the only task where "defer imports" was the
+  assignment, and the agent deleted 13 import lines instead of deferring them -
+  more than iteration 7's eight. The rule was read (the model even quotes hard
+  rules when it self-corrects), but the mechanical recipe was not enough, so
+  iteration 9 gives a check that can be executed: `grep -n` the name and count its
+  uses before deleting the line.
+- **Rule 14 was ignored** on the one task it was written for: rich_4077 sent the
+  same `io.TextIOBase().isatty()` probe three times and never edited
+  `rich/file_proxy.py`.
+- **Pace rules were not obeyed.** `read_file` calls: 13, 11, 8, 8, 7 in the five
+  no-edit tasks (cap was 4); 8/10 timed out (iteration 7: 6/10); 5/10 ended with an
+  empty patch (iteration 7: 4/10). The correlation is clean: the only tasks that
+  edited by call 4 (15588, requests_7315, requests_7427) spent 3-5 reads; every
+  other task spent 7-16 reads and edited late or never. The pace section sat at
+  the bottom of a 278-line prompt, after nine other sections - iteration 9 moves
+  it to the top and turns it into a call-by-call script.
+- **Edit hygiene costs calls.** fastapi_15588's two failed edits both used
+  `old_string` copied from a `read_file` output cut by the 10,000-character cap;
+  each failure cost a retry plus a re-read (~15 s per call).
+- The unlearnable three stayed unwinnable (15588's exact string, 15280's April
+  Fool's message, 15661's seven-name `scripts/prepare_release.py` interface);
+  15588's patch is now functionally complete and fails only on the message text.
+- Budget: mean 236 s, slowest 252 s -> 9.9 h projected for 120 tasks; 12.4 s per
+  model call over 191 calls. s/call is stable across iterations (12.4 vs 12.8), so
+  the only two levers left are fewer calls per task and a longer cap.
+
+## Iteration 9 plan (edit by call 6, smoke-test the import)
+
+Hypothesis: iterations 7-8 added rules that the model reads but applies too late,
+because they are buried at the bottom of a long prompt, and because nothing forces
+a check for the two mistakes that killed the close tasks (a deleted import, a
+caller-not-owner edit). Salience plus a mechanical post-edit check should convert
+near-misses into patches and patches into resolves.
+
+Changes:
+- `prompts/system.md`: the `## Pace` block moves directly under the intro, before
+  the hard rules, and becomes a call-by-call script - localize by call 2, decide
+  by call 4, **first edit by call 6**, verify by 12, `submit_patch` by 16. The old
+  bottom `## Pace` section is deleted, and the read cap drops from 4 to 3. Hard
+  rule 13 now requires `grep -n "<name>" <file>` before deleting any import line
+  and calls out uses in class bodies, default arguments and annotations. Rule 14
+  gains the inherited-method recipe (`FileProxy` extends `io.TextIOBase`; define
+  the method in the named class and delegate). New rule 16: after the edits, run
+  `python3 -c "import <module>"` (`PYTHONPATH=src` for `src/` layouts) - the one
+  call that catches rich_4070's `NameError`. "Editing reliably" adds the
+  truncated-read anchor rule (`sed -n 'X,Yp'`, never copy across a cut). Strategy
+  items 7-8 (duplicates of rule 12) are removed; Strategy 6 names the smoke test.
+- `eval_config.yaml`: `max_time_minutes` 4 -> 4.5. Worst case is now
+  `(270 + 60) * 120 / 3600 = 11.0 h`, still an hour under the 12 h limit.
+  Iteration 8 hit the cap on 8/10 tasks, so 30 extra seconds is the cheapest
+  extra call budget available.
+- `diagnose_traces.py`: counts import smoke tests per trace and flags patches
+  submitted without one; prints the installed sandbox module's path-injection
+  symbols and `execute_fast_path` source (probe) so the src-layout wheel confound
+  can be monkeypatched in a later iteration instead of guessed at.
+- `eval_phase1.py`: `RUN_TAG='iter9'`.
+- `verify_prompts.py`: asserts the new Pace heading and position, the smoke test,
+  the rule-13/14 wording, the truncated-read rule and the 4.5-minute cap;
+  success line says iteration 9.
+
+What to compare with iteration 8: tasks with no edit (5/10), empty patches
+(5/10), timeouts (8/10), first-edit call index (3/3/4/4/16 for the tasks that
+edited), `read_file` calls (3-14), patches deleting imports (13), import smoke
+tests (new metric, 0 in iteration 8), resolved (0/10 and 0/7), s/call (12.4).
