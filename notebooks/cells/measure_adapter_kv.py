@@ -8,6 +8,12 @@
 # start normally on 8000. For the scored/submission run, skip this cell: it
 # costs about 15 minutes of GPU time.
 #
+# REQUIRES A GPU ACCELERATOR. With "Accelerator: None" vLLM dies at config
+# construction with "Failed to infer device type" and no KV number can ever be
+# produced, because the KV budget is a property of device memory. On a CPU-only
+# session the cell now skips both vLLM starts and runs only the GPU-free half
+# (adapter plumbing + the sample lora_B no-op check), then says so in the verdict.
+#
 # Run A: today's bundle, no adapter files.
 # Run B: a copy of the working submission with the sample adapters placed in
 #        adapters/main_lora/ and the `adapter:` line enabled in agent.yaml.
@@ -43,6 +49,25 @@ AGENT_DIR = Path(globals().get('AGENT_DIR', WORKING_DIR / 'submission'))
 
 PORTS = {'base': 8111, 'adapter': 8112}
 PROMPT_TOKENS = (10000, 30000)  # this agent's prompts, from trace metrics
+
+
+def manifest_names(manifest):
+    """Adapter names from an AdapterManifest, a plain dict, or an iterable.
+
+    `discover_adapters` returns AdapterManifest(adapters={name: AdapterInfo}),
+    which is not itself iterable - `list(manifest)` raises TypeError.
+    """
+    if not manifest:
+        return []
+    adapters = getattr(manifest, 'adapters', None)
+    if isinstance(adapters, dict):
+        return list(adapters)
+    if isinstance(manifest, dict):
+        return list(manifest)
+    try:
+        return [getattr(a, 'name', str(a)) for a in manifest]
+    except TypeError:
+        return [str(manifest)]
 
 
 def make_config(port):
@@ -200,9 +225,10 @@ def snapshot_logs():
 
 
 def measure(label, port, adapter_manifest):
-    print(f'\n== Run {label}: port {port}, adapters={adapter_manifest or "none"} ==')
+    names = manifest_names(adapter_manifest)
+    print(f'\n== Run {label}: port {port}, adapters={names or "none"} ==')
     before = snapshot_logs()
-    row = {'label': label, 'port': port, 'manifest': list(adapter_manifest or []),
+    row = {'label': label, 'port': port, 'manifest': names,
            'configured_max_model_len': 32768, 'kv_tokens': None, 'kv_source': 'not found'}
     server = None
     started = time.time()
@@ -238,40 +264,63 @@ adapter_sub = make_adapter_submission()
 adapter_manifest = discover_adapters(str(adapter_sub), adapter_extensions=ALLOWED_ADAPTER_EXTENSIONS)
 print('discovered adapter manifest:', adapter_manifest)
 
-rows = [measure('base (today\'s bundle)', PORTS['base'], [])]
-rows.append(measure('with sample adapter', PORTS['adapter'], adapter_manifest))
+GPU_COUNT = torch.cuda.device_count() if torch.cuda.is_available() else 0
+if GPU_COUNT == 0:
+    print('\n== No GPU on this session: Gate 1 cannot be measured ==')
+    print('  vLLM exits with "Failed to infer device type" before it can report a KV cache,')
+    print('  and the LoRA KV budget is a property of device memory, so a CPU kernel cannot')
+    print('  answer it. Set Settings -> Accelerator to a GPU (nvidiaL4 for this competition),')
+    print('  restart the session, then re-run this cell. The GPU-free half below still checks')
+    print('  the adapter plumbing and the sample lora_B no-op check.\n')
+    rows = []
+else:
+    rows = [measure('base (today\'s bundle)', PORTS['base'], [])]
+    rows.append(measure('with sample adapter', PORTS['adapter'], adapter_manifest))
 
 print('\n== Gate 1 results ==')
-for row in rows:
-    print(f"  {row['label']}: kv_tokens={row['kv_tokens']} ({row['kv_source']}), "
-          f"configured/served max_model_len={row['configured_max_model_len']}/{row.get('served_max_model_len')}, "
-          f"start={row.get('start_seconds')}s" + (f", error={row['error']}" if row.get('error') else ''))
+if rows:
+    for row in rows:
+        print(f"  {row['label']}: kv_tokens={row['kv_tokens']} ({row['kv_source']}), "
+              f"configured/served max_model_len={row['configured_max_model_len']}/{row.get('served_max_model_len')}, "
+              f"start={row.get('start_seconds')}s" + (f", error={row['error']}" if row.get('error') else ''))
+else:
+    print('  (no runs: this session has no GPU)')
 
 for f in sorted(SAMPLE_ADAPTER_DIR.glob('*.safetensors')):
     print(f'\nno-op check {f.name}:')
     for name, verdict in safetensors_lora_b_report(f).items():
         print(f'  {name}: {verdict}')
 
-base_kv = rows[0]['kv_tokens']
-adapter_kv = rows[1]['kv_tokens']
 print('\n== Verdict ==')
-if base_kv and adapter_kv:
-    ratio = adapter_kv / base_kv
-    print(f'KV cache {base_kv} -> {adapter_kv} tokens ({ratio:.0%} of base).')
-    if adapter_kv < PROMPT_TOKENS[0]:
-        print(f'This agent sends roughly {PROMPT_TOKENS[0]}-{PROMPT_TOKENS[1]} tokens per call, so a rank-128 '
-              f'LoRA slot set at {adapter_kv} KV tokens CANNOT serve the main agent on this host. '
-              'Options: analyzer-only adapter, smaller max_lora_rank/max_loras, or a longer-context host.')
-    elif ratio > 0.9:
-        print('The adapter barely changes the KV cache; a main-agent adapter is deployable in principle. '
-              'Next: prove the adapter changes behaviour (the sample weights above are the no-op check).')
-    else:
-        print('Intermediate drop: compare against the 10-30k-token prompt range before deciding.')
-elif not adapter_manifest:
-    print('No adapter was discovered under the probe submission; run B did not test LoRA at all.')
+if not rows:
+    probe_names = manifest_names(adapter_manifest)
+    print('Gate 1 NOT measured: no GPU device in this session (vLLM cannot start without one).')
+    print('  What this GPU-free run did establish:')
+    print(f'    - the probe submission was built at {PROBE_SUB}, adapters={", adapters/".join(probe_names) or "(none)"};')
+    print(f'    - discover_adapters found {probe_names} (rank/size printed above);')
+    print('    - the sample lora_B no-op check is printed above (all-zero means the wheelhouse')
+    print('      sample adapters cannot change behaviour, so they only ever measure cost).')
+    print('  Re-run this cell in a GPU session to get the two KV numbers.')
 else:
-    print('One run did not report a KV cache size; read the per-run sources above (a failed start is a '
-          'Gate-1 answer too).')
+    base_kv = rows[0]['kv_tokens']
+    adapter_kv = rows[1]['kv_tokens'] if len(rows) > 1 else None
+    if base_kv and adapter_kv:
+        ratio = adapter_kv / base_kv
+        print(f'KV cache {base_kv} -> {adapter_kv} tokens ({ratio:.0%} of base).')
+        if adapter_kv < PROMPT_TOKENS[0]:
+            print(f'This agent sends roughly {PROMPT_TOKENS[0]}-{PROMPT_TOKENS[1]} tokens per call, so a rank-128 '
+                  f'LoRA slot set at {adapter_kv} KV tokens CANNOT serve the main agent on this host. '
+                  'Options: analyzer-only adapter, smaller max_lora_rank/max_loras, or a longer-context host.')
+        elif ratio > 0.9:
+            print('The adapter barely changes the KV cache; a main-agent adapter is deployable in principle. '
+                  'Next: prove the adapter changes behaviour (the sample weights above are the no-op check).')
+        else:
+            print('Intermediate drop: compare against the 10-30k-token prompt range before deciding.')
+    elif not manifest_names(adapter_manifest):
+        print('No adapter was discovered under the probe submission; run B did not test LoRA at all.')
+    else:
+        print('One run did not report a KV cache size; read the per-run sources above (a failed start is a '
+              'Gate-1 answer too).')
 
 shutil.rmtree(PROBE_SUB, ignore_errors=True)
 print('\nDone. The main vLLM cell can now start on port 8000.')

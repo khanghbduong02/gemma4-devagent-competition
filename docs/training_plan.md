@@ -149,10 +149,38 @@ the `adapter:` line commented out, and `package_submission.py` allows 3 GiB.
   harness-blocked and src-layout tasks.
 - **Gate 1 now has its measurement cell** (`notebooks/cells/measure_adapter_kv.py`):
   two vLLM starts, KV cache size + `max_model_len` report, sample-adapter
-  no-op check, and a verdict against the 10-30k-token prompts. Not yet run.
+  no-op check, and a verdict against the 10-30k-token prompts. Run on the
+  Kaggle L4 session (result below).
 - **Local reward sharpened:** the eval cell patches the sandbox `.pth` writer
   so src-layout repos import the workspace source instead of the released
   wheels, once a run prints `[src-fix] PATCHED` for httpx/requests.
 - **Unchanged order:** iterate prompts until the local trusted subset resolves
   >= 2/10 repeatably; submit once for a hidden number; only then spend GPU
   time on an adapter.
+
+## Gate 1 result (measured, iteration 9)
+
+Measured on the Kaggle L4 session with `notebooks/cells/measure_adapter_kv.py`,
+vLLM started twice on the same bundle:
+
+| Run | KV cache | served `max_model_len` | vLLM start |
+|---|---|---|---|
+| base (today's bundle, no adapter) | 46,352 tokens | 32,768 | 516.7 s |
+| with sample adapter (`main_lora`) | 37,552 tokens | 32,768 | 268.3 s |
+
+- **The forum figure (46k -> 7.6k) did not reproduce.** The drop here is 19%
+  (81% of base), not 84%.
+- **A main-agent adapter is deployable.** Prompts are 10-30k tokens and
+  37,552 > 30,000, so the adapter's KV budget still exceeds the agent's prompt
+  ceiling. Gate 1 passes on deployment cost.
+- **Why the drop happens:** vLLM reserves LoRA-slot memory
+  (`max_lora_rank=128, max_loras=8`), so less KV cache fits. That overhead is
+  fixed by the *slot* config, not the adapter's contents, so the number applies
+  to any adapter shipped at this slot config.
+- **Caveat - this proves cost, not behaviour.** The sample adapter in the
+  wheelhouse is a no-op (both `lora_B` tensors all zero), so Run B measured
+  deployment cost only. An adapter that changes behaviour is still unproven;
+  the hold-out A/B is what proves it.
+- **Remaining blocker for training is the base**, not Gate 1: the shipped
+  `gemma-4-31b-it-qat-w4a16-ct` checkpoint has no documented peft/QLoRA path,
+  so plan on the BF16 base or a smaller Gemma variant.
