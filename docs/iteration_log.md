@@ -626,3 +626,116 @@ DIFF for iteration 9; 14 and 18 gained more changes now).
 ### Leaderboard submission
 - `docs/leaderboard_submission.md` is the one-submission walkthrough plus the
   calibration rules for comparing the hidden score with the local 0/10.
+
+## Iteration 9 Result (0/10, and why it is not a regression of the 2/10)
+
+Read from the run baked into the notebook outputs (cells 11/14/18). Config was
+current (thinking on, `max_output_tokens` 8192; `eval_config`: 120 s, cap
+4.5 min, 30 turns, 30 calls), but the src-fix did **not** apply this time:
+
+```
+[src-fix] pattern not found in .../swegemma/sandbox/docker.py
+[src-fix] found but not writable: /kaggle/input/.../sandbox/setup.py (Read-only file system)
+[src-fix] WARNING: no sandbox setup script was patched
+```
+
+So httpx_3672 / requests_7427 / requests_7315 are **still wheel-centred and
+ungradable locally** this run.
+
+| Task | Calls | s/call | First edit | Edits | Patch | End | Why it did not resolve |
+|---|---|---|---|---|---|---|---|
+| fastapi_15023 | 27 | 10.2 | none | 0 | 0 | 4.5-min timeout | NO EDIT ATTEMPTED (15 `read_file`) |
+| fastapi_15280 | 29 | 6.0 | call 28 | 2 | 853 | 30 turns | April Fool's task; `TypeError: api_route() got 'prompt'` |
+| fastapi_15588 | 16 | 12.1 | call 5 | 4 | 954 | exit 1 | hidden message string (`must be a single line`); 18/24 pass |
+| fastapi_15589 | 20 | 13.8 | none | 0 | 0 | 4.5-min timeout | NO EDIT ATTEMPTED (**resolved in iteration 3**) |
+| fastapi_15661 | 16 | 17.3 | none | 0 | 0 | 4.5-min timeout | NO EDIT ATTEMPTED (7 `read_file`) |
+| httpx_3672 | 22 | 12.4 | call 17 | 3 | 1467 | timeout, exit 2 | wheel confound (`httpx.Stream`) |
+| requests_7315 | 17 | 7.7 | call 4 | 1 | 522 | exit 1 | wheel confound; the patch is the exact gold change |
+| requests_7427 | 17 | 16.1 | call 3 | 2 | 1030 | timeout, exit 1 | wheel confound |
+| rich_4070 | 23 | 9.8 | call 17 | 8 | 1807 | 30 turns | 6 import lines deleted; repeat storm (5 x one `edit_file`) |
+| rich_4077 | 21 | 12.9 | none | 0 | 0 | 4.5-min timeout | NO EDIT ATTEMPTED (**resolved in iteration 3**) |
+
+Summary: Resolved 0/10, mean 237 s, 6/10 timeouts, **4/10 empty patches (all 4
+are the timeouts)**, 0 patches touching tests, 11.4 s per model call.
+
+### Why the 2/10 is not comparable
+
+Iteration 3 resolved 2/10 (fastapi_15589, rich_4077) under a **30-minute cap and
+50 tool calls**. Iteration 5 cut the wall clock to 5 min (`30 -> 5 min`), and
+iterations 6-9 ran 4-4.5 min with 30 turns. At the measured 11.4 s per call a
+4.5-min cap is about 20-23 calls, and the per-task cap cannot be raised much:
+at 4.5 min the 120-task run already projects 11.0 h against a 12 h limit.
+
+### The decisive variable is the first-edit call index
+
+The correlation holds across every task in the run: **an edit at call 3-5
+produces a real patch; an edit at call 17-28 or never produces a timeout or an
+empty one.** The four tasks that ended with an empty patch (15023, 15589,
+15661, 4077) are exactly the four with no edit at all, and an empty patch is an
+automatic zero whatever the model's reasoning quality was. The two tasks that
+resolved in iteration 3 are two of those four.
+
+The read budget is the mechanism: the no-edit tasks spent 6-15 `read_file`
+calls from a ~20-call clock (rule: at most 3), while the two tasks that edited
+early spent 1 and 5. `NO EDIT ATTEMPTED` fires on 4/10 tasks.
+
+### Regressions worth watching
+
+- rich_4070 deleted 6 import lines again despite rule 13, and hit a 5x repeat
+  storm on one `edit_file` plus 6 malformed calls (iteration 8: 13 deleted, no
+  storm).
+- fastapi_15280 got closer (a real `vibe()` patch) but is the unlearnable
+  April Fool's task, so it cannot score.
+- Rules 12 and 16 did hold: 0 test-file edits, and import smoke tests appear in
+  4 traces (15588, 15589, 7315, 4077) where iteration 8 had 0.
+- `[prompt capture] from fastapi_15023.log (marker at -1)` - the
+  `build_agent_prompt` capture still failed, so the SFT user turn in
+  `export_sft.py` remains RECONSTRUCTED.
+
+### What this changes
+
+Tuning against the local 0/10 at this cap is measuring the clock, not the agent.
+Before another prompt iteration, either (a) accept the local metric as "patch
+delivered or not" and optimise first-edit latency directly, or (b) submit the
+current bundle to get the one number that is not bound by our own cap.
+
+## Iteration 10 Prep (call cap + pace alignment)
+
+Nothing in the scored path had changed when iteration 10 started; this is the
+first change of the iteration. Two harness rules (HARNESS_README 6 and 6.1)
+decided the numbers:
+
+- `budget_warning` ("Only X tool call(s) remaining (Y/Z used). Finalize your
+  edits and call submit_patch soon.") is injected into every tool result only
+  when `budget.tool_calls >= 20`, and only once `remaining <= 10`.
+- With `max_tool_calls: 30` that warning first appeared at call 20 - about
+  228 s into the 270 s clock at iteration 9's measured 11.4 s per call, i.e.
+  with three calls left. 6 of 10 tasks died on the clock and 4 of them with an
+  empty patch, which scores zero automatically.
+- `max_tool_calls: 20` puts the warning at call 10 with ten calls (114 s) of
+  budget left, and `20 x 11.4 s = 228 s` means the call cap now stops the task
+  before the clock does. The harness extracts and grades the working tree even
+  when `submit_patch` was never called (README 8.1), so a forced stop still
+  scores an early edit.
+- `max_turns: 24` keeps `max_tool_calls` the binding limit, so the budget that
+  carries the warning is the one that ends the task.
+
+`system.md` `## Pace` was rewritten to match: 11 s per call, 20 calls, "by call
+4" for the first edit, "by call 15" for `git diff` plus `submit_patch`, and it
+now names the `budget_warning` field and says `get_status()` costs a turn even
+though it does not count against the cap. The assert cell (cell 5 /
+`verify_prompts.py`) pins the new invariants - `20 <= max_tool_calls <= 24`,
+`max_tool_calls <= max_turns <= 26`, "20 tool calls", "budget_warning" and "by
+call 4" in the prompt text - so a stale mounted dataset or a later edit that
+silently disables the warning fails loudly. `RUN_TAG` is now `iter10`.
+
+Known inconsistency, not fixed: the SFT dataset (`gemma4-devagent-sft-data`,
+already uploaded, and the run in flight trains on it) embeds the **old**
+`system.md` and the old budget block (`max_tool_calls: 30`), because
+`export_sft.py` renders both from disk at export time. Re-running it picks up
+the new values automatically, so regenerate before the next training run.
+
+Held back for a later iteration: removing `read_file` from `agent.yaml`. The
+read-storm is the observed mechanism behind the no-edit tasks (6-15 reads
+against a stated cap of 3), but the call cap plus the in-band warning is one
+variable; that would be two.

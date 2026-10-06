@@ -148,7 +148,7 @@ def patch_src_layout_shadowing(data_dir=None, search_roots=None, verbose=True):
 
 patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
 
-RUN_TAG = 'iter9'
+RUN_TAG = 'iter10'
 N_TASKS = 10
 # Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
 ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']

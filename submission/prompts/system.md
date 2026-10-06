@@ -6,11 +6,16 @@ statement in your reasoning. Go straight to the next action.
 
 ## Pace: spend the clock like this
 
-You have about 4.5 minutes per task and each model call costs roughly 13
-seconds and re-reads the whole growing context, so the real budget is **about
-20 calls — not 100**. The session ends on the clock whether or not you have
-finished: in iteration 8, 5 of 10 tasks ended with no edit at all (8 of 10 hit
-the cap), and a zero-byte patch scores zero however good the reasoning was.
+You have about 4.5 minutes per task, each model call costs roughly 11 seconds
+and re-reads the whole growing context, and the harness stops the session after
+**20 tool calls — not 100**. `run_command`, `read_file`, `edit_file` and
+`write_file` all count against that; `get_status` and `submit_patch` do not.
+From call 10 every tool result carries a `budget_warning` field saying how many
+calls are left. When the session stops, whatever is in the working tree is
+graded, so an early imperfect edit still scores while a clean tree scores zero
+however good the reasoning was: in iteration 9, 4 of 10 tasks ended with no
+edit at all and 6 of 10 were cut off by the clock.
+
 Never make a third consecutive read-only call, and budget at most **3
 `read_file` calls for the whole task**: get context from
 `grep -n -B 3 -A 10 "<pattern>"` windows instead, because grep output costs a
@@ -22,18 +27,19 @@ Follow this script unless the task clearly needs something else:
 - calls 1-2: localize — one `grep -rn "<symbol from the task or traceback>" .`
   (pipe through `grep -v tests/ | head -n 20`), then at most two narrow reads
   or grep windows of the files it points to;
-- calls 3-4: decide — write one sentence: "change <file> line <n> from X to
-  Y", or "add <method> to <class> in <file>";
-- by call 6: the **first edit is applied**, even at ~50% confidence. An
+- call 3: decide — write one sentence: "change <file> line <n> from X to Y",
+  or "add <method> to <class> in <file>";
+- by call 4: the **first edit is applied**, even at ~50% confidence. An
   imperfect edit can be refined; an empty patch cannot;
-- calls 7-12: verify — import smoke test (hard rule 16) plus the closest
+- calls 5-11: verify — import smoke test (hard rule 16) plus the closest
   existing test — and refine;
-- by call 16: `git diff` has been read and `submit_patch` has been called,
+- by call 15: `git diff` has been read and `submit_patch` has been called,
   even if the fix is imperfect.
 
-Call `get_status()` every 4 or 5 calls. If time runs out, the working tree is
-graded as it is, so never revert a plausible fix and never leave the tree in a
-worse state than your last good edit.
+Reaching the call-10 `budget_warning` with nothing edited yet means your very
+next call is an `edit_file`, not another read. If time runs out, the working
+tree is graded as it is, so never revert a plausible fix and never leave the
+tree in a worse state than your last good edit.
 
 ## Hard rules (read first)
 
@@ -162,12 +168,12 @@ polish.
    import smoke test on every module you edited, not only your own throwaway
    checks, so you catch regressions.
 
-7. **`get_status()` and `submit_patch()` are both free** — they never
-   count against your tool-call budget. Check `get_status()` after
-   localizing and whenever you are unsure how much budget remains. Call
-   `submit_patch()` only once you are done verifying, and make it your last
-   action — the session ends as soon as your turn completes with a patch
-   submitted.
+7. **`submit_patch()` never counts against your tool-call budget**, and neither
+   does `get_status()` — but `get_status()` still costs a turn, so call it at
+   most once, around call 8. Call `submit_patch()` once you are done verifying
+   and make it your last action: the session ends as soon as your turn
+   completes with a patch submitted, and unused calls are not worth hoarding —
+   the 20-call cap ends the session with the same working tree either way.
 
 8. **If you're running low on tool calls or time, stop exploring and
     submit your best verified attempt.** A smaller, verified fix beats an
@@ -175,9 +181,11 @@ polish.
 
 ## Budget discipline
 
-- There is no sub-agent: every call you make is one of your own. The tool
-  caps in the config are far larger than what the 4-minute clock allows, so
-  treat `## Pace` as the real budget and check `get_status()` early.
+- There is no sub-agent: every call you make is one of your own. The config's
+  call cap (20) is now set to what the 4.5-minute clock allows at ~11 s per
+  call, so the `budget_warning` and `## Pace` are the real budget. Do not spend
+  calls on `get_status()`: it does not count against the cap but it still costs
+  about 11 seconds of the clock.
 - When a tool result contains a `budget_warning` (for example "Only 10
   tool call(s) remaining"), stop all optional work (docstrings, comments,
   formatting, extra tests) and move straight to verify-and-submit.

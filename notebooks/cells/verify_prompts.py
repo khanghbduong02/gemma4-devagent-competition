@@ -55,8 +55,9 @@ assert "mandatory input parameters" in system_flat, "system.md lacks the malform
 assert "Never send the same tool call twice" in system_flat, "system.md lacks the loop-breaker rule"
 assert "Never submit an empty patch" in system_flat, "system.md lacks the empty-patch rule"
 assert "Never rewrite or regenerate a tracked file" in system_flat, "system.md lacks the no-rewrite rule"
-assert "about 20 calls" in system_flat, "system.md pace is not calibrated to the real call budget"
-assert "by call 6" in system_flat, "system.md lacks the first-edit-by-call-6 milestone"
+assert "20 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
+assert "by call 4" in system_flat, "system.md lacks the first-edit-by-call-4 milestone"
 # Iteration 8: the failures were decisions at the edit step, so the assertions now
 # pin the rules that fix them (test-file edits, import deletion, wrong target,
 # docs_src examples) and the read cap that keeps calls cheap.
@@ -85,9 +86,16 @@ ev = load_yaml("eval_config.yaml")["evaluation"]
 # Iteration 9: 4 -> 4.5 min, worst case (270 + 60) * 120 / 3600 = 11.0 h. Exact
 # equality, not <=, so a stale mounted dataset (cap 4) fails loudly here instead
 # of quietly running a shorter clock than the iteration was calibrated for.
-assert ev["max_time_minutes"] == 4.5, f"per-task cap is not the iteration-9 value: {ev}"
-# The harness warns near these caps; at 100 they never fire inside 4 minutes.
-assert ev["max_tool_calls"] <= 30 and ev["max_turns"] <= 30, f"caps too large to warn in time: {ev}"
+assert ev["max_time_minutes"] == 4.5, f"per-task cap is not the pinned 4.5-minute value: {ev}"
+# Iteration 10: the harness injects `budget_warning` only while the cap is
+# >= 20 (HARNESS_README 6), and the warning is useful only while there are
+# calls left to spend, so pin the window instead of just an upper bound.
+assert 20 <= ev["max_tool_calls"] <= 24, (
+    f"tool-call cap must keep budget_warning alive (>=20) and stay reachable: {ev}"
+)
+assert ev["max_tool_calls"] <= ev["max_turns"] <= 26, (
+    f"turns must not cut a task short before the call cap: {ev}"
+)
 
 root_cfg = load_yaml("agent.yaml")
 assert root_cfg["instruction"].lstrip().startswith("You are an autonomous software engineering agent"), (
@@ -105,7 +113,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: iteration-9 prompts and configs are in place, all !include tags resolved")
+print("OK: iteration-10 prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

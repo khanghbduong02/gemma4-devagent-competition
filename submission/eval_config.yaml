@@ -6,12 +6,20 @@
 # the ceiling. Iteration 8 hit the cap on 8 of 10 tasks (5 of them with no edit
 # at all), so the extra 30 s is the cheapest call budget available.
 # At the time and turn limits the harness still grades the working tree.
-# max_turns / max_tool_calls were 100, but iterations 5-6 used only 6-99 and 6-28
-# calls per task, so the harness `budget_warning` never fired inside the
-# 4-minute clock. 30 is near the real ceiling (about 20 decisive calls at ~13 s
-# each) and makes the warning arrive while there is still time to submit.
+# max_tool_calls is 20 and max_turns is 24, not 30/30. Two harness rules decide
+# this (HARNESS_README 6 and 6.1): the `budget_warning` field - "Only X tool
+# call(s) remaining (Y/Z used). Finalize your edits and call submit_patch
+# soon." - is injected only when `budget.tool_calls >= 20`, and only once
+# `remaining <= 10`. At 30 the warning first appeared at call 20, about 228 s
+# into a 270 s clock; iteration 9 measured 11.4 s per call, so the clock killed
+# 6 of 10 tasks before any signal arrived and 4 of them died with an empty
+# patch. At 20 the warning appears at call 10 with ten calls (114 s) of budget
+# left, and the call cap (20 x 11.4 s = 228 s) stops the task before the clock
+# does - still with the working tree extracted and graded (README 8.1).
+# max_turns stays above max_tool_calls so the call budget, which carries the
+# warning, is the binding limit and the turn counter never cuts a task short.
 evaluation:
   timeout_seconds: 120
   max_time_minutes: 4.5
-  max_turns: 30
-  max_tool_calls: 30
+  max_turns: 24
+  max_tool_calls: 20

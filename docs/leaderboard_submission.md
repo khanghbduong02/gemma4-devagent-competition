@@ -1,6 +1,6 @@
-# Submitting iteration 9 to the real leaderboard once
+# Submitting iteration 10 to the real leaderboard once
 
-Goal: spend the one-per-day submission on the iteration-9 bundle, then compare
+Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
 the hidden score with the local run (iterations 5-9: 0/10, trusted subset 0/7
 at iteration 8). The comparison tells us how much the local harness understates
 progress before any GPU time goes into training.
@@ -23,16 +23,18 @@ one submission at the right moment, not to be the score.
 
 ## Preconditions checklist
 
-- [ ] `submission/` is the iteration-9 tree: `prompts/system.md` has the
-      `## Pace: spend the clock like this` block, `eval_config.yaml` has the
-      4.5-minute cap (cell 5 asserts both).
+- [ ] `submission/` is the iteration-10 tree: `prompts/system.md` has the
+      `## Pace: spend the clock like this` block with "20 tool calls" and "by
+      call 4", and `eval_config.yaml` has `max_tool_calls: 20` / `max_turns: 24`
+      (cell 5 asserts all four).
 - [ ] The Kaggle dataset `bokhangnghunh/gemma4-devagent-submission` is updated
-      to that tree. If its last version is still iteration 8, run:
+      to that tree. The last uploaded version is iteration 9's, so run:
       ```
-      kaggle datasets version -p submission --dir-mode zip -m "Iteration 9: pace first, edit by call 6, import smoke test, cap 4.5 min"
+      kaggle datasets version -p submission --dir-mode zip -m "Iteration 10: call cap 20 so budget_warning fires at call 10, edit by call 4"
       ```
-      (Nothing in `submission/` changed in the iteration 9 extension, so one
-      update covers both.)
+      (`eval_config.yaml` and `prompts/system.md` both changed this iteration,
+      so the version update is required, not optional: cell 5 fails against the
+      old mount.)
 - [ ] Notebook cells re-pasted from the repo: cell 5 (`verify_prompts.py`),
       cell 14 (`eval_phase1.py`), cell 18 (`diagnose_traces.py`). Cell 14 now
       includes the src-layout sandbox fix.
@@ -47,7 +49,7 @@ one submission at the right moment, not to be the score.
 2. Open `notebooks/gemma-4-developer-agent-khang-duong.ipynb` on Kaggle and
    re-paste cells 5, 14 and 18.
 3. Run all cells. Expected landmarks:
-   - cell 5: `OK: iteration-9 prompts and configs are in place`;
+   - cell 5: `OK: iteration-10 prompts and configs are in place`;
    - cell 14: `[src-fix] PATCHED ...` (or an explicit reason why not), then the
      ten tasks (~50-90 minutes) and the trusted-subset line;
    - cell 16: `Created /kaggle/working/submission.zip` with a small size
@@ -69,8 +71,8 @@ Fill this table when the score appears:
 
 | Run | Sample | Resolved | Notes |
 |---|---|---|---|
-| iteration 9 local | 10 public | ___/10, trusted ___/7 | src-fix PATCHED? s/call? |
-| iteration 9 hidden | ~60 visible / ~120 | score ___ (tasks = score / 0.017) |  |
+| iteration 10 local | 10 public | ___/10, trusted ___/7 | src-fix PATCHED? first-edit call? |
+| iteration 10 hidden | ~60 visible / ~120 | score ___ (tasks = score / 0.017) | vs iteration-9 local 0/10 |
 
 Rules of thumb:
 
