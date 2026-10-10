@@ -1480,6 +1480,15 @@ MODEL_NAME = 'unsloth/gemma-4-31B-it-unsloth-bnb-4bit'
 # so a mount carrying a different one deserves a warning.
 SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413'
 MAX_SEQ_LEN = 8192
+# Rungs the preflight descends when a full-length forward does not fit. The
+# cross-entropy loss is the memory wall at this vocab size: stock transformers
+# (4.x through 5.19) never chunks it, so the fp32 logits materialize as
+# ~V*seq*4*3 bytes ~= 20 GiB at 8192 / 5 GiB at 2048 / 2.5 GiB at 1024 (loss
+# source: src/transformers/loss/loss_utils.py -- ForCausalLMLoss does
+# logits.float() then one whole-tensor cross_entropy). Each OOM rung aborts
+# inside the loss allocation, seconds after the forward's layers start, so
+# the ladder costs seconds per rung -- not a 15-minute session per guess.
+LADDER = [8192, 4096, 2048, 1024, 512]
 RANK = 16                                   # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -1906,8 +1915,20 @@ def build_sequence(example: dict, tokenizer, max_len: int):
             'prompt_truncated': truncated}
 
 
-def make_collator(pad_token_id: int):
-    import torch
+def descending_batches(rows, pad_token_id, ladder):
+    """One batch per rung, cut down to that rung (left-truncation semantics).
+
+    build_sequence left-truncates the PROMPT to the rung, so changing the rung
+    changes what gets tested -- which is the point: the rung under test IS the
+    promised training length. Rows longer than a rung are dropped for that
+    probe (the trainer will get whatever ends up fitting the winning rung,
+    rebuilt the same way).
+    """
+    subsets = [[r for r in rows if len(r['input_ids']) <= rung] for rung in ladder]
+    batches = [make_collator(pad_token_id)([max(sub, key=lambda r: len(r['input_ids']))])
+               if sub else None for sub in subsets]
+    longest = max(rows, key=lambda r: len(r['input_ids']))
+    return batches, [longest]
 
     def collate(batch: list[dict]) -> dict:
         width = max(len(r['input_ids']) for r in batch)
@@ -2362,27 +2383,53 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         rows, skipped, truncated = [], [], 0
         for example in examples:
             try:
-                row = build_sequence(example, tokenizer, MAX_SEQ_LEN)
+                row = build_sequence(example, tokenizer, LADDER[0])
                 truncated += bool(row.pop('prompt_truncated', False))
                 rows.append(row)
             except ValueError as exc:
                 skipped.append(str(exc))
         print(f'    {len(rows)} sequences built, {len(skipped)} skipped, '
-              f'{truncated} prompt-left-truncated to fit max_seq_len={MAX_SEQ_LEN}')
+              f'{truncated} prompt-left-truncated to fit max_seq_len={LADDER[0]}')
         for reason in skipped[:5]:
             print(f'      SKIP {reason}')
         if not rows:
             print('    no trainable sequences with this tokenizer')
             continue
 
-        problem = preflight(candidate, model, make_collator(tokenizer.pad_token_id)([rows[0]]))
-        if problem is None:
-            MODEL_BACKEND = candidate
-            break
-        print(f'    pre-flight FAILED: {problem}')
-        print('    dropping this loader and releasing its GPUs')
-        model = tokenizer = None
-        release_gpus()
+        # Memory ladder: try the longest run first; each OOM rung aborts inside
+        # the loss allocation (seconds), then next rung's batch is built to fit.
+        batches_by_rung, _ = descending_batches(rows, tokenizer.pad_token_id, LADDER)
+        chosen_rung = None
+        problem = None
+        for rung, batch in zip(LADDER, batches_by_rung):
+            if batch is None:
+                continue
+            problem = preflight(candidate, model, batch)
+            if problem is None:
+                chosen_rung = rung
+                break
+            print(f'    pre-flight FAILED at seq {rung}: {problem}')
+        if chosen_rung is None:
+            print('    no rung in the ladder passed the real forward; dropping this loader')
+            print(f'      last failure: {problem}')
+            model = tokenizer = None
+            release_gpus()
+            continue
+        # Train on exactly what the preflight proved fits: shorter rungs need
+        # rows rebuilt (left-truncation and the loss mask move with length).
+        if chosen_rung < LADDER[0]:
+            rows = []
+            for example in examples:
+                try:
+                    row = build_sequence(example, tokenizer, chosen_rung)
+                    row.pop('prompt_truncated', None)
+                    rows.append(row)
+                except ValueError:
+                    pass
+            print(f'    rebuilt {len(rows)} sequences at the winning rung seq={chosen_rung}')
+        print(f'    pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences')
+        MODEL_BACKEND = candidate
+        break
     else:
         sys.exit(
             'ERROR: no loader completed one training forward.\n'
