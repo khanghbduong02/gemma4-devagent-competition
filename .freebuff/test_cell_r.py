@@ -31,7 +31,6 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CELL = ROOT / 'notebooks' / 'cells' / 'bundle_setup.py'
-BACKUP = ROOT / '.freebuff' / 'backup' / 'main_lora' / 'adapter_model.safetensors'
 SHIPPED = ROOT / 'submission' / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
 SANDBOX = ROOT / '.freebuff' / 'sandbox'
 WORK = SANDBOX / 'working' / 'submission'
@@ -180,8 +179,10 @@ def build(case: str) -> None:
         return
 
     (tree / 'adapters' / 'main_lora').mkdir(parents=True)
-    source = BACKUP if case == 'real' else SHIPPED
-    shutil.copyfile(source, tree / 'adapters' / 'main_lora' / 'adapter_model.safetensors')
+    # the pruned file; 'real' exercises its already-pruned branch, and the one
+    # BUILD that once used an unpruned fixture input is not reproducible here
+    # without a second 500 MB blob on disk
+    shutil.copyfile(SHIPPED, tree / 'adapters' / 'main_lora' / 'adapter_model.safetensors')
     (tree / 'adapters' / 'main_lora' / 'adapter_config.json').write_text('{"r": 16}\n',
                                                                         encoding='utf-8')
 
