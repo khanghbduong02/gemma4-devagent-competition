@@ -203,6 +203,23 @@ TARGET_MODULES = [
     'q_proj', 'k_proj', 'v_proj', 'o_proj',
     'gate_proj', 'up_proj', 'down_proj',
 ]
+# TARGET_MODULES as bare suffixes also match the vision tower's attention/MLP
+# projections (1152x1152, wrapped in Gemma4ClippableLinear around a Linear4bit).
+# Stock peft dispatches on the wrapper instance and raises ValueError:
+# "Target module Gemma4ClippableLinear(...) is not supported" (DDP attempt 2,
+# log 2026-10-10 22:38). The SFT data is text-only, so the vision tower has no
+# gradients to train anyway - exclude it at injection time instead of pruning
+# its zeroed tensors out of the adapter afterwards (scripts/prune_adapter.py was
+# the post-hoc fix for the Unsloth path's same byproduct, and vLLM 0.19.1
+# rejects every one of those keys). peft >= 0.14 checks exclude_modules BEFORE
+# target matching (tuners/tuners_utils.py check_target_module_exists), and a
+# string is a regex matched with re.fullmatch against the full module name,
+# which is what catches the tower's descendants. Unsloth's FastModel ignores
+# the arg if it does not know it, so pass exclude_modules ONLY to the
+# plain-peft loader via TARGETS_PEFT below.
+EXCLUDE_MODULES = r'.*\b(vision_tower|multi_modal_projector)\b.*'
+TARGETS_PEFT = {'target_modules': TARGET_MODULES, 'exclude_modules': EXCLUDE_MODULES}
+TARGETS_UNSLOTH = {'target_modules': TARGET_MODULES}
 
 
 # ---------------------------------------------------------------------------
@@ -689,7 +706,7 @@ def load_unsloth_model(local_model) -> tuple:
         lora_alpha=RANK * 2,
         lora_dropout=0.0,
         bias='none',
-        target_modules=TARGET_MODULES,
+        **TARGETS_UNSLOTH,
         use_gradient_checkpointing='unsloth',
         random_state=3407,
     )
@@ -834,7 +851,7 @@ def load_torch_model(local_model) -> tuple:
         lora_alpha=RANK * 2,
         lora_dropout=0.0,
         bias='none',
-        target_modules=TARGET_MODULES,
+        **TARGETS_PEFT,
         task_type='CAUSAL_LM',
     ))
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
