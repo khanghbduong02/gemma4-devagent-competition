@@ -98,7 +98,10 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DATA = REPO_ROOT / "training" / "data" / "sft_train.jsonl"
+# SFT_TRAIN_JSONL is what the notebook's DDP cell (Cell D) exports; the raw
+# REPO_ROOT default is only right when this file still lives in the repo tree.
+DEFAULT_DATA = Path(os.environ.get("SFT_TRAIN_JSONL")
+                    or (REPO_ROOT / "training" / "data" / "sft_train.jsonl"))
 DEFAULT_OUT = REPO_ROOT / "training" / "out"
 DEFAULT_MODEL = "unsloth/gemma-4-31B-it-unsloth-bnb-4bit"
 # sha256 of chat_template.jinja in the served competition checkpoint
@@ -653,11 +656,18 @@ def main() -> None:
     trainer.train(resume_from_checkpoint=checkpoint)
 
     final = args.out_dir / "final_adapter"
-    model.save_pretrained(str(final))
-    tokenizer.save_pretrained(str(final))
-    print(f"\nwrote adapter to {final}")
-    print(f"  -> copy adapter_model.safetensors + adapter_config.json into submission/adapters/main_lora/")
-    print(f"  -> then uncomment the `adapter:` line in submission/agent.yaml")
+    # Under `accelerate launch` every rank reaches this line, and a second
+    # writer would race rank 0 on the same ~500 MB file. Rank 0 saves; the
+    # others have gradients themself (DDP keeps them in sync), so letting
+    # exactly one rank write is correct, not a compromise.
+    if int(os.environ.get("LOCAL_RANK", "0")) == 0:
+        model.save_pretrained(str(final))
+        tokenizer.save_pretrained(str(final))
+        print(f"\nwrote adapter to {final}")
+        print(f"  -> copy adapter_model.safetensors + adapter_config.json into submission/adapters/main_lora/")
+        print(f"  -> then uncomment the `adapter:` line in submission/agent.yaml")
+    else:
+        print(f"\nrank {os.environ['LOCAL_RANK']}: trained; rank 0 writes {final}")
 
 
 if __name__ == "__main__":
