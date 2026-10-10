@@ -339,6 +339,15 @@ def build(check_only: bool) -> list[str]:
              f'{NOTEBOOK.name} rewritten and still round-trips')
 
     note(fences == len(CELLS), f'{fences} of {len(CELLS)} cell blocks are in the paste doc')
+    # The notebook's cell order is part of the doc too: a cell added by --write
+    # lands at the end, then a hand-move drifts the running order and nobody
+    # notices until a session runs the cells top to bottom.
+    want_order = ['lora-sft-md', 'lora-sft-prelude', 'lora-sft-cell-d',
+                  'lora-sft-cell-f', 'lora-sft-cell-q']
+    got_order = list(by_id)  # dict retains insertion order
+    note(got_order == want_order,
+         f'notebook cell order == {want_order}'
+         + ('' if got_order == want_order else f' (got {got_order})'))
     return problems
 
 
