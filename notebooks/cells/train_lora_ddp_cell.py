@@ -48,9 +48,14 @@ source = TRAINING_SRC_DIR
 if not source.exists():
     hits = sorted(Path('/kaggle/input').rglob('train_lora_sft.py'))
     if not hits:
-        sys.exit('ERROR: train_lora_sft.py not found under /kaggle/input. '
-                 'Attach the dataset holding training/ (its own, or bundled '
-                 'with the SFT data) and re-run this cell.')
+        sys.exit('ERROR: train_lora_sft.py not found under /kaggle/input.\n'
+                 '  Fix (the most likely cause): the attached SFT dataset is an\n'
+                 '  OLD version - this cell needs gemma4-devagent-sft-data v2 or\n'
+                 '  newer, which bundles training/train_lora_sft.py alongside the\n'
+                 '  data. Verify with: kaggle datasets files '
+                 'bokhangnghunh/gemma4-devagent-sft-data.\n'
+                 '  Or attach the repo training/ folder as its own dataset and\n'
+                 '  re-run this cell.', )
     source = hits[0]
 target_root = SCRIPT_COPY.parent
 if target_root.exists():
