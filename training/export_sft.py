@@ -58,7 +58,7 @@ DEFAULT_OUT_DIR = REPO_ROOT / "training" / "data"
 
 # Bump when the template or the assistant-turn encoding changes; recorded in
 # every example and in the manifest so mixed datasets are detectable.
-TEMPLATE_VERSION = "iter9-sft-v1"
+TEMPLATE_VERSION = "iter10-sft-v1"
 LAYOUT_MAX_ENTRIES = 150  # HARNESS_README 5.2 section 7
 ENV_BLOCKED_MARKERS = ("inline_snapshot", "httpbin")
 CONTEXT_LINES = 3
