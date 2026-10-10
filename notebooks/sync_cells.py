@@ -36,6 +36,9 @@ NOTEBOOK = ROOT / 'notebooks' / 'gemma-4-developer-agent-lora-sft.ipynb'
 # heading is the exact paste-doc heading line; cell_id is the notebook cell, or
 # None for a cell that lives only in the paste doc.
 CELLS = [
+    {'file': CELLS_DIR / 'train_lora_ddp_cell.py',
+     'heading': '## Cell D - Train under DDP (one process per L4)',
+     'cell_id': 'lora-sft-cell-d'},
     {'file': CELLS_DIR / 'train_lora_sft.py',
      'heading': '## Cell F - Train the LoRA adapter (stage 1 SFT)',
      'cell_id': 'lora-sft-cell-f'},
