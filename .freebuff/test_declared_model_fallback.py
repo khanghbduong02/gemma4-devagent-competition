@@ -57,18 +57,26 @@ head = subprocess.run(
 head_nb = json.loads(head)
 
 # Two separate invariants now that the patch is committed:
-#   - the COMMIT b17c5db that staged the patch touched exactly cell 11
-#     (compare against its parent - that is the original 'only cell 11
-#     differs' guarantee, checked against the pre-patch state);
+#   - the latest commit that touched the notebook changed exactly cell 11
+#     relative to its parent (the original 'only cell 11 differs' guarantee,
+#     checked against the pre-patch state). Locate it from history instead of
+#     hardcoding HEAD~1: the commit that fixed this test did not touch the
+#     notebook, so the patch commit is not always HEAD's immediate parent.
 #   - the working tree has nothing uncommitted sitting on top (diff vs HEAD
 #     empty), so the committed file is what runs on Kaggle.
-parent = subprocess.run(
-    ['git', 'show', f'HEAD~1:{NB.as_posix()}'], capture_output=True, check=True
-).stdout.decode('utf-8')
-parent_nb = json.loads(parent)
-committed_diff = [i for i, (a, b) in enumerate(zip(parent_nb['cells'], head_nb['cells'])) if a != b]
+patch_commit = subprocess.run(
+    ['git', 'log', '-1', '--format=%H', '--', NB.as_posix()],
+    capture_output=True, check=True,
+).stdout.decode('ascii').strip()
+patch_nb = json.loads(subprocess.run(
+    ['git', 'show', f'{patch_commit}:{NB.as_posix()}'], capture_output=True, check=True
+).stdout.decode('utf-8'))['cells']
+parent_nb = json.loads(subprocess.run(
+    ['git', 'show', f'{patch_commit}~1:{NB.as_posix()}'], capture_output=True, check=True
+).stdout.decode('utf-8'))['cells']
+committed_diff = [i for i, (a, b) in enumerate(zip(parent_nb, patch_nb)) if a != b]
 check('the patch commit changed only cell 11', committed_diff == [CELL_INDEX],
-      f'changed_vs_parent={committed_diff}')
+      f'patch_commit={patch_commit[:7]} changed_vs_parent={committed_diff}')
 diff = [i for i, (a, b) in enumerate(zip(head_nb['cells'], nb['cells'])) if a != b]
 check('no uncommitted drift on top of HEAD', diff == [], f'changed={diff}')
 

@@ -780,3 +780,64 @@ Not touched: `submission/` (the scored bundle), `RUN_TAG`, the hold-out list,
 anything serving-side. The change affects the next training run only, and the
 regenerated dataset needs a Kaggle version update before that run anyway
 (because the export also picks up the iteration-10 system.md).
+## Iteration 10 Result (1/10, trusted 1/7 - the call cap did not move the number)
+
+First iteration-10 run, from the adapter notebook. Config mounted and asserted
+(cell 5 passed before this run): call cap 20, `max_turns` 24, the `## Pace`
+block with "by call 4", and Cell R finished in the adapter arm (820 tensors,
+vision keys 0, sha256 96f8001c...). RUN_TAG `iter10`. The src-fix did **not**
+apply again, for the same reason as iteration 9:
+
+```
+[src-fix] pattern not found in .../dist-packages/swegemma/sandbox/docker.py
+[src-fix] found but not writable: /kaggle/input/.../sandbox/setup.py (Read-only file system)
+```
+
+So httpx_3672 / requests_7315 / requests_7427 remain wheel-confounded, and the
+trusted subset still excludes them.
+
+| Task | Calls | s/call | First edit | Edits | Patch | End | Why it did not resolve |
+|---|---|---|---|---|---|---|---|
+| fastapi_15023 | 19 | 15.9 | call 10 | 6 | 4414 | 4.5-min timeout | 3 import lines deleted again (StreamingResponse moved, imports dropped); also the inline_snapshot confound |
+| fastapi_15280 | 20 | 14.2 | call 21* | 1 | 0 | timeout | April Fool's; motion toward `vibe()` but nothing submitted |
+| fastapi_15588 | 7 | 41.4 | call 6 | 1 | 885 | timeout | patched sse.py but broke it - `_check_id_no_null` renamed while call sites still use the old name (no import smoke test, rule 16) |
+| fastapi_15589 | 17 | 16.8 | call 8 | 1 | 0 | timeout | wrote the fix but the clock beat the submit; the class of loss the call cap was meant to remove |
+| fastapi_15661 | 14 | 20.5 | none | 0 | 0 | timeout | NO EDIT ATTEMPTED (7 reads + 7 commands) |
+| httpx_3672 | 20 | 13.6 | call 19 | 2 | 695 | timeout | wheel confound; `httpx.Stream` missing |
+| requests_7315 | 16 | 12.5 | call 4 | 1 | 522 | exit 1 | wheel confound; the patch is again the exact gold change with the guard deleted - the wheel grades it wrong |
+| requests_7427 | 6 | 45.8 | call 4 | 1 | 1468 | timeout | wheel confound; patch direction real (`should_bypass_proxies` boundary matching) |
+| rich_4070 | 14 | 20.1 | call 3 | 3 | 2002 | exit 1 | 6 import lines deleted AGAIN + a literal `
+
+` line left in logging.py; 123/124 pass but the loop still self-sabotages |
+| rich_4077 | 16 | 7.8 | call 10 | 1 | 396 | **resolved** | 6 import smoke tests this time; the pace block finally paid off on this task shape |
+
+Summary: **Resolved 1/10, trusted 1/7.** Timeouts 8/10, empty patches 3/10
+(down from 4), mean 17.5 s/call (148 calls), mean agent time 258 s, projected
+full run 10.6 h. Only fastapi_15589's shape (wrote the fix, was mid-read when
+the clock fired) is a *new* failure mode the call cap was specifically meant to
+eliminate; zero empty patches cite `budget_warning` miss.
+
+### What iteration 10 actually changed
+
+- The budget warning **worked** - 7/10 tasks invoked `submit_patch` or had enough
+  calls to get there; empty-patch timeouts dropped 4 -> 3. But 8/10 still hit the
+  4.5-min clock at 17.5 s/call, so the call cap at 20 is NOT the binding limit
+  yet (20 x 11.4 predicted 228 s of work; 17.5 x 20 = 350 s, already over).
+- The adapter contributed exactly the same 1/10 as base did in the A/B (the
+  adapter arm is not a learning signal at the current cap and prompt mix).
+- The recurring self-sabotage is unchanged: import lines deleted in the same
+  2 tasks (15023, 4070) despite rules 12 and 13, and rule 16 (import smoke
+  test) was skipped in 4/10 patches. These are SFT targets, not prompt work -
+  the next lever is the training set regeneration + DDP run, not more
+  pruning of system.md.
+
+### Reading
+
+The 30-call baseline at a 4.5-min clock was measuring the clock, not the
+agent; the 20-call cap made the budget warning fire in-band at call 10 but
+did not change the outcome on this 10-task sample (1/10 -> 1/10). Iteration
+3 got 2/10 only with a 30-minute/50-call allowance. **The gap to submission
+quality is structural, not prompt tuning.**
+
+Not touched: `submission/` content, HOLDOUT, the SFT export. Iteration 10 is
+otherwise unchanged from the prep entry above.
