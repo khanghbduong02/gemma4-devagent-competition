@@ -1242,6 +1242,10 @@ if not sft:
 print(f'  SFT data: {sft[0]}')
 env = os.environ.copy()
 env['SFT_TRAIN_JSONL'] = str(sft[0])
+# The first OOM log recommends this explicitly; the alloc-conf only helps when
+# set before torch initializes CUDA in the workers, so it must ride in the
+# launch env (the launched processes' environment), not this notebook process.
+env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
 # The script's tp-level default reads SFT_TRAIN_JSONL (added after the first
 # real attempt exposed the gap), but pass --data too so the launch is explicit
 # in the log and never depends on which copy of the script was mounted.
@@ -2047,6 +2051,44 @@ def _local_rank() -> int | None:
     return int(raw) if raw else None
 
 
+def prepare_light(model):
+    """Freeze + gradient-checkpoint prep WITHOUT peft's blanket fp32 upcast.
+
+    prepare_model_for_kbit_training() casts EVERY fp16/bf16 parameter to
+    fp32 (peft/src/peft/utils/other.py; no argument skips it). On this base
+    the unquantized embed_tokens + lm_head are 262144 x 2560 each (~1.3 GiB
+    bf16 -> 2.6 GiB fp32, plus the bf16 original still live during the
+    cast): the first live DDP attempt died exactly there on every rank -
+    'OutOfMemoryError: Tried to allocate 5.25 GiB' on a 22 GiB L4 with
+    17.5 GiB resident (log 2026-10-10 20:54). Nothing LoRA trains is among
+    those weights, so the cast bought nothing but the OOM.
+
+    What QLoRA actually needs for numerical stability - frozen base
+    (requires_grad=False everywhere) and fp32 NORM weights - is done here,
+    the way the peft authors patch it back by hand elsewhere:
+
+        model.gradient_checkpointing_enable(...)
+        model.enable_input_require_grads()
+        get_peft_model(model, LoraConfig(...))          # freezes + adds adapters
+
+    Norm weights are tiny (~100 MB all layers), so upcasting only those
+    keeps the base within the single-L4 budget the header promises.
+    """
+    import torch
+
+    for param in model.parameters():
+        param.requires_grad = False
+    norms = [n for n, p in model.named_parameters()
+             if p.dtype in (torch.float16, torch.bfloat16) and 'norm' in n.lower()
+             and p.__class__.__name__ != 'Params4bit']
+    for name in norms:
+        model.get_parameter(name).data = model.get_parameter(name).data.to(torch.float32)
+    print(f'  prepare_light: upcast {len(norms)} norm weights to fp32; frozen everything '
+          'else untouched (peft\'s blanket fp32 cast of the frozen embeddings is '
+          'what OOMed the first DDP attempt)')
+    return model
+
+
 def load_torch_model(local_model) -> tuple:
     """transformers + peft + bitsandbytes, with no Unsloth patch in the path.
 
@@ -2061,7 +2103,7 @@ def load_torch_model(local_model) -> tuple:
     ~single-GPU speed anyway. One 4-bit copy of 31B + rank-16 LoRA + 8-bit
     optimizer fits one L4 (24 GiB), so nothing has to be sharded here.
     """
-    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training  # noqa: E402
+    from peft import LoraConfig, get_peft_model  # noqa: E402
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig  # noqa: E402
 
     source = str(local_model) if local_model else MODEL_NAME
@@ -2093,7 +2135,7 @@ def load_torch_model(local_model) -> tuple:
     )
     devices = {str(p.device) for p in model.parameters()}
     print(f'  loaded as {type(model).__name__} across {len(devices)} device(s)')
-    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    model = prepare_light(model)
     # Non-reentrant checkpointing keeps the recomputed region's graph correct and
     # is what Unsloth's own wrapper forces; be explicit instead of version-dependent.
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={'use_reentrant': False})

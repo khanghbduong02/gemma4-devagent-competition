@@ -113,6 +113,10 @@ if not sft:
 print(f'  SFT data: {sft[0]}')
 env = os.environ.copy()
 env['SFT_TRAIN_JSONL'] = str(sft[0])
+# The first OOM log recommends this explicitly; the alloc-conf only helps when
+# set before torch initializes CUDA in the workers, so it must ride in the
+# launch env (the launched processes' environment), not this notebook process.
+env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
 # The script's tp-level default reads SFT_TRAIN_JSONL (added after the first
 # real attempt exposed the gap), but pass --data too so the launch is explicit
 # in the log and never depends on which copy of the script was mounted.
