@@ -1790,7 +1790,13 @@ def print_adapter_report(path: Path, indent: str = '  ') -> str:
 # ---------------------------------------------------------------------------
 
 def _ids(result) -> list[int]:
-    """apply_chat_template returns a list, or a BatchEncoding on some versions."""
+    """apply_chat_template returns a list, or a BatchEncoding on some versions.
+
+    Note the danger this guards: BatchEncoding IS a dict, and bare `list(x)`
+    then yields the KEYs ('input_ids', 'attention_mask'). The standalone
+    training script (v5) still had that bare list() and every DDP rank
+    skipped all 102 examples with 'empty assistant continuation' because both
+    renders became the 2-element key list (log 2026-10-10 23:19)."""
     if isinstance(result, dict):
         return list(result['input_ids'])
     if hasattr(result, 'input_ids'):

@@ -259,6 +259,27 @@ def _chat_messages(messages: list[dict]) -> list[dict]:
     return out
 
 
+def _ids(result) -> list[int]:
+    """apply_chat_template returns a plain list here, or a BatchEncoding elsewhere.
+
+    Why this exists: transformers' BatchEncoding IS a dict, so bare `list(x)`
+    then yields the KEYs ('input_ids', 'attention_mask'), not token ids. With
+    those 2-element "sequences" the prompt render and the full render compare
+    equal over their entire shared prefix, build_sequence() raised "empty
+    assistant continuation" on every one of the 102 examples and the fourth
+    Cell D attempt died with 'no trainable sequences with this tokenizer'
+    (log 2026-10-10 23:19). The notebook cell has normalized via this helper
+    since that same mode was first hit; the standalone script never got it
+    because no session had reached sequence building until the model-loading
+    bugs were fixed first.
+    """
+    if isinstance(result, dict):
+        return list(result["input_ids"])
+    if hasattr(result, "input_ids"):
+        return list(result.input_ids)
+    return list(result)
+
+
 def _render(tokenizer, messages: list[dict], add_generation_prompt: bool,
             tools: list[dict] | None = None) -> list[int]:
     """apply_chat_template that works for a processor and for a bare tokenizer."""
@@ -266,14 +287,14 @@ def _render(tokenizer, messages: list[dict], add_generation_prompt: bool,
     if tools:
         kwargs["tools"] = tools
     try:
-        return list(tokenizer.apply_chat_template(_chat_messages(messages), **kwargs))
+        return _ids(tokenizer.apply_chat_template(_chat_messages(messages), **kwargs))
     except (TypeError, KeyError):
         # No parts-based renderer: retry on the text tokenizer behind the
         # processor, which renders the same template without the visual pass.
         engine = getattr(tokenizer, "tokenizer", None)
         if engine is None or engine is tokenizer:
             raise
-        return list(engine.apply_chat_template(messages, **kwargs))
+        return _ids(engine.apply_chat_template(messages, **kwargs))
 
 
 def build_sequence(example: dict, tokenizer, tools: list[dict] | None, max_len: int):
