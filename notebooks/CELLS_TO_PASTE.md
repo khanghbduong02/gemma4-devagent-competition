@@ -21,6 +21,9 @@ If a code block is long, hover over it and use the copy button (top-right of the
 | **D** | Eval cell - the one that actually runs the agent | REPLACES eval cell. | Every scored run. |
 | **E** | Diagnostics cell | REPLACES last cell. | Every run (free - it only reads files already on disk). |
 | **F** | Train the LoRA adapter (stage 1 SFT) | New cell. | Only when you want to train - its own GPU session, never the scored one. |
+| **P** | Probe - the shape of the key that reaches SDPA | New cell. | Temporary. Only after Cell F fails inside training, in that same session. |
+| **Q** | Check an adapter you already trained | New cell. | Any time - after Cell F's `[6/6]`, or in a later session with the adapter attached. No GPU, seconds. |
+| **R** | Set up the working bundle, then set the arm | New cell. Paste it right after the cell that copies the Dataset, or instead of it. | Every session, BEFORE Cell A. Set `ARM` for arm A or arm B. |
 
 ## Cell A - Verify the submission bundle and harness versions
 
@@ -1117,25 +1120,47 @@ else:
 - **Where it goes:** New cell, at the very BOTTOM of the notebook, after everything else.
 - **New or replaces:** New cell - add it.
 - **When to run:** Only when you want to train. It is the slowest cell in the notebook (tens of minutes) and needs a GPU.
-- **What it does:** Downloads the 4-bit Gemma 4 31B from Hugging Face, trains a rank-16 LoRA on the assistant turn of `sft_train.jsonl` (the system/user prompt is context only - the loss is masked to the tool calls), checkpoints into `/kaggle/working/lora_out`, then copies the finished adapter into a submission layout at `adapters/main_lora/` and uncomments the `adapter:` line in that copy's `agent.yaml`. It finishes by checking the trained adapter's `lora_B` weights are not all zero - the wheelhouse's sample adapters ARE all zero, so this is the one check that the adapter will change behaviour.
+- **What it does:** Loads the 4-bit Gemma 4 31B from an attached Kaggle dataset (it cannot be downloaded - see setup item 2), trains a rank-16 LoRA on the assistant turn of `sft_train.jsonl` (the system/user prompt is context only - the loss is masked to the tool calls), checkpoints into `/kaggle/working/lora_out`, then copies the finished adapter into a submission layout at `adapters/main_lora/` and uncomments the `adapter:` line in that copy's `agent.yaml`. It finishes by checking the trained adapter's `lora_B` weights are not all zero - the wheelhouse's sample adapters ARE all zero, so this is the one local proof that the adapter can change behaviour. It prints the range of `|value|` over the language tower's `lora_B` (the vision tower's stay zero on purpose: the SFT data is text-only) and ends in a verdict: `REAL`, `NO-OP`, `PARTIAL` or `DIVERGED`. The first run's version of this check printed `(not checked)` for all 616 tensors because it only looked at their dtype, which proves nothing - peft initialises every `lora_B` to zeros and a trained one is stored as F32 too. **Cell Q** below is the same checker, standalone, so an adapter that already exists can be checked without retraining.
+- **Two loaders, one cell:** `BACKEND` (see the tuning knobs) chooses the loader. `auto`, the default, tries Unsloth and then checks it with a single real training forward *before* `Trainer` is built - in training mode, with gradients and bf16 autocast, on one real batch, including the `mm_token_type_ids` Unsloth's Trainer patch injects. If that forward fails, that model is released and the same 4-bit weights are reloaded with plain transformers + peft + bitsandbytes, so the cell trains either way. Unsloth 2026.10.1 fails that check with `ValueError: too many values to unpack (expected 4)` from `repeat_kv`, because the Gemma 4 attention it generates builds a key with more than 4 dims; checkpoints are written per backend (`lora_out/unsloth`, `lora_out/torch`) so a resume can never mix them.
 
 > **Run it in its OWN session, not the scored one.** `pip install unsloth` can change torch/transformers, and the vLLM server cell needs the versions the competition wheelhouse pinned. Train here, then start a fresh session for the A/B eval.
 
 - **One-time setup, before the first run:**
   1. Upload your local `training/data/` folder (it holds `sft_train.jsonl`, `sft_holdout.jsonl`, `manifest.json`) as a Kaggle Dataset and attach it to this notebook. The cell finds `sft_train.jsonl` anywhere under `/kaggle/input`.
-  2. Create a Hugging Face token with the Gemma license accepted and save it as the Kaggle secret `HF_TOKEN` (Add-ons -> Secrets). Gemma is a gated repo, so without it the download returns 401.
-  3. **On nvidiaL4, attach a staged copy of the training base and of unsloth's wheels.** Kaggle only offers L4s to notebooks attached to the competition, and every L4 session runs with Internet disabled, so the install and the Hugging Face download cannot happen in the session that trains. In a throwaway session that is *not* attached to the competition (Internet ON, **CPU only** - staging is pure network and disk, so it should not spend GPU hours) run `!pip download -q unsloth -d /kaggle/working/wheelhouse` and `snapshot_download('unsloth/gemma-4-31B-it-unsloth-bnb-4bit', local_dir='/kaggle/working/model')`, putting the gated-repo token where the download can see it first (`os.environ['HF_TOKEN'] = UserSecretsClient().get_secret('HF_TOKEN')` - a Kaggle secret is not an environment variable, so without that line the download 401s), then **Save Version → Save & Run All (Commit)** and attach that output here - the commit keeps that notebook's Internet setting and can read attached secrets, because the competition is *not* attached to it; if the commit fails, run the cells interactively and use Save Version → **Quick Save** with the advanced "save output files" option. The cell finds both under `/kaggle/input` by itself - a `**/wheelhouse` directory of `.whl` files, and a Gemma `config.json` beside `*.safetensors` - and switches to a `--no-index` install plus the local path; `SFT_WHEELHOUSE`, `SFT_MODEL_DIR` and `SFT_INPUT_DIR` override the search. Without them it falls back to PyPI + the hub and says so in `[1/6]`.
-- **Checkpointing / resume:** it writes `checkpoint-*` directories under `/kaggle/working/lora_out` and automatically continues from the newest one. `/kaggle/working` persists for the life of the session only - a NEW session starts with an empty one. To continue across sessions, Save Version before the session dies (that makes the working directory the version's output), then in the next session add that version's output as an input and copy `/kaggle/input/<slug>/lora_out` to `/kaggle/working/lora_out` before running this cell, because `OUT_DIR` is hard-coded to `/kaggle/working/lora_out`. For the 102-example set one session should be enough; see `docs/training_plan.md` -> "LoRA now: the ordered runbook" for the full step-by-step.
+  2. Attach the public dataset `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` (Add Input -> Datasets). **Do not download the base model.** No Hugging Face token is needed: the hub API reports `"gated": false` for `unsloth/gemma-4-31B-it-unsloth-bnb-4bit`, so there is no licence to accept and nothing to 401. Add the `HF_TOKEN` secret only if the self-staging recipe below returns a real 401.
+  3. Attach a wheelhouse built in an Internet session - a `**/wheelhouse` directory of `.whl` files, about 150 MB - because an L4 session has no network and PyPI is unreachable there.
+
+     **Why not download the base model?** Because an offline L4 session cannot persist it. The 4-bit repo is **19,081,791,721 B = 19.08 GB (17.77 GiB)** of shards, and Kaggle caps `/kaggle/working` at **19.5 GB** while measuring nearer **18 GB free**. Two attempts died on exactly that: `os error 28` inside `xet_get` first (Xet keeps a second copy under `local_dir`; `pip uninstall -y hf-xet` is what turns it off, since the env flag is ignored by some versions - the traceback moving to `http_get` is how you know), then `os error 28` inside `http_get` with the 4,161 MB shard refused at 3,065 MB free. **No setting makes 19.08 GB of payload fit a 19.5 GB cap.**
+
+     **The base is already on Kaggle as a dataset.** `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` was checked file by file against the hub on 2026-10-06 and every size matches - the four shards (4,955,672,168 / 4,968,118,751 / 4,996,516,483 / 4,161,484,319 B), `model.safetensors.index.json` (349,481), `tokenizer.json` (32,169,626), `config.json` (5,586), `processor_config.json` (1,688), `generation_config.json` (208), `README.md` (27,903) and `.gitattributes` (1,570) - i.e. `unsloth/gemma-4-31B-it-unsloth-bnb-4bit` at revision `8e256fc6d63003fc0ca8c91b976e6dcc38433385`. Its `chat_template.jinja` is 16,934 B with sha256 `94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413`, **byte-identical to the chat template of the served competition checkpoint** - which matters more than the weights, because the template fixes the tokenization and where the loss mask falls, and `sft_train.jsonl` was rendered with exactly this one. The hub copy of that file is a different 18,924 B template, so the dataset is the more faithful choice here. Its `tokenizer_config.json` differs from the hub copy only inside the embedded `chat_template` string - `<pad>`, `<eos>`, `padding_side=left` and `response_schema` are identical - and `tokenizer.json` matches byte for byte. Cell F `[1/6]` prints each shard size and the template digest (`report_base_dir()`), so the run log proves which bytes were used; `SFT_MODEL_DIR` overrides the choice.
+
+     **To stage your own copy instead** (rather than train on a stranger's mirror), download **outside** `/kaggle/working` and publish it as a **dataset** - a dataset is not subject to the 19.5 GB cap, and the publish happens server-side. In a session NOT attached to the competition, Internet ON, **no accelerator** (staging is pure network and disk, so it must not spend GPU hours):
+
+     ```python
+     !df -h /kaggle/temp                     # confirm more than 20 GB free
+     !pip uninstall -y hf-xet                # the reliable way to turn Xet off
+
+     import os
+     os.environ['HF_HUB_DISABLE_XET'] = '1'  # some versions ignore the flag
+     from huggingface_hub import snapshot_download
+     snapshot_download('unsloth/gemma-4-31B-it-unsloth-bnb-4bit',
+                       local_dir='/kaggle/temp/model', max_workers=1)
+     ```
+
+     Then publish it from that same session - Kaggle's own recipe for datasets over 20 GB is their notebook "How to create very large datasets from a notebook": save the Kaggle username and key as the secrets `KAGGLE_USERNAME` and `KAGGLE_KEY`, write a `dataset-metadata.json` into the directory, and run `!kaggle datasets create -p /kaggle/temp/model -r zip`. Two catches: a private dataset is capped at 20 GB and this one is 19.08 GB, and `/kaggle/temp` dies with the session, so the upload must succeed in that session.
+
+     The **wheelhouse** has neither problem (about 150 MB; `pip download` resolves against the installed packages, so it is only what unsloth adds, not a second copy of torch). Build it and save it as that notebook's version output with **Save Version -> Save & Run All (Commit)**, which re-runs the notebook in a fresh session and keeps `/kaggle/working` as the version output; if the commit fails, run the cells interactively and use **Quick Save** with the advanced "save output files" option. The cell finds both under `/kaggle/input` by itself and then needs no network at all; without them it falls back to PyPI + the hub and says so in `[1/6]`.
+- **Checkpointing / resume:** it writes `checkpoint-*` directories under `/kaggle/working/lora_out` and automatically continues from the newest one. `/kaggle/working` persists for the life of the session only - a NEW session starts with an empty one. To continue across sessions, Save Version before the session dies (that makes the working directory the version's output), then in the next session add that version's output as an input and copy `/kaggle/input/<slug>/lora_out` to `/kaggle/working/lora_out` before running this cell, because `OUT_DIR` is hard-coded to `/kaggle/working/lora_out` - and the checkpoints sit in a per-backend subdirectory of it (`lora_out/unsloth` or `lora_out/torch`), so copy that subdirectory back, not just `lora_out`. For the 102-example set one session should be enough; see `docs/training_plan.md` -> "LoRA now: the ordered runbook" for the full step-by-step.
 - **Where the adapter lands:** by default it writes a **copy** at `/kaggle/working/submission_with_adapter`, so the scored bundle is untouched. The cell prints the exact `AGENT_DIR = Path('...')` line to put before the **Cell - Package Submission Archive** cell. To edit `/kaggle/working/submission` itself instead, set `INSTALL_IN_PLACE = True` near the top of the cell.
-- **Tuning knobs (top of the cell):** `RANK` (16, must stay <= the server's `max_lora_rank` of 128), `MAX_SEQ_LEN` (8192), `EPOCHS`, `SAVE_STEPS`, `LIMIT` (train on only the first N examples to smoke-test the plumbing).
-- **Needs:** a **bf16-capable** GPU with about 22 GiB - the competition's nvidiaL4 accelerator - and, because every L4 session is forced offline, a staged base model plus wheelhouse (setup item 3). A `2x T4` session fails on purpose: the T4 has no bf16, Unsloth drops to float32, and the cell exits at `[1/6]` with that reason instead of OOMing an hour later. A 16 GiB local card does not fit either.
+- **Tuning knobs (top of the cell):** `RANK` (16, must stay <= the server's `max_lora_rank` of 128), `MAX_SEQ_LEN` (8192), `EPOCHS`, `SAVE_STEPS`, `LIMIT` (train on only the first N examples to smoke-test the plumbing), `BACKEND` (`auto` tries Unsloth and falls back to plain transformers + peft + bitsandbytes when the first real forward fails - which is what happens on the current Kaggle image; `torch` skips the Unsloth load entirely).
+- **Needs:** a **bf16-capable** GPU with about 22 GiB - the competition's nvidiaL4 accelerator - and, because every L4 session is forced offline, an attached base model plus wheelhouse (setup items 2 and 3). A `2x T4` session fails on purpose: the T4 has no bf16, Unsloth drops to float32, and the cell exits at `[1/6]` with that reason instead of OOMing an hour later. A 16 GiB local card does not fit either.
 
 ```python
 # Cell F - Stage 1 SFT: train a LoRA adapter on the gold patches, then install
 # it into the submission layout.
 #
 # Run this in a GPU session (Accelerator: nvidiaL4 for this competition). It
-# downloads the 4-bit Gemma 4 31B, trains a rank-16 LoRA on the assistant turn
+# loads the 4-bit Gemma 4 31B from the attached dataset, trains a rank-16 LoRA
 # of sft_train.jsonl, checkpoints to /kaggle/working so a later session can
 # resume, and copies the finished adapter into
 # <submission>/adapters/main_lora/ with the `adapter:` line enabled.
@@ -1149,40 +1174,93 @@ else:
 #   1. Upload `training/data/` as a Kaggle Dataset (it holds sft_train.jsonl,
 #      sft_holdout.jsonl, manifest.json). This cell finds sft_train.jsonl under
 #      /kaggle/input automatically.
-#   2. A Hugging Face token with the Gemma license accepted, in the notebook
-#      secret `HF_TOKEN` (Add-ons -> Secrets). Gemma is a gated repo.
-#   3. On the accelerator that can actually do this (nvidiaL4), two staged
-#      inputs, because the competition only offers L4s on notebooks ATTACHED to
-#      it, and those sessions have Internet DISABLED. Build both in one
-#      throwaway session - a plain notebook, not attached to the competition,
-#      Internet ON, CPU only; no accelerator, because staging is pure network
-#      and disk and must not spend GPU hours - by running:
+#   2. Attach the public dataset `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit`
+#      (Add Input -> Datasets). Do NOT download the base model: see below.
+#   3. Attach a wheelhouse built in an Internet session - a `**/wheelhouse`
+#      directory of `.whl` files, about 150 MB - because an L4 session has no
+#      network and PyPI is unreachable there.
 #
-#          !pip download -q unsloth -d /kaggle/working/wheelhouse
-#          import os
-#          from kaggle_secrets import UserSecretsClient
-#          from huggingface_hub import snapshot_download
-#          os.environ['HF_TOKEN'] = UserSecretsClient().get_secret('HF_TOKEN')
-#          snapshot_download('unsloth/gemma-4-31B-it-unsloth-bnb-4bit',
-#                            local_dir='/kaggle/working/model')
+#   No Hugging Face token is needed anywhere. `unsloth/gemma-4-31B-it-unsloth-
+#   bnb-4bit` is NOT gated - the hub API answers "gated": false for it - so
+#   there is no licence to accept and nothing to 401. Create the `HF_TOKEN`
+#   secret only if the staging recipe at the bottom of this header ever
+#   reports a real 401.
 #
-#      The UserSecretsClient line matters: a Kaggle secret is not an environment
-#      variable, and Gemma is gated, so without it the download 401s.
+# Why not download the base model into the training session?
 #
-#      then Save Version -> Save & Run All (Commit) and attach that version's
-#      output to this notebook. Save & Run All is the right choice for THAT
-#      notebook: it re-runs it in a fresh session, and Kaggle keeps
-#      /kaggle/working (up to 20 GB) as the version output. That run keeps the
-#      notebook's own Internet setting and can read attached secrets, and the
-#      competition is NOT attached there, so neither gets forced off. If the
-#      commit fails, run the cells interactively and use Save Version ->
-#      Quick Save with the advanced "save output files" option instead.
-#      'pip download' resolves against the session's installed packages, so the
-#      wheelhouse is only what unsloth adds (~150 MB), not a second copy of
-#      torch. This cell finds both under /kaggle/input by itself, and with them
-#      attached it needs no network at all. The model alone is ~17.4 GiB, close
-#      to the 20 GB output cap, so stage it in a session of its own if saving
-#      the version complains.
+#   Because an offline L4 session cannot persist it. The 4-bit repo is
+#   19,081,791,721 B = 19.08 GB (17.77 GiB) of shards, and Kaggle caps
+#   /kaggle/working at 19.5 GB while measuring nearer 18 GB free. Two
+#   attempts died on exactly that: first `os error 28` inside xet_get (Xet
+#   keeps a second copy of the file under local_dir), then `os error 28`
+#   inside http_get once Xet was off, with the 4,161 MB shard refused at
+#   3,065 MB free. No setting makes 19.08 GB of payload fit a 19.5 GB cap.
+#
+#   The base is already on Kaggle as a dataset, so this cell never downloads
+#   it. `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` was checked file by file
+#   against the hub on 2026-10-06 and every size matches:
+#
+#     model-00001-of-00004.safetensors    4,955,672,168   (same at the hub)
+#     model-00002-of-00004.safetensors    4,968,118,751   (same at the hub)
+#     model-00003-of-00004.safetensors    4,996,516,483   (same at the hub)
+#     model-00004-of-00004.safetensors    4,161,484,319   (same at the hub)
+#     model.safetensors.index.json              349,481
+#     tokenizer.json                         32,169,626
+#     config.json                                 5,586
+#     processor_config.json                       1,688
+#     generation_config.json                        208
+#     README.md / .gitattributes         27,903 / 1,570
+#
+#   That is unsloth/gemma-4-31B-it-unsloth-bnb-4bit at revision
+#   8e256fc6d63003fc0ca8c91b976e6dcc38433385. Its chat_template.jinja is
+#   16,934 B, sha256
+#   94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413 - which
+#   is byte-identical to the chat template of the SERVED competition
+#   checkpoint (gemma-4-31b-it-qat-w4a16-ct). That matters more than the
+#   weights: the template decides the tokenization and where the loss mask
+#   falls, and sft_train.jsonl was rendered with exactly this template. The
+#   hub copy of that file is a DIFFERENT, larger template, so the dataset is
+#   the more faithful choice here, not a compromise. Its
+#   tokenizer_config.json differs from the hub copy only inside the embedded
+#   chat_template string - <pad>, <eos>, padding_side=left and
+#   response_schema are identical - and tokenizer.json matches byte for byte.
+#
+#   `find_local_model()` finds the mount by itself (a Gemma config.json with
+#   tokenizer_config.json and *.safetensors beside it) and report_base_dir()
+#   prints the shard sizes and the template digest, so the log proves which
+#   bytes this run trained on. SFT_MODEL_DIR overrides the choice.
+#
+# Staging your own copy instead? Download OUTSIDE /kaggle/working and publish
+# it as a DATASET, not as a notebook output: a dataset is not subject to the
+# 19.5 GB cap, and the publish step runs server-side. In a session that is
+# NOT attached to the competition, Internet ON and NO GPU (staging is pure
+# network and disk, so it must not spend GPU hours):
+#
+#     !df -h /kaggle/temp                     # confirm more than 20 GB free
+#     !pip uninstall -y hf-xet                # the reliable way to turn Xet off
+#     import os
+#     os.environ['HF_HUB_DISABLE_XET'] = '1'  # some versions ignore the flag
+#     from huggingface_hub import snapshot_download
+#     snapshot_download('unsloth/gemma-4-31B-it-unsloth-bnb-4bit',
+#                       local_dir='/kaggle/temp/model', max_workers=1)
+#
+#   Then publish it from that same session - Kaggle own recipe for datasets
+#   larger than 20 GB is their notebook "How to create very large datasets
+#   from a notebook": put the Kaggle username and key in the notebook secrets
+#   KAGGLE_USERNAME and KAGGLE_KEY, write a dataset-metadata.json into the
+#   directory, and run
+#
+#     !kaggle datasets create -p /kaggle/temp/model -r zip
+#
+#   Two catches: a private dataset is capped at 20 GB and this one is
+#   19.08 GB, and /kaggle/temp is scratch that dies with the session, so the
+#   upload has to succeed in that session. The wheelhouse has neither problem
+#   (about 150 MB - `pip download` resolves against the installed packages, so
+#   it is only what unsloth adds, not a second copy of torch) and can still be
+#   saved as that notebook version output with Save Version -> Save & Run All
+#   (Commit), which re-runs it in a fresh session and keeps /kaggle/working.
+#   Do NOT use Save & Run All on THIS notebook: it would retrain from scratch
+#   and spend another L4 slot.
 #
 # Why this model: the competition ships gemma-4-31b-it-qat-w4a16-ct, a
 # compressed-tensors W4A16 file that no peft/QLoRA loader accepts, so the
@@ -1190,8 +1268,43 @@ else:
 # model - identical layer names and dimensions, which is what makes vLLM able
 # to load the adapter back onto the quantized base at serving time.
 #
+# Two loaders, one cell.
+#
+# BACKEND='auto' (the default) tries Unsloth first and, if the very first
+# training forward fails, tears that model down and reloads the SAME 4-bit
+# weights with plain transformers + peft + bitsandbytes. That fallback exists
+# because Unsloth 2026.10.1 with transformers 5.16.1 is broken for Gemma 4 here:
+# it rewrites ALL_ATTENTION_FUNCTIONS['sdpa'] and generates its own copy of the
+# attention into unsloth_compiled_cache, and the first training step raises
+#
+#   ValueError: too many values to unpack (expected 4)
+#
+# from repeat_kv() in transformers/integrations/sdpa_attention.py, because the
+# key that reaches SDPA has more than 4 dims. UNSLOTH_GEMMA4_FLASH_SLIDING=0
+# does not help: that flag only gates the fast kernel, never the wrapper, and
+# the failure happens in the original SDPA the router falls back to anyway.
+# (Both facts come from the Unsloth sources: the router installs itself into
+# ALL_ATTENTION_FUNCTIONS['sdpa'] unconditionally and passes query/key/value
+# through untouched, and the 31B has num_kv_shared_layers = 0, so its KV-sharing
+# patches are no-ops.) BACKEND='unsloth' reproduces the breakage on purpose;
+# BACKEND='torch' skips the Unsloth load entirely, which saves a few minutes.
+#
+# The decision is made by preflight(): one real forward, in training mode, with
+# gradients, bf16 autocast and the `mm_token_type_ids` Unsloth's Trainer patch
+# injects, on one real training batch. It runs BEFORE Trainer exists, so a
+# broken backend costs seconds instead of a session. Checkpoints are written per
+# backend (lora_out/unsloth, lora_out/torch) so a resume can never mix the two.
+#
+# [2/6] runs for both backends, not just the Unsloth one: the same command
+# resolves bitsandbytes, peft and accelerate, and that command is the one
+# already proven to work in this session. The stock backend simply never imports
+# unsloth, so none of its patches are installed.
+#
 # This cell mirrors `training/train_lora_sft.py`; keep the two in step.
+import array
+import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -1208,6 +1321,11 @@ AGENT_DIR = Path(globals().get('AGENT_DIR', WORKING_DIR / 'submission'))
 
 OUT_DIR = WORKING_DIR / 'lora_out'          # checkpoints + final adapter
 MODEL_NAME = 'unsloth/gemma-4-31B-it-unsloth-bnb-4bit'
+# sha256 of chat_template.jinja in the served competition checkpoint
+# (gemma-4-31b-it-qat-w4a16-ct) - and, byte for byte, in the Kaggle dataset this
+# cell is meant to load. The template fixes the tokenization and the loss mask,
+# so a mount carrying a different one deserves a warning.
+SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413'
 MAX_SEQ_LEN = 8192
 RANK = 16                                   # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
@@ -1216,6 +1334,17 @@ GRAD_ACCUM = 8
 LR = 2e-4
 SAVE_STEPS = 25
 LIMIT = 0                                   # >0 trains on only the first N examples
+
+# Which loader trains. 'auto' tries unsloth, verifies it with one real forward,
+# and falls back to plain transformers + peft + bitsandbytes when that check
+# fails - which is what happens on this image (see the header). 'torch' skips
+# the unsloth load altogether and saves a few minutes.
+BACKEND = 'auto'                            # 'auto' | 'unsloth' | 'torch'
+BACKEND_ORDER = {
+    'auto': ('unsloth', 'torch'),
+    'unsloth': ('unsloth',),
+    'torch': ('torch',),
+}
 
 # True edits /kaggle/working/submission in place (the bundle the eval cell
 # uses). False writes a separate copy so the scored bundle stays untouched -
@@ -1283,6 +1412,35 @@ def find_local_model() -> Path | None:
     return None
 
 
+def report_base_dir(model_dir: Path) -> None:
+    """Print the staged shards and the chat template digest for the run log.
+
+    Cheap stdlib check, no torch. A truncated mount and a template that is not
+    the one the SFT data was rendered with are the two ways an attached base
+    silently trains the wrong thing, so say what was mounted out loud.
+    """
+    index = model_dir / 'model.safetensors.index.json'
+    if index.exists():
+        try:
+            weight_map = json.loads(index.read_text(encoding='utf-8'))['weight_map']
+        except (OSError, ValueError, KeyError):
+            weight_map = {}
+        for name in sorted(set(weight_map.values())):
+            shard = model_dir / name
+            size = f'{shard.stat().st_size / 2**30:.2f} GiB' if shard.exists() else 'MISSING'
+            print(f'    shard {name}: {size}')
+    template = model_dir / 'chat_template.jinja'
+    if not template.exists():
+        print('    note: no chat_template.jinja here; the tokenizer supplies the template')
+        return
+    digest = hashlib.sha256(template.read_bytes()).hexdigest()
+    print(f'    chat_template.jinja: {template.stat().st_size} B sha256 {digest}')
+    if digest == SERVED_TEMPLATE_SHA256:
+        print('    template matches the served competition checkpoint')
+    else:
+        print('    WARNING: template differs from the served competition checkpoint;')
+        print('             tokenization and loss mask may not match what gets scored')
+
 def find_wheelhouse() -> Path | None:
     """A directory of `.whl` files under INPUT_DIR to install unsloth from."""
     override = os.environ.get('SFT_WHEELHOUSE')
@@ -1295,11 +1453,16 @@ def find_wheelhouse() -> Path | None:
 
 
 def install_unsloth(wheelhouse: Path | None) -> None:
-    """Install unsloth, preferring an attached wheelhouse over PyPI.
+    """Install the training stack, preferring an attached wheelhouse over PyPI.
 
     `--no-index` is what makes this work offline: it forbids PyPI entirely, so
     the install either comes out of the wheelhouse or fails loudly. Rebuild the
     wheelhouse in an Internet session if it fails.
+
+    This runs for BOTH backends, not just the Unsloth one: the same command is
+    what resolves bitsandbytes, peft and accelerate, and it is the command that
+    is already proven to work in this session. The torch backend simply never
+    imports unsloth, so none of its runtime patches are installed.
     """
     if wheelhouse is None:
         subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'unsloth'], check=True)
@@ -1313,33 +1476,143 @@ def load_examples(path: Path, limit: int = 0) -> list[dict]:
     return rows[:limit] if limit else rows
 
 
-def safetensors_lora_b_report(path: Path) -> dict:
-    """Check that the trained adapter is not an all-zero no-op.
+# safetensors dtype -> bytes per value / (array code for the raw words, mask
+# that clears the sign bit). `array` and `struct` are stdlib, so this runs with
+# no torch and no numpy.
+_LORA_B_WIDTH = {'F32': 4, 'F16': 2, 'BF16': 2}
+_LORA_B_WORDS = {'F32': ('I', 0x7FFFFFFF), 'F16': ('H', 0x7FFF), 'BF16': ('H', 0x7FFF)}
 
-    The wheelhouse's sample adapters are no-ops (every lora_B is zero), so a
-    trained adapter must clear this or the submission would change nothing.
-    Pure stdlib - reads the safetensors header, no torch needed.
+
+def _peak_abs(raw: bytes, dtype: str) -> tuple[int, float]:
+    """(element count, max |value|) of one lora_B tensor, in pure stdlib.
+
+    Zeroed bytes are the no-op signature - peft initialises lora_B to zeros, so
+    a lora_B that never received a gradient is still zero to the last bit - and
+    the byte scan that condemns one runs at C speed. Otherwise the maximum is
+    taken over the *bit patterns* rather than over floats: IEEE-754
+    non-negatives are monotonic in their unsigned encoding, so clearing the sign
+    bit and keeping the largest word is exactly max |value|, without ever
+    materialising a million Python floats.
     """
-    out = {}
+    width = _LORA_B_WIDTH[dtype]
+    if len(raw) % width:
+        raise ValueError(f'{len(raw)} bytes is not a whole number of {dtype} values')
+    count = len(raw) // width
+    if not any(raw):
+        return count, 0.0
+    code, mask = _LORA_B_WORDS[dtype]
+    words = array.array(code)
+    words.frombytes(raw)
+    if sys.byteorder == 'big':      # a safetensors payload is little-endian
+        words.byteswap()
+    peak = max(word & mask for word in words)
+    if dtype == 'BF16':             # bfloat16 is the top half of a float32
+        peak <<= 16
+        code, fmt = 'I', '<f'
+    elif dtype == 'F32':
+        code, fmt = 'I', '<f'
+    else:
+        code, fmt = 'H', '<e'
+    return count, struct.unpack(fmt, struct.pack('<' + code, peak))[0]
+
+
+def safetensors_lora_b_report(path: Path) -> dict:
+    """Peak |value| of every `lora_B` in an adapter shard, with no torch.
+
+    A dtype cannot tell a trained adapter from an untrained one - both store
+    F32 - which is why the first run's check printed "(not checked)" for all of
+    them and proved nothing. The values can, so they are what gets read.
+
+    Returns {'path', 'bytes', 'tensors': {name: (count, peak)}, 'unknown':
+    {name: dtype}, 'error'}. A safetensors file is a JSON header plus a raw
+    little-endian blob, so stdlib is enough.
+    """
+    report = {'path': str(path), 'bytes': 0, 'tensors': {}, 'unknown': {}, 'error': None}
     try:
         data = path.read_bytes()
         header_len = struct.unpack('<Q', data[:8])[0]
         header = json.loads(data[8:8 + header_len])
         blob = data[8 + header_len:]
+        report['bytes'] = len(data)
         for name, info in header.items():
             if 'lora_B' not in name:
-                continue
+                continue            # lora_A is random at init, so it proves nothing
             start, end = info['data_offsets']
-            raw = blob[start:end]
-            if info['dtype'] == 'BF16':
-                words = struct.unpack(f'<{len(raw) // 2}H', raw)
-                vals = [struct.unpack('<f', struct.pack('<I', w << 16))[0] for w in words]
-                out[name] = 'ALL ZERO' if not any(vals) else f'NONZERO (max {max(abs(v) for v in vals):.4g})'
+            if info['dtype'] in _LORA_B_WIDTH:
+                report['tensors'][name] = _peak_abs(blob[start:end], info['dtype'])
             else:
-                out[name] = f"{info['dtype']} (not checked)"
-    except Exception as exc:  # noqa: BLE001 - diagnostic
-        out[str(path)] = f'could not read: {exc!r}'
-    return out
+                report['unknown'][name] = info['dtype']
+    except Exception as exc:        # noqa: BLE001 - this is a diagnostic
+        report['error'] = repr(exc)
+    return report
+
+
+def _plural(count: int, noun: str) -> str:
+    return f'{count:,} {noun}' + ('' if count == 1 else 's')
+
+
+def _short(name: str) -> str:
+    """`base_model.model.model.language_model.layers.7.x.lora_B.weight` -> `layers.7.x`."""
+    return name.split('language_model.', 1)[-1].replace('.lora_B.weight', '')
+
+
+def print_adapter_report(path: Path, indent: str = '  ') -> str:
+    """Print whether one adapter shard changes the model. Returns the verdict.
+
+    Only the language tower decides. sft_train.jsonl is text-only, so the
+    vision tower's LoRA never receives a gradient and its lora_B stays at its
+    zero initialisation - in a perfectly good run. Judging the file as a whole
+    would call every real adapter a no-op; judging the dtype calls everything
+    unproven, which is what the first run printed.
+    """
+    report = safetensors_lora_b_report(path)
+    if report['error']:
+        print(f'{indent}{path}: UNREADABLE - {report["error"]}')
+        return 'UNREADABLE'
+    tensors = report['tensors']
+    lm = {n: v for n, v in tensors.items() if 'language_model.' in n}
+    other = {n: v for n, v in tensors.items() if 'language_model.' not in n}
+    values = sum(count for count, _ in tensors.values())
+    print(f'{indent}{path}: {_plural(len(tensors), "lora_B tensor")},'
+          f' {_plural(values, "value")}, {report["bytes"] / 1024 ** 2:.1f} MiB')
+    if not lm:
+        print(f'{indent}  VERDICT: SUSPECT - no language_model lora_B at all,'
+              ' so this adapter cannot change the served model')
+        return 'SUSPECT'
+    dead = sorted(n for n, (_, peak) in lm.items() if peak == 0.0)
+    alive = {n: peak for n, (_, peak) in lm.items() if peak != 0.0}
+    if alive:
+        best = max(alive, key=lambda n: alive[n])
+        worst = min(alive, key=lambda n: alive[n])
+        span = (f'{alive[worst]:.4g} .. {alive[best]:.4g}' if worst != best
+                else f'{alive[best]:.4g}')
+        where = _short(best) if worst == best else f'{_short(worst)} .. {_short(best)}'
+        print(f'{indent}  language_model: {len(alive)}/{len(lm)} non-zero,'
+              f' |value| {span} ({where})')
+    if dead:
+        print(f'{indent}  language_model all-zero: {len(dead)} of {len(lm)}')
+        for name in dead[:5]:
+            print(f'{indent}    {_short(name)}')
+        if len(dead) > 5:
+            print(f'{indent}    ... and {len(dead) - 5} more')
+    if other:
+        live = sum(1 for _, peak in other.values() if peak)
+        print(f'{indent}  other towers: {_plural(len(other), "lora_B tensor")}, {live} non-zero'
+              ' (zeros are expected here: the SFT data is text-only)')
+    if report['unknown']:
+        print(f'{indent}  skipped unknown dtypes: {sorted(set(report["unknown"].values()))}')
+    if [n for n, peak in alive.items() if not math.isfinite(peak)]:
+        print(f'{indent}  VERDICT: DIVERGED - a lora_B holds inf/nan, so retrain at a'
+              ' lower LR rather than shipping this')
+        return 'DIVERGED'
+    if dead:
+        verdict = 'NO-OP' if len(dead) == len(lm) else 'PARTIAL'
+        print(f'{indent}  VERDICT: {verdict} - the zeroed tensors above would not move,'
+              ' so this adapter is not a usable update')
+        return verdict
+    print(f'{indent}  VERDICT: REAL - every language_model lora_B is non-zero,'
+          ' so the adapter does change the model')
+    return 'REAL'
 
 
 # ---------------------------------------------------------------------------
@@ -1408,6 +1681,17 @@ def build_sequence(example: dict, tokenizer, max_len: int):
     The system and user turns are context (labels -100). Rendering the
     conversation with and without the final assistant turn must agree on the
     prompt prefix, because apply_chat_template is deterministic.
+
+    When the rendered sequence exceeds max_len the PROMPT is cut at the front,
+    not the assistant turn at the tail. The right-truncation this cell used
+    before heroically ate exactly the tokens the loss falls on: measured over
+    the exported set the prompt alone runs p50 ~5.4k / max ~10.3k tokens, so at
+    MAX_SEQ_LEN=8192 the tail cut (or fully skipped) the long examples - the
+    same ones, the big gold patches, that carry most of the signal, and it is
+    why the torch loader skipped two examples the Unsloth path did not. With
+    left-truncation the loss target survives every example (BOS is kept at
+    index 0), and `prompt_truncated` in the row lets the run log count how
+    often the cut fired instead of hiding it in a skip.
     """
     messages = example['messages']
     if not messages or messages[-1].get('role') != 'assistant':
@@ -1424,13 +1708,26 @@ def build_sequence(example: dict, tokenizer, max_len: int):
     if start >= len(full_ids):
         raise ValueError(f"{example.get('id')}: empty assistant continuation")
 
-    input_ids = full_ids[:max_len]
+    n = len(full_ids)
+    if n <= max_len:
+        input_ids, assistant_start, truncated = full_ids, start, False
+    else:
+        # Drop the head of the prompt: keep index 0 (BOS) and the entire tail.
+        # full_ids[drop+1:] shifts down by `drop`, so the assistant turn that
+        # started at `start` now starts at max(start - drop, 1) - index 0 is
+        # BOS and stays masked whatever happened to the prompt.
+        drop = n - max_len
+        input_ids = [full_ids[0]] + full_ids[drop + 1:]
+        assistant_start = max(start - drop, 1)
+        truncated = True
+
     labels = list(input_ids)
-    for i in range(min(start, len(labels))):
+    for i in range(min(assistant_start, len(labels))):
         labels[i] = -100
     if all(l == -100 for l in labels):
-        raise ValueError(f"{example.get('id')}: prompt alone exceeds max_seq_len={max_len}")
-    return {'input_ids': input_ids, 'labels': labels, 'id': example.get('id')}
+        raise ValueError(f"{example.get('id')}: no assistant tokens fit max_seq_len={max_len}")
+    return {'input_ids': input_ids, 'labels': labels, 'id': example.get('id'),
+            'prompt_truncated': truncated}
 
 
 def make_collator(pad_token_id: int):
@@ -1475,6 +1772,16 @@ def ensure_gpu() -> None:
             '  which does not fit the model and is ~4x slower. This is the T4 trap.\n'
             '  Fix: Settings -> Accelerator -> GPU nvidiaL4, then restart the session.'
         )
+    if torch.cuda.device_count() > 1:
+        # Kaggle's L4x4 option exposes 4 L4s to ONE python process, but the
+        # torch backend's device_map='auto' only SHARDS the model across them:
+        # each layer sits on a different card and training stays sequential, so
+        # wall-clock is ~1x, not 4x. Real parallelism on this setup is DDP,
+        # which needs a separate launch: see train_lora_ddp.py in this folder.
+        print(f'  {torch.cuda.device_count()} GPUs visible. This cell shards the'
+              ' model across them (device_map=auto) but does NOT parallelise the'
+              ' training step: for 4x throughput run train_lora_ddp.py instead'
+              ' (see header).')
 
 
 def hf_token() -> str | None:
@@ -1511,6 +1818,215 @@ def newest_checkpoint(out_dir: Path) -> str | None:
         if m and path.is_dir() and int(m.group(1)) > best_step:
             best, best_step = str(path), int(m.group(1))
     return best
+
+
+# ---------------------------------------------------------------------------
+# model backends
+# ---------------------------------------------------------------------------
+
+def load_unsloth_model(local_model) -> tuple:
+    """Unsloth FastModel: fused kernels, and the fastest 31B QLoRA that fits here.
+
+    This is the loader that is broken on this image - see the header. It is
+    still tried first: it is about twice as fast when it works, it is the only
+    one that fits a long sequence comfortably, and a later wheelhouse can pin a
+    fixed pair without any change to this cell.
+    """
+    from unsloth import FastModel  # noqa: E402 - imported only for this backend
+
+    model, tokenizer = FastModel.from_pretrained(
+        model_name=str(local_model) if local_model else MODEL_NAME,
+        max_seq_length=MAX_SEQ_LEN,
+        load_in_4bit=True,
+        full_finetuning=False,
+        token=TOKEN,
+    )
+    model = FastModel.get_peft_model(
+        model,
+        r=RANK,
+        lora_alpha=RANK * 2,
+        lora_dropout=0.0,
+        bias='none',
+        target_modules=TARGET_MODULES,
+        use_gradient_checkpointing='unsloth',
+        random_state=3407,
+    )
+    return model, tokenizer
+
+
+def load_tokenizer(local_model):
+    """A plain tokenizer with the mount's chat template applied explicitly.
+
+    The model directory keeps its template in chat_template.jinja instead of
+    inside tokenizer_config.json, so this reads that file and assigns it rather
+    than relying on the loader to find it. The digest is the same one
+    report_base_dir() prints, so a mount carrying a different template is caught
+    here too - the template decides the tokenization and where the loss mask
+    falls, which is what the SFT data was rendered with.
+    """
+    from transformers import AutoTokenizer  # noqa: E402
+
+    tokenizer = AutoTokenizer.from_pretrained(
+        str(local_model) if local_model else MODEL_NAME, token=TOKEN)
+    template = (Path(local_model) / 'chat_template.jinja') if local_model else None
+    if template is not None and template.exists():
+        raw = template.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        tokenizer.chat_template = raw.decode('utf-8')
+        print(f'  chat template: {len(raw)} B sha256 {digest}')
+        if digest == SERVED_TEMPLATE_SHA256:
+            print('  template matches the served competition checkpoint')
+        else:
+            print('  WARNING: template differs from the served competition checkpoint;')
+            print('           tokenization and loss mask may not match what gets scored')
+    elif getattr(tokenizer, 'chat_template', None) is None:
+        print('  WARNING: the tokenizer has no chat template and the mount has no')
+        print('           chat_template.jinja, so the SFT data cannot be reproduced')
+    return tokenizer
+
+
+def _local_rank() -> int | None:
+    """This process's rank under `accelerate launch`, or None when not launched.
+
+    `accelerate launch --num_processes 4` starts 4 python processes and sets
+    LOCAL_RANK=0..3 in each - that is the ONLY way 4 L4s train in parallel:
+    each holds its own weights copy and its own data shard, and transformers'
+    Trainer wraps the model in DDP on its own when WORLD_SIZE > 1. The plain
+    in-notebook path (nothing set) stays exactly as it was.
+    """
+    raw = os.environ.get('LOCAL_RANK')
+    return int(raw) if raw else None
+
+
+def load_torch_model(local_model) -> tuple:
+    """transformers + peft + bitsandbytes, with no Unsloth patch in the path.
+
+    This never touches ALL_ATTENTION_FUNCTIONS and never generates a compiled
+    module, so the attention is the code transformers was tested with. It is
+    slower - no fused kernels - which is why MAX_SEQ_LEN may want to be smaller
+    on this backend if VRAM is tight.
+
+    Under `accelerate launch` (LOCAL_RANK set) the whole model is pinned to
+    this rank's GPU - NOT `device_map='auto'`, which shards one model across
+    the cards, keeps every GPU busy with a different layer, and trains at
+    ~single-GPU speed anyway. One 4-bit copy of 31B + rank-16 LoRA + 8-bit
+    optimizer fits one L4 (24 GiB), so nothing has to be sharded here.
+    """
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training  # noqa: E402
+    from transformers import AutoModelForCausalLM, BitsAndBytesConfig  # noqa: E402
+
+    source = str(local_model) if local_model else MODEL_NAME
+    quant = None
+    if local_model is not None:
+        meta = json.loads((Path(local_model) / 'config.json').read_text(encoding='utf-8'))
+        quant = dict(meta.get('quantization_config') or {})
+        if quant.get('load_in_4bit') is not True:
+            raise RuntimeError(
+                f'the staged base has no 4-bit quantization_config (keys: {sorted(quant)}), '
+                'so a stock load would need full-precision weights that the mount does not hold')
+        # fp16 compute overflows on Gemma 4 activations, so force bf16 the same
+        # way the Unsloth loader does. Everything else comes from the checkpoint,
+        # so the quantisation always matches the weights that were stored.
+        quant['bnb_4bit_compute_dtype'] = 'bfloat16'
+        quant.pop('quant_method', None)
+        print(f'  quantisation from the mount: {quant}')
+        quant = BitsAndBytesConfig(**quant)
+
+    local = _local_rank()
+    device_map = local if local is not None else 'auto'
+    if local is not None:
+        print(f'  DDP rank {local}: pinning the whole model to cuda:{local} (no sharding)')
+    model = AutoModelForCausalLM.from_pretrained(
+        source,
+        quantization_config=quant,
+        device_map=device_map,
+        token=TOKEN,
+    )
+    devices = {str(p.device) for p in model.parameters()}
+    print(f'  loaded as {type(model).__name__} across {len(devices)} device(s)')
+    model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+    # Non-reentrant checkpointing keeps the recomputed region's graph correct and
+    # is what Unsloth's own wrapper forces; be explicit instead of version-dependent.
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={'use_reentrant': False})
+    model.enable_input_require_grads()
+    model = get_peft_model(model, LoraConfig(
+        r=RANK,
+        lora_alpha=RANK * 2,
+        lora_dropout=0.0,
+        bias='none',
+        target_modules=TARGET_MODULES,
+        task_type='CAUSAL_LM',
+    ))
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f'  trainable parameters: {trainable:,}')
+    return model, load_tokenizer(local_model)
+
+
+def release_gpus() -> None:
+    """Drop cached blocks and report free memory, so the next loader starts clean.
+
+    A loader that raises part way through has already taken GPU memory, and the
+    fallback loader would otherwise fail on an out-of-memory error that is not
+    its fault. Printing the free memory makes that visible in the log.
+    """
+    import gc  # noqa: E402
+    import torch  # noqa: E402
+
+    gc.collect()
+    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        free = [torch.cuda.mem_get_info(i)[0] / 1024 ** 3 for i in range(torch.cuda.device_count())]
+        print('  free per GPU now:', ' '.join(f'{f:.1f} GiB' for f in free))
+
+
+def load_model(backend: str, local_model) -> tuple:
+    if backend == 'unsloth':
+        return load_unsloth_model(local_model)
+    return load_torch_model(local_model)
+
+
+def preflight(backend: str, model, batch: dict) -> str | None:
+    """One real training forward, before Trainer exists. None means healthy.
+
+    Returns the failure text so the caller can drop this backend and try the
+    other loader in seconds, instead of discovering the problem inside
+    trainer.train() after a full model load.
+
+    It has to run in training mode: gradient checkpointing only engages then,
+    and the checkpointed path is exactly where the Unsloth breakage lives, so an
+    eval-mode check would pass and tell us nothing.
+    """
+    import gc  # noqa: E402
+    import torch  # noqa: E402
+
+    device = getattr(model, 'device', None) or torch.device('cuda:0')
+    batch = {k: v.to(device) for k, v in batch.items()}
+    if backend == 'unsloth':
+        # Unsloth's Trainer patch injects this for multimodal Gemma 4
+        # (unsloth/models/_utils.py: inputs["mm_token_type_ids"] = zeros_like(...)),
+        # so leaving it out could pass here and still die on the first real step.
+        batch['mm_token_type_ids'] = torch.zeros_like(batch['input_ids'])
+    model.train()
+    try:
+        with torch.autocast('cuda', dtype=torch.bfloat16):
+            outputs = model(**batch)
+        loss = getattr(outputs, 'loss', None)
+        if loss is None:
+            return 'the forward returned no loss, so labels were not honoured'
+        # detach: in training mode the loss carries a grad, and float() on it
+        # warns ("Converting a tensor with requires_grad=True to a scalar").
+        value = float(loss.detach())
+        if value != value or value in (float('inf'), float('-inf')):
+            return f'the first-batch loss is {value}, so this backend cannot train'
+        print(f'  pre-flight ({backend}): one real batch, loss {value:.4f}')
+        del outputs
+        return None
+    except Exception as exc:  # noqa: BLE001 - the text is the payload
+        return f'{type(exc).__name__}: {exc}'
+    finally:
+        model.train()
+        gc.collect()
+        torch.cuda.empty_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -1566,21 +2082,39 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
 
     print('== Cell F: LoRA SFT (stage 1) ==')
     print('\n[1/6] environment')
+    if BACKEND not in BACKEND_ORDER:
+        sys.exit(f'ERROR: BACKEND must be one of {sorted(BACKEND_ORDER)}, not {BACKEND!r}')
+    # [6/6] copies the adapter into this tree and uncomments its `adapter:` line.
+    # Its absence must not cost the run - the adapter is written to OUT_DIR either
+    # way - so warn here and skip [6/6] rather than failing at the end of a long
+    # session. Failing early would undo the copy cell's documented behaviour of
+    # letting this train and leave the adapter behind.
+    INSTALLABLE = (AGENT_DIR / 'agent.yaml').exists()
+    if not INSTALLABLE:
+        print(f'  WARNING: no submission bundle at {AGENT_DIR}')
+        print('           [6/6] will be SKIPPED. The adapter is still written to')
+        print(f'           {OUT_DIR / "final_adapter"}, so the run is not wasted.')
+        print('           For a shippable tree, attach the submission Dataset and run the')
+        print('           copy cell before this one, then re-run this cell for [6/6].')
     ensure_gpu()
     point_cache_away_from_output()
     TOKEN = hf_token()
-    print('  HF token:', 'found' if TOKEN else 'MISSING - a gated Gemma repo will 401. Add secret HF_TOKEN.')
+    print('  HF token:', 'found' if TOKEN else
+          'none - fine, the mirror is not gated (a token is only needed if a download 401s)')
     LOCAL_MODEL = find_local_model()
     WHEELHOUSE = find_wheelhouse()
     print('  base model:', f'staged at {LOCAL_MODEL}' if LOCAL_MODEL
           else f'{MODEL_NAME} from Hugging Face (needs Internet ON)')
-    print('  unsloth:   ', f'offline wheelhouse at {WHEELHOUSE}' if WHEELHOUSE
+    if LOCAL_MODEL:
+        report_base_dir(LOCAL_MODEL)
+    print('  packages:  ', f'offline wheelhouse at {WHEELHOUSE}' if WHEELHOUSE
           else 'PyPI (needs Internet ON)')
+    print('  backend:   ', BACKEND, '-> then '.join(BACKEND_ORDER[BACKEND]))
     if LOCAL_MODEL is None or WHEELHOUSE is None:
         print('    note: an L4 session (the only bf16 accelerator here) runs with Internet OFF,\n'
               '          so anything not staged above will fail. See the setup notes at the top.')
 
-    print('\n[2/6] install unsloth')
+    print('\n[2/6] install the training stack')
     install_unsloth(WHEELHOUSE)
 
     print('\n[3/6] data')
@@ -1589,43 +2123,67 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print(f'  {sft_path} -> {len(examples)} examples')
 
     print('\n[4/6] model + LoRA')
-    from unsloth import FastModel  # noqa: E402 - after the pip install above
+    # Unsloth has to be imported before transformers/peft or it applies only part
+    # of its patches (it prints a warning about exactly this), so bring it in
+    # first when it is the loader we are about to try. A torch-only run imports
+    # neither, which keeps that path on the stock stack.
+    if BACKEND_ORDER[BACKEND][0] == 'unsloth':
+        import unsloth  # noqa: F401,E402
     from transformers import Trainer, TrainingArguments  # noqa: E402
 
-    model, tokenizer = FastModel.from_pretrained(
-        model_name=str(LOCAL_MODEL) if LOCAL_MODEL else MODEL_NAME,
-        max_seq_length=MAX_SEQ_LEN,
-        load_in_4bit=True,
-        full_finetuning=False,
-        token=TOKEN,
-    )
-    model = FastModel.get_peft_model(
-        model,
-        r=RANK,
-        lora_alpha=RANK * 2,
-        lora_dropout=0.0,
-        bias='none',
-        target_modules=TARGET_MODULES,
-        use_gradient_checkpointing='unsloth',
-        random_state=3407,
-    )
-    if tokenizer.pad_token_id is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
-    rows, skipped = [], []
-    for example in examples:
+    model = tokenizer = None
+    rows = checkpoint = None
+    for attempt, candidate in enumerate(BACKEND_ORDER[BACKEND], start=1):
+        print(f'  ---- loader {attempt}/{len(BACKEND_ORDER[BACKEND])}: {candidate}')
         try:
-            rows.append(build_sequence(example, tokenizer, MAX_SEQ_LEN))
-        except ValueError as exc:
-            skipped.append(str(exc))
-    print(f'  {len(rows)} sequences built, {len(skipped)} skipped')
-    for reason in skipped[:5]:
-        print(f'    SKIP {reason}')
-    if not rows:
-        sys.exit('ERROR: no trainable sequences')
+            model, tokenizer = load_model(candidate, LOCAL_MODEL)
+        except Exception as exc:  # noqa: BLE001 - the other loader may still work
+            print(f'    could not load: {type(exc).__name__}: {exc}')
+            release_gpus()
+            continue
+        if tokenizer.pad_token_id is None:
+            tokenizer.pad_token = tokenizer.eos_token
+        model.config.use_cache = False  # required for gradient checkpointing training
+
+        rows, skipped, truncated = [], [], 0
+        for example in examples:
+            try:
+                row = build_sequence(example, tokenizer, MAX_SEQ_LEN)
+                truncated += bool(row.pop('prompt_truncated', False))
+                rows.append(row)
+            except ValueError as exc:
+                skipped.append(str(exc))
+        print(f'    {len(rows)} sequences built, {len(skipped)} skipped, '
+              f'{truncated} prompt-left-truncated to fit max_seq_len={MAX_SEQ_LEN}')
+        for reason in skipped[:5]:
+            print(f'      SKIP {reason}')
+        if not rows:
+            print('    no trainable sequences with this tokenizer')
+            continue
+
+        problem = preflight(candidate, model, make_collator(tokenizer.pad_token_id)([rows[0]]))
+        if problem is None:
+            MODEL_BACKEND = candidate
+            break
+        print(f'    pre-flight FAILED: {problem}')
+        print('    dropping this loader and releasing its GPUs')
+        model = tokenizer = None
+        release_gpus()
+    else:
+        sys.exit(
+            'ERROR: no loader completed one training forward.\n'
+            '  If unsloth ran, that is the breakage documented at the top of this cell.\n'
+            '  The torch loader needs the mounted base to be a bitsandbytes 4-bit\n'
+            '  checkpoint; the message above names the check that rejected it.\n'
+            '  Fix: run the Cell P probe for the shape diagnosis, or set BACKEND and re-run.'
+        )
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    checkpoint = newest_checkpoint(OUT_DIR)
+    checkpoint_dir = OUT_DIR / MODEL_BACKEND
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    checkpoint = newest_checkpoint(checkpoint_dir)
+    print(f'  backend:     {MODEL_BACKEND}')
+    print(f'  checkpoints: {checkpoint_dir}')
     print(f'  resume point: {checkpoint or "none (fresh run)"}')
 
     print('\n[5/6] train')
@@ -1635,13 +2193,15 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         train_dataset=rows,
         data_collator=make_collator(tokenizer.pad_token_id),
         args=TrainingArguments(
-            output_dir=str(OUT_DIR),
+            output_dir=str(checkpoint_dir),
             per_device_train_batch_size=BATCH_SIZE,
             gradient_accumulation_steps=GRAD_ACCUM,
             num_train_epochs=EPOCHS,
             learning_rate=LR,
             lr_scheduler_type='cosine',
-            warmup_ratio=0.03,
+            # Transformers v5 removed `warmup_ratio`; `warmup_steps` absorbed it,
+            # and a float there now means that fraction of the total steps.
+            warmup_steps=0.03,
             logging_steps=1,
             save_strategy='steps',
             save_steps=SAVE_STEPS,
@@ -1663,26 +2223,860 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print(f'  saved {final_adapter}')
 
     print('\n[6/6] install into the submission layout')
-    root, dest, written, line = install_adapter(final_adapter)
-    print(f'  {root}')
-    for name, size in written:
-        print(f'    adapters/{ADAPTER_DIR_NAME}/{name}  ({size / 1024 ** 2:.1f} MiB)')
-    print(f'  agent.yaml: {line}')
+    if INSTALLABLE:
+        root, dest, written, line = install_adapter(final_adapter)
+        print(f'  {root}')
+        for name, size in written:
+            print(f'    adapters/{ADAPTER_DIR_NAME}/{name}  ({size / 1024 ** 2:.1f} MiB)')
+        print(f'  agent.yaml: {line}')
 
-    print('\n== no-op check (the wheelhouse sample adapters fail this) ==')
-    for f in sorted(dest.glob('*.safetensors')):
-        for name, verdict in safetensors_lora_b_report(f).items():
-            print(f'  {name}: {verdict}')
+        print('\n== adapter check: does the installed LoRA change the model? ==')
+        verdicts = [print_adapter_report(f) for f in sorted(dest.glob('*.safetensors'))]
+        if not verdicts:
+            print('  no .safetensors in the installed slot, so nothing was checked')
+        elif 'REAL' in verdicts:
+            print('  adapter above is a real update - it does change the model')
+        elif all(v == 'UNREADABLE' for v in verdicts):
+            print('  the file above could not be read as an adapter, so nothing was proven')
+        else:
+            print('  adapter above is NOT a usable update - do not ship it')
+
+    else:
+        root, dest = None, final_adapter
+        print(f'  SKIPPED: {AGENT_DIR} has no agent.yaml (see the warning at [1/6])')
+        print('  the trained adapter is still here and still shippable')
+        shard = dest / ADAPTER_FILES[0]
+        if shard.exists():
+            print('\n== adapter check: does the trained LoRA change the model? ==')
+            print_adapter_report(shard)
 
     print('\n== done ==')
     print(f'  adapter at:      {dest}')
-    print(f'  submission root: {root}' + ('' if INSTALL_IN_PLACE else '  (a COPY; set INSTALL_IN_PLACE=True to edit the real bundle)'))
-    if not INSTALL_IN_PLACE:
-        print('  to test or ship this bundle, put this line BEFORE the packaging cell')
-        print(f"  (it reads AGENT_DIR):  AGENT_DIR = Path('{root}')")
-        print('  the packaging cell then writes /kaggle/working/submission.zip from it.')
+    if root is None:
+        print('  submission root: none. Attach the submission Dataset, run the copy cell,')
+        print(f'                   then copy {ADAPTER_FILES[0]} and {ADAPTER_FILES[1]}')
+        print(f'                   from the path above into adapters/{ADAPTER_DIR_NAME}/')
+    else:
+        print(f'  submission root: {root}' + ('' if INSTALL_IN_PLACE else '  (a COPY; set INSTALL_IN_PLACE=True to edit the real bundle)'))
+        if not INSTALL_IN_PLACE:
+            print('  to test or ship this bundle, put this line BEFORE the packaging cell')
+            print(f"  (it reads AGENT_DIR):  AGENT_DIR = Path('{root}')")
+            print('  the packaging cell then writes /kaggle/working/submission.zip from it.')
     print('  next: start a FRESH session, start vLLM with this bundle, and A/B it')
     print('        against the base on training/data/sft_holdout.jsonl tasks.')
     print('  resume: re-run this cell; it picks up the newest checkpoint under')
-    print(f'          {OUT_DIR}')
+    print(f'          {checkpoint_dir}')
+```
+
+
+## Cell P - Probe: why does SDPA see a >4-dim key?
+
+- **Where it goes:** New cell at the very bottom. Training notebook only.
+- **New or replaces:** New cell. It is a temporary diagnostic, not part of the pipeline.
+- **When to run:** In the same session, right AFTER Cell F dies inside `trainer.train()` with
+  `ValueError: too many values to unpack (expected 4)`. It reuses the already-loaded model, so it
+  costs seconds rather than another model load.
+- **What it does:** `repeat_kv()` in `transformers/integrations/sdpa_attention.py` unpacks
+  `(batch, num_kv_heads, seq, head_dim)`, so that error means the **key** arrived with more than 4
+  dims. Every Unsloth router in the chain passes query/key/value through untouched, and
+  `UNSLOTH_GEMMA4_FLASH_SLIDING=0` changes nothing, so the extra dim is created earlier. Upstream
+  builds the key as `self.k_proj(hidden_states).view((*hidden_states.shape[:-1], -1, head_dim))
+  .transpose(1, 2)`, which leaves exactly two possibilities: the `hidden_states` reaching the
+  attention was already 4-dim, or the attention copy Unsloth generated into
+  `unsloth_compiled_cache/unsloth_compiled_module_gemma4.py` differs from the transformers source it
+  was generated from. This cell prints both sources, prints the shape of `hidden_states` as it
+  reaches each attention and the shape that reaches `repeat_kv`, then retries one short forward with
+  `attn_implementation="eager"` - a separate `ALL_ATTENTION_FUNCTIONS` entry, so it skips every
+  Unsloth sdpa router while still calling `repeat_kv`. It also reports the transformers / peft /
+  bitsandbytes / unsloth versions and which wheels our own wheelhouse pinned, because that decides
+  whether a stock transformers path is available offline.
+- **What to do with it:** Paste the whole output back. Three lines decide the fix: the
+  `hidden_states ->` lines, the `repeat_kv received` line, and the `eager verdict` line.
+```python
+# Cell P - probe: where does the >4-dim key come from? Run AFTER Cell F, in the
+# same session (it reuses the loaded `model`; nothing is retrained or written).
+#
+# Cell F dies inside trainer.train() with
+#
+#   ValueError: too many values to unpack (expected 4)
+#
+# raised by repeat_kv() in transformers/integrations/sdpa_attention.py, because
+# the key handed to SDPA has more than 4 dimensions. Every function in the
+# Unsloth router chain passes query/key/value through untouched, and
+# UNSLOTH_GEMMA4_FLASH_SLIDING=0 changes nothing, so the extra dimension is
+# created before the attention interface is reached.
+#
+# transformers builds the key as
+#
+#   hidden_shape = (*hidden_states.shape[:-1], -1, self.head_dim)
+#   key_states = self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+#
+# so a 5-D key means exactly one of:
+#
+#   (a) hidden_states arriving at the attention was already 4-D, or
+#   (b) the copy of the attention Unsloth generated into
+#       unsloth_compiled_cache builds key/value differently from the
+#       transformers source it was generated from.
+#
+# The probe decides between them, then tries attn_implementation='eager' (which
+# skips every Unsloth sdpa router) as a possible way around it. All of it is
+# read-only: the hooks are removed and the monkeypatches undone in finally
+# blocks, and nothing is written to /kaggle/working.
+import inspect
+import sys
+import traceback
+from pathlib import Path
+
+import torch
+
+if globals().get('model') is None:
+    raise SystemExit('ERROR: run this AFTER Cell F in the same session - it needs the loaded `model`.')
+
+print('== Cell P: attention-shape probe ==')
+print('  python', sys.version.split()[0], '| torch', torch.__version__)
+
+for name in ('transformers', 'accelerate', 'peft', 'bitsandbytes', 'unsloth', 'unsloth_zoo'):
+    try:
+        module = __import__(name)
+        print(f'  {name:14s} {getattr(module, "__version__", "version unknown")}')
+    except Exception as exc:  # noqa: BLE001 - reporting it is the whole point
+        print(f'  {name:14s} MISSING  ({exc!r})')
+
+# ---------------------------------------------------------------------------
+# what our own wheelhouse pinned (decides whether a stock path needs staging)
+# ---------------------------------------------------------------------------
+for wh in sorted(Path('/kaggle/input').glob('**/wheelhouse')):
+    if not wh.is_dir():
+        continue
+    names = sorted(p.name for p in wh.glob('*.whl'))
+    print(f'  wheelhouse {wh}: {len(names)} wheels')
+    for name in names:
+        if any(k in name.lower() for k in
+               ('transformers', 'peft', 'bitsandbytes', 'accelerate', 'unsloth', 'torch')):
+            print('    ', name)
+
+# ---------------------------------------------------------------------------
+# (b) the compiled copy Unsloth generated, against the transformers original
+# ---------------------------------------------------------------------------
+compiled = Path('/kaggle/working/unsloth_compiled_cache/unsloth_compiled_module_gemma4.py')
+if compiled.exists():
+    lines = compiled.read_text(encoding='utf-8').splitlines()
+    hits = [i for i, line in enumerate(lines) if 'attention_interface(' in line]
+    print(f'  compiled module: {len(lines)} lines, {len(hits)} attention_interface call(s)')
+    for hit in hits[:2]:
+        starts = [i for i, line in enumerate(lines[:hit + 1])
+                  if line.startswith('def Gemma4TextAttention_forward')]
+        lo = starts[0] if starts else max(0, hit - 34)
+        hi = min(len(lines), hit + 3)
+        print(f'  --- compiled lines {lo + 1}-{hi} ---')
+        for i in range(lo, hi):
+            print(f'  {i + 1:5d}  {lines[i]}')
+else:
+    print('  compiled module not found:', compiled)
+
+try:
+    from transformers.models.gemma4.modeling_gemma4 import Gemma4TextAttention
+    print('  --- transformers Gemma4TextAttention.forward (the source it copies) ---')
+    for line in inspect.getsource(Gemma4TextAttention.forward).splitlines():
+        print('  ', line)
+except Exception:  # noqa: BLE001 - diagnostic
+    traceback.print_exc(limit=1)
+
+# ---------------------------------------------------------------------------
+# (a) what actually reaches the attention, and what reaches repeat_kv
+# ---------------------------------------------------------------------------
+import transformers.integrations.sdpa_attention as sdpa_attention  # noqa: E402
+from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS  # noqa: E402
+
+attentions = [m for m in model.modules()
+              if type(m).__name__.startswith('Gemma4Text') and type(m).__name__.endswith('Attention')]
+if attentions:
+    print(f'  {len(attentions)} text attention modules; first is {type(attentions[0]).__name__}'
+          f' from {type(attentions[0]).__module__}')
+else:
+    print('  NO Gemma4Text*Attention modules found')
+
+
+hidden_seen = []
+
+
+def show_hidden(module, args, kwargs):
+    if len(hidden_seen) >= 4:
+        return
+    states = kwargs.get('hidden_states', args[0] if args else None)
+    shape = tuple(states.shape) if torch.is_tensor(states) else None
+    hidden_seen.append(shape)
+    print(f'  hidden_states -> layer {getattr(module, "layer_idx", None)}'
+          f' sliding={getattr(module, "is_sliding", None)}'
+          f' head_dim={getattr(module, "head_dim", None)}: {shape}')
+
+
+hooks = [m.register_forward_pre_hook(show_hidden, with_kwargs=True) for m in attentions]
+
+entry = ALL_ATTENTION_FUNCTIONS['sdpa']
+print(f'  sdpa entry now: {getattr(entry, "__module__", "?")}.{getattr(entry, "__name__", "?")}')
+calls = []
+
+
+def watch_sdpa(module, query, key, value, attention_mask, *args, **kwargs):
+    if len(calls) < 4:
+        calls.append((type(module).__name__, getattr(module, 'layer_idx', None),
+                      getattr(module, 'is_sliding', None),
+                      tuple(query.shape), tuple(key.shape), tuple(value.shape)))
+    return entry(module, query, key, value, attention_mask, *args, **kwargs)
+
+
+real_repeat_kv = sdpa_attention.repeat_kv
+repeat_kv_saw = []
+
+
+def watch_repeat_kv(hidden_states, n_rep):
+    if not repeat_kv_saw:
+        repeat_kv_saw.append(tuple(hidden_states.shape))
+        print(f'  repeat_kv received {tuple(hidden_states.shape)} (n_rep={n_rep})')
+    return real_repeat_kv(hidden_states, n_rep)
+
+
+ALL_ATTENTION_FUNCTIONS['sdpa'] = watch_sdpa
+sdpa_attention.repeat_kv = watch_repeat_kv
+
+ids = torch.tensor([[2, 100, 200, 300, 400, 500, 600, 700]], device='cuda:0')
+mask = torch.ones_like(ids)
+
+
+def one_forward(note: str) -> bool:
+    try:
+        with torch.no_grad():
+            out = model(input_ids=ids, attention_mask=mask, use_cache=False)
+        print(f'  {note}: forward OK, logits {tuple(out.logits.shape)}')
+        return True
+    except Exception as exc:  # noqa: BLE001 - diagnostic
+        print(f'  {note}: {type(exc).__name__}: {exc}')
+        return False
+
+
+def configs_with_attn_impl():
+    """Every config object a Gemma4 attention can read _attn_implementation from."""
+    base = getattr(model, 'base_model', model)
+    base = getattr(base, 'model', base)
+    found = []
+    for cfg in (getattr(base, 'config', None),
+                getattr(getattr(base, 'config', None), 'text_config', None)):
+        if cfg is not None and hasattr(cfg, '_attn_implementation'):
+            found.append(cfg)
+    return found
+
+
+try:
+    if not one_forward('sdpa'):
+        # 'eager' is a separate ALL_ATTENTION_FUNCTIONS entry, so this skips
+        # every Unsloth sdpa router. It still calls repeat_kv, so it can only
+        # pass if the shapes were fine all along and the routing was the fault.
+        cfgs = configs_with_attn_impl()
+        before = [(cfg, cfg._attn_implementation) for cfg in cfgs]
+        for cfg in cfgs:
+            cfg._attn_implementation = 'eager'
+        print('  retrying with _attn_implementation="eager" on',
+              ', '.join(type(c).__name__ for c in cfgs) or 'nothing (no config found)')
+        eager_ok = one_forward('eager')
+        for cfg, old in before:
+            cfg._attn_implementation = old
+        print('  eager verdict:',
+              'WORKS - the Unsloth sdpa routers are the fault'
+              if eager_ok else
+              'ALSO FAILS - the attention body itself produces the bad shape')
+finally:
+    for hook in hooks:
+        hook.remove()
+    ALL_ATTENTION_FUNCTIONS['sdpa'] = entry
+    sdpa_attention.repeat_kv = real_repeat_kv
+
+print('  --- shapes the attention produced ---')
+for call in calls:
+    print('   ', call)
+if not calls:
+    print('    (none - the attention holds a cached reference to the sdpa entry, so the')
+    print('     repeat_kv line above is the authoritative reading)')
+
+print('  == read it like this ==')
+print('    hidden_states 3-D + repeat_kv input 5-D  -> the compiled attention body is the fault')
+print('    hidden_states 4-D at layer 0             -> the caller is the fault, not the attention')
+print('    eager works                              -> set attn_implementation="eager" and retrain')
+```
+
+
+## Cell Q - Check an adapter you already trained
+
+- **Where it goes:** It is already the **last cell of the training notebook** (`notebooks/gemma-4-developer-agent-lora-sft.ipynb`, cell id `lora-sft-cell-q`), so a session that ran Cell F can just run it. The copy below is for any other session; it needs nothing from any other cell and never imports torch.
+- **New or replaces:** New cell. It is a check, not part of the pipeline.
+- **When to run:** Whenever you want to know whether an adapter file actually changes the model: right after Cell F's `[6/6]` prints its verdict, or in a later session once the adapter is an attached input. It costs seconds and no GPU, so it is free to run as often as you like.
+- **Why it exists:** Cell F's first run ended with a check that printed `(not checked)` for all 616 `lora_B` tensors, because it only looked at their dtype - and a dtype cannot tell a trained adapter from an untrained one. peft initialises every `lora_B` to zeros, so an untouched one is still zero to the last bit, and both are stored as F32. This reads the values, so it can tell them apart.
+- **What it does:** finds every `adapter_model.safetensors` under `/kaggle/input` and `/kaggle/working` (or under the `PATHS` you set at the top of the cell) and prints one verdict per file, with the range of `|value|` across the language tower's `lora_B` weights. If it finds no adapter at all, it prints the `.safetensors` files that ARE there (usually the base model's shards - which shows the mount is fine and the adapter is simply not attached), and it names any `PATHS` entry that does not exist instead of silently ignoring it.
+  - `REAL` - every language-tower `lora_B` is non-zero, so the adapter moves the model. This is what a finished run looks like.
+  - `NO-OP` - they are all still exactly zero; this adapter would change nothing. This is what the wheelhouse's sample adapters are.
+  - `PARTIAL` - some modules never got a gradient. The zeroed names are listed; a target-modules typo looks like this.
+  - `DIVERGED` - a `lora_B` holds inf/nan. Retrain at a lower learning rate.
+  - `SUSPECT` - no language-tower `lora_B` at all, so it cannot affect the served model.
+  It also prints `adapter_config.json` (`r`, `lora_alpha`, `lora_dropout`, `target_modules` and the base), because the rank vLLM serves the adapter with has to match (`r=16`). A trained `target_modules` can be a regex rather than a list - this adapter's is an 842 character pattern - so the cell prints a pattern's head instead of `sorted()`, which would list its characters one by one.
+- **What it does NOT prove:** that the adapter helps. A non-zero adapter can still score worse than the base - only the A/B on the hold-out tasks in a fresh vLLM session shows that. Cell Q answers the narrower question "did training change anything at all?", which is worth asking because this competition's sample adapters are all-zero no-ops.
+- **Where the adapter is:** `/kaggle/working/lora_out/final_adapter` in the session that trained it (it dies with the session - keep it with **Save Version -> Quick Save** plus the advanced "save output files" option, or download the two files), `/kaggle/input/<your-dataset>/...` after that, and `adapters/main_lora/` inside a packaged submission.
+```python
+# Cell Q - verify an adapter that already exists: no training, no GPU, seconds.
+#
+# Use it on the adapter a training session produced, once it is somewhere you
+# can point at: /kaggle/working/lora_out/final_adapter in the session that
+# trained it, an attached dataset after Save Version, or adapters/<slot>/ inside
+# a packaged submission. Paste this cell into ANY notebook session (CPU only is
+# fine - it never touches torch) and it prints a verdict per file.
+#
+# Why it exists: the first LoRA run ended with a check that printed
+# "(not checked)" for all 616 lora_B tensors, because it only looked at their
+# dtype. Dtype cannot tell a trained adapter from an untrained one - peft
+# initialises every lora_B to zeros and both are stored as F32 - so it proved
+# nothing. This reads the values.
+#
+# What it is looking for: a lora_B that is still exactly zero to every bit
+# received no gradient, so shipping it changes nothing. Only the language tower
+# decides that. The vision tower is expected to be all zero (the SFT data is
+# text-only) and is reported separately. REAL means the language tower moves;
+# NO-OP means nothing would change; PARTIAL means some modules were missed;
+# DIVERGED means a lora_B holds inf/nan.
+#
+# This file is GENERATED from notebooks/cells/train_lora_sft.py by
+# notebooks/sync_cells.py: the checker below is the same code Cell F runs at
+# [6/6]. Edit Cell F and re-run that tool; never edit this file.
+import array
+import json
+import math
+import os
+import struct
+import sys
+from pathlib import Path
+
+# safetensors dtype -> bytes per value / (array code for the raw words, mask
+# that clears the sign bit). `array` and `struct` are stdlib, so this runs with
+# no torch and no numpy.
+_LORA_B_WIDTH = {'F32': 4, 'F16': 2, 'BF16': 2}
+_LORA_B_WORDS = {'F32': ('I', 0x7FFFFFFF), 'F16': ('H', 0x7FFF), 'BF16': ('H', 0x7FFF)}
+
+
+def _peak_abs(raw: bytes, dtype: str) -> tuple[int, float]:
+    """(element count, max |value|) of one lora_B tensor, in pure stdlib.
+
+    Zeroed bytes are the no-op signature - peft initialises lora_B to zeros, so
+    a lora_B that never received a gradient is still zero to the last bit - and
+    the byte scan that condemns one runs at C speed. Otherwise the maximum is
+    taken over the *bit patterns* rather than over floats: IEEE-754
+    non-negatives are monotonic in their unsigned encoding, so clearing the sign
+    bit and keeping the largest word is exactly max |value|, without ever
+    materialising a million Python floats.
+    """
+    width = _LORA_B_WIDTH[dtype]
+    if len(raw) % width:
+        raise ValueError(f'{len(raw)} bytes is not a whole number of {dtype} values')
+    count = len(raw) // width
+    if not any(raw):
+        return count, 0.0
+    code, mask = _LORA_B_WORDS[dtype]
+    words = array.array(code)
+    words.frombytes(raw)
+    if sys.byteorder == 'big':      # a safetensors payload is little-endian
+        words.byteswap()
+    peak = max(word & mask for word in words)
+    if dtype == 'BF16':             # bfloat16 is the top half of a float32
+        peak <<= 16
+        code, fmt = 'I', '<f'
+    elif dtype == 'F32':
+        code, fmt = 'I', '<f'
+    else:
+        code, fmt = 'H', '<e'
+    return count, struct.unpack(fmt, struct.pack('<' + code, peak))[0]
+
+
+def safetensors_lora_b_report(path: Path) -> dict:
+    """Peak |value| of every `lora_B` in an adapter shard, with no torch.
+
+    A dtype cannot tell a trained adapter from an untrained one - both store
+    F32 - which is why the first run's check printed "(not checked)" for all of
+    them and proved nothing. The values can, so they are what gets read.
+
+    Returns {'path', 'bytes', 'tensors': {name: (count, peak)}, 'unknown':
+    {name: dtype}, 'error'}. A safetensors file is a JSON header plus a raw
+    little-endian blob, so stdlib is enough.
+    """
+    report = {'path': str(path), 'bytes': 0, 'tensors': {}, 'unknown': {}, 'error': None}
+    try:
+        data = path.read_bytes()
+        header_len = struct.unpack('<Q', data[:8])[0]
+        header = json.loads(data[8:8 + header_len])
+        blob = data[8 + header_len:]
+        report['bytes'] = len(data)
+        for name, info in header.items():
+            if 'lora_B' not in name:
+                continue            # lora_A is random at init, so it proves nothing
+            start, end = info['data_offsets']
+            if info['dtype'] in _LORA_B_WIDTH:
+                report['tensors'][name] = _peak_abs(blob[start:end], info['dtype'])
+            else:
+                report['unknown'][name] = info['dtype']
+    except Exception as exc:        # noqa: BLE001 - this is a diagnostic
+        report['error'] = repr(exc)
+    return report
+
+
+def _plural(count: int, noun: str) -> str:
+    return f'{count:,} {noun}' + ('' if count == 1 else 's')
+
+
+def _short(name: str) -> str:
+    """`base_model.model.model.language_model.layers.7.x.lora_B.weight` -> `layers.7.x`."""
+    return name.split('language_model.', 1)[-1].replace('.lora_B.weight', '')
+
+
+def print_adapter_report(path: Path, indent: str = '  ') -> str:
+    """Print whether one adapter shard changes the model. Returns the verdict.
+
+    Only the language tower decides. sft_train.jsonl is text-only, so the
+    vision tower's LoRA never receives a gradient and its lora_B stays at its
+    zero initialisation - in a perfectly good run. Judging the file as a whole
+    would call every real adapter a no-op; judging the dtype calls everything
+    unproven, which is what the first run printed.
+    """
+    report = safetensors_lora_b_report(path)
+    if report['error']:
+        print(f'{indent}{path}: UNREADABLE - {report["error"]}')
+        return 'UNREADABLE'
+    tensors = report['tensors']
+    lm = {n: v for n, v in tensors.items() if 'language_model.' in n}
+    other = {n: v for n, v in tensors.items() if 'language_model.' not in n}
+    values = sum(count for count, _ in tensors.values())
+    print(f'{indent}{path}: {_plural(len(tensors), "lora_B tensor")},'
+          f' {_plural(values, "value")}, {report["bytes"] / 1024 ** 2:.1f} MiB')
+    if not lm:
+        print(f'{indent}  VERDICT: SUSPECT - no language_model lora_B at all,'
+              ' so this adapter cannot change the served model')
+        return 'SUSPECT'
+    dead = sorted(n for n, (_, peak) in lm.items() if peak == 0.0)
+    alive = {n: peak for n, (_, peak) in lm.items() if peak != 0.0}
+    if alive:
+        best = max(alive, key=lambda n: alive[n])
+        worst = min(alive, key=lambda n: alive[n])
+        span = (f'{alive[worst]:.4g} .. {alive[best]:.4g}' if worst != best
+                else f'{alive[best]:.4g}')
+        where = _short(best) if worst == best else f'{_short(worst)} .. {_short(best)}'
+        print(f'{indent}  language_model: {len(alive)}/{len(lm)} non-zero,'
+              f' |value| {span} ({where})')
+    if dead:
+        print(f'{indent}  language_model all-zero: {len(dead)} of {len(lm)}')
+        for name in dead[:5]:
+            print(f'{indent}    {_short(name)}')
+        if len(dead) > 5:
+            print(f'{indent}    ... and {len(dead) - 5} more')
+    if other:
+        live = sum(1 for _, peak in other.values() if peak)
+        print(f'{indent}  other towers: {_plural(len(other), "lora_B tensor")}, {live} non-zero'
+              ' (zeros are expected here: the SFT data is text-only)')
+    if report['unknown']:
+        print(f'{indent}  skipped unknown dtypes: {sorted(set(report["unknown"].values()))}')
+    if [n for n, peak in alive.items() if not math.isfinite(peak)]:
+        print(f'{indent}  VERDICT: DIVERGED - a lora_B holds inf/nan, so retrain at a'
+              ' lower LR rather than shipping this')
+        return 'DIVERGED'
+    if dead:
+        verdict = 'NO-OP' if len(dead) == len(lm) else 'PARTIAL'
+        print(f'{indent}  VERDICT: {verdict} - the zeroed tensors above would not move,'
+              ' so this adapter is not a usable update')
+        return verdict
+    print(f'{indent}  VERDICT: REAL - every language_model lora_B is non-zero,'
+          ' so the adapter does change the model')
+    return 'REAL'
+
+# ---------------------------------------------------------------------------
+# run
+# ---------------------------------------------------------------------------
+# Set this to a directory or a file to check exactly that; leave it empty to
+# look under every attached dataset and under /kaggle/working. It is the knob to
+# reach for when the search finds nothing (the adapter may be somewhere else) or
+# finds files you are not interested in.
+PATHS = []
+SEARCH_ROOTS = [Path('/kaggle/input'), Path('/kaggle/working')]
+
+ADAPTER_FILE = 'adapter_model.safetensors'
+
+
+def find(root):
+    """Walk `root` once: every adapter file under it, plus up to ten other
+    .safetensors, for the 'where is it then?' message when the adapter is not
+    here (the base model's shards are what usually turn up)."""
+    adapters, others = [], []
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            if name == ADAPTER_FILE:
+                adapters.append(Path(dirpath) / name)
+            elif name.endswith('.safetensors') and len(others) < 10:
+                others.append(Path(dirpath) / name)
+    return sorted(adapters), sorted(others)
+
+
+if __name__ == '__main__':
+    # ipykernel's own argv is not all noise: it is
+    # ['ipykernel_launcher.py', '-f', '/root/.local/share/jupyter/runtime/
+    #  kernel-<uuid>.json'], and that connection file DOES exist. So a bare
+    # exists() check adopts it as a candidate - and because that makes `named`
+    # non-empty, it also stops the search below from ever running. Only
+    # directories and .safetensors count.
+    named = [Path(a) for a in sys.argv[1:]
+             if Path(a).exists() and (Path(a).is_dir() or Path(a).suffix == '.safetensors')]
+    named += [Path(p) for p in PATHS]
+
+    found, nearby = [], []
+    for target in named:
+        if target.is_dir():
+            hits, others = find(target)
+            found += hits
+            nearby += others
+        else:
+            found.append(target)
+    if not named:
+        for root in SEARCH_ROOTS:
+            if root.is_dir():
+                hits, others = find(root)
+                found += hits
+                nearby += others
+    found = [f for f in dict.fromkeys(found) if f.is_file()]
+
+    print('== Cell Q: is this adapter real? ==')
+    for gone in [str(p) for p in PATHS if not Path(p).exists()]:
+        print(f'  warning: this PATHS entry does not exist here: {gone}')
+
+    if not found:
+        print('  no adapter_model.safetensors under',
+              [str(t) for t in named] or [str(r) for r in SEARCH_ROOTS])
+        if nearby:
+            print(f'  {_plural(len(nearby), "other .safetensors file")} did turn up, so'
+                  ' the mount is readable:')
+            for path in nearby:
+                print(f'    {path}')
+            print('  if one of those is the adapter, point PATHS at its folder.')
+        else:
+            print('  no .safetensors there at all, so the adapter is not attached to'
+                  ' this session.')
+        print('  to name it explicitly, e.g. in the session that trained it:')
+        print("    PATHS = ['/kaggle/working/lora_out/final_adapter']")
+
+    verdicts = []
+    for path in found:
+        print()
+        verdicts.append(print_adapter_report(path))
+        config = path.parent / 'adapter_config.json'
+        if config.exists():
+            conf = json.loads(config.read_text(encoding='utf-8'))
+            print(f'    adapter_config.json: r={conf.get("r")}'
+                  f' alpha={conf.get("lora_alpha")}'
+                  f' dropout={conf.get("lora_dropout")}'
+                  f' base={conf.get("base_model_name_or_path")}')
+            targets = conf.get('target_modules')
+            if isinstance(targets, list) and len(targets) > 2 and all(len(t) == 1 for t in targets):
+                targets = ''.join(targets)      # a string that arrived as its characters
+            if isinstance(targets, str):
+                # peft accepts a regex here, so this is not always a list - the
+                # trained adapter's is an 842 character pattern. sorted() on a
+                # string "sorts" its characters one at a time, which is what
+                # this printed the first time it met one.
+                head = targets if len(targets) <= 120 else targets[:117] + '...'
+                print(f'    target_modules: a {len(targets):,} character pattern'
+                      ' (a regex, not a list)')
+                print(f'      {head}')
+            elif targets:
+                print(f'    target_modules ({len(targets)}): {sorted(targets)}')
+    print()
+    if not verdicts:
+        print('  nothing was checked, so this run says nothing about the adapter.')
+    elif any(v == 'REAL' for v in verdicts):
+        print('  => at least one file above is a real update.')
+        print('     Next: the behavioural proof is an A/B against the base on the')
+        print('     hold-out tasks in a fresh vLLM session - the numbers here only')
+        print('     prove the adapter is not a no-op.')
+    elif all(v == 'UNREADABLE' for v in verdicts):
+        print('  => none of the files above could be read as an adapter, so nothing')
+        print('     was actually checked - point PATHS at the adapter file.')
+    else:
+        print('  => NONE of the files above is a usable update. Do not ship them;')
+        print('     re-run Cell F and read its [6/6] block.')
+```
+
+## Cell R - Set up the working bundle, then set the arm
+
+- **Where it goes:** In the serving notebook, right AFTER the cell that copies the Dataset into `/kaggle/working/submission`, and before Cell A. If you run it, that copy cell is redundant - Cell R rebuilds the same folder.
+- **New or replaces:** New cell. It replaces the manual copy step, the separate prune cell that used to be pasted by hand for arm A, and the separate strip cell that used to be pasted by hand for arm B. Delete the prune cell when you paste this one: two cells that both touch `adapters/` is the bug this section is about.
+- **When to run:** First thing in every session, before Cell A. Nothing else in the notebook can start until `/kaggle/working/submission` exists, and this is the cell that creates it.
+- **Why it exists:** On 2026-10-07 the prune cell was run, three times, in a session where the working folder had never been rebuilt, and each time it died on `FileNotFoundError: /kaggle/working/submission/adapters/main_lora/adapter_model.safetensors` - a message about the adapter that hid the real cause, an empty folder. This cell looks for the bundle first and prints what it found, so that failure now names itself.
+- **Delete the old prune cell.** It is not a fallback for this one. Its only job was to prune a file that this cell now rebuilds, prunes and verifies in a single run, and it copies nothing - so in a session where this cell has not run (or has run as arm B, which removes the adapter on purpose) it can only die with that `FileNotFoundError`, pointing at the adapter while the truth is a folder that does not exist. Keep exactly one bundle-setup cell in the notebook: this one.
+- **What it does:** finds every `agent.yaml` under `/kaggle/input` (and every `.zip` big enough to be the bundle, because `kaggle datasets version -r zip` uploads a folder as one archive and whether the mount shows the folder or the file depends on how it got there), rebuilds `/kaggle/working/submission` from the newest one, then does the one thing that differs between the arms: arm A drops the adapter tensors vLLM refuses, arm B removes the adapter entirely.
+- **Which folder it picks:** the competition mount carries a second complete-looking
+  bundle at `/kaggle/input/competitions/gemma-4-developer-agent/sample_submission`,
+  and its adapter is the all-zero no-op. Choosing between the two by timestamp alone
+  is a coin flip, so a folder under a `sample_submission` path is ranked last: it is
+  used only when nothing else is mounted, and then the cell prints a `WARNING` saying
+  it would score the base model. If you ever see that warning, the Dataset is not
+  attached to the session. The run for the Day 1 submission attached both and chose
+  the Dataset.
+- **The one knob:** the first line after the comments is `ARM = 'adapter'`. Leave it alone for arm A (the LoRA - this is the arm that gets scored). Change it to `ARM = 'base'` for arm B, the base model with no LoRA: section 3 then deletes `adapters/` and comments out the `adapter:` line in the working copy's `agent.yaml`, and section 4 confirms the working copy is ready. You do not need a separate strip cell for arm B any more. Everything above section 3 - finding the bundle and rebuilding the working copy - is identical for both arms.
+- **Why the adapter has to be pruned:** the Dataset version uploaded on 2026-10-07 still holds the un-pruned adapter (its 470,580,044 byte archive matches the pre-prune build, not the 452,696,050 byte pruned one). vLLM derives each LoRA module's base name from the last dotted component of its key, the vision tower wraps its projections in `.linear`, so those 378 tensors are named `linear` and the server dies inside `check_unexpected_modules` about six minutes into startup, before it serves a single task. No server flag can skip them - the skip list is passed by the model class, not the CLI.
+- **What it proves before dropping anything:** every vision `lora_B` is all zero, so `B@A` is zero for every input and the dropped pair changes no output; then that the rewritten file holds the same keys with every kept tensor bit-identical to the one that was read; then that the kept payload is exactly 489,717,760 bytes (820 tensors). The payload total is the check to trust - it counts tensor data only, so it survives a different container layout. A sha256 taken in the notebook will NOT match the locally built file (`96f8001c...`), because `save_file` lays the header out differently; that is expected and harmless.
+- **What it does NOT do:** update the Kaggle Dataset. The pruned file is written into the session's working copy only, which is why this cell has to run again next session. Uploading a pruned Dataset version is still the cleaner fix, and the local `kaggle` CLI currently answers 403 on every dataset endpoint except `list`, so that upload has to happen from the Kaggle web UI.
+
+```python
+# Cell R - rebuild the working bundle, then make the adapter loadable.
+#
+# Run this FIRST in a session, before Cell A (`Verify the submission bundle`).
+#
+# Why it exists. Every session has to rebuild /kaggle/working/submission from
+# the attached Dataset, and on 2026-10-07 the prune cell was run without that
+# rebuild - three times - and died on
+#     FileNotFoundError: /kaggle/working/submission/adapters/main_lora/
+#                        adapter_model.safetensors
+# a message that points at the adapter and says nothing about the real cause (an
+# empty working folder). This cell finds the bundle first, prints what it found,
+# and only then touches the adapter - so the same mistake now reports itself
+# instead of looking like a missing file.
+#
+# That old cell is obsolete - delete it. It is not a fallback for this one: it
+# copies nothing, so before this cell has rebuilt the working copy it can only
+# die, and in the base arm it dies as well, because that arm removes the adapter
+# on purpose. Nothing except this cell creates /kaggle/working/submission.
+#
+# It handles both arms, so there is no second cell to remember. Set ARM below:
+#   ARM = 'adapter'  arm A - keep the LoRA. The adapter must be pruned, because
+#                    the Dataset version uploaded on 2026-10-07 still holds the
+#                    un-pruned one and an un-pruned adapter cannot be served:
+#                    vLLM builds its LoRA target set from the last dotted
+#                    component of each module name, the vision tower wraps its
+#                    projections in `linear`, so those 378 tensors have the base
+#                    name "linear" and the server dies inside
+#                    check_unexpected_modules ~6 minutes into startup, before it
+#                    serves one task:
+#                        ValueError: expected target modules in {'gate_proj',
+#                        'v_proj', ...} but received
+#                        ['vision_tower.encoder.layers.0.mlp.down_proj.linear', ...]
+#                    There is no server flag for this - the skip list is passed
+#                    by the model class, not the CLI - so the tensors have to go.
+#                    docs/training_plan.md has the full failure and the proof
+#                    that dropping them changes no output.
+#   ARM = 'base'     arm B - the base model with no LoRA at all. adapters/ is
+#                    removed and agent.yaml stops naming it.
+#
+# End state asserted below for arm A: adapters/main_lora/adapter_model.safetensors
+# holds 820 tensors and 489,717,760 bytes of payload, with no vision_tower key.
+import hashlib
+import os
+import re
+import shutil
+import zipfile
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# 0. which arm is this session?
+# ---------------------------------------------------------------------------
+# 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
+ARM = 'adapter'
+assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
+
+DEST = Path('/kaggle/working/submission')
+ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
+INPUT = Path('/kaggle/input')
+
+# Measured on the local bundle: un-pruned 1,198 tensors / 533,926,912 payload
+# bytes, pruned 820 tensors / 489,717,760 payload bytes. The payload total is
+# the check to trust: it counts tensor data only, so it survives a different
+# container layout. (The locally built file is sha256 96f8001c...7e7ab, but
+# torch's save_file lays the header out differently, so a hash taken here is
+# expected to differ while every kept tensor is byte-identical.)
+PAYLOAD_PRUNED = 489_717_760
+
+
+def payload_bytes(tensors):
+    """Tensor data in `tensors`, excluding the safetensors header."""
+    return sum(t.numel() * t.element_size() for t in tensors.values())
+
+
+print(f'== Cell R: arm {ARM!r} ==')
+
+
+# ---------------------------------------------------------------------------
+# 1. find the bundle: a folder holding agent.yaml, or an archive holding one
+# ---------------------------------------------------------------------------
+# The competition mount carries a second folder with an agent.yaml in it,
+# /kaggle/input/competitions/<slug>/sample_submission, whose adapter is the
+# all-zero no-op. Picking it by mtime alone is a coin flip, so it is ranked
+# last: it is only used when nothing else is mounted, and then it says so.
+def rank(folder):
+    """Higher is better: a real bundle beats the competition sample, then newest."""
+    return ('sample_submission' not in folder.parts,
+            (folder / 'agent.yaml').stat().st_mtime)
+
+
+print('== 1. looking for the bundle under', INPUT, '==')
+folders, archives = [], []
+for dirpath, _, filenames in os.walk(INPUT):
+    if 'agent.yaml' in filenames:
+        folders.append(Path(dirpath))
+    archives += [Path(dirpath) / name for name in filenames if name.endswith('.zip')]
+archives = [a for a in archives if a.stat().st_size > 1024]
+folders.sort(key=rank)
+
+for folder in folders:
+    sample = 'sample_submission' in folder.parts
+    print('   folder :', folder, '->', sorted(p.name for p in folder.iterdir()),
+          "   <- the competition sample submission, not your bundle" if sample else '')
+for archive in archives:
+    print('   archive:', archive, f'({archive.stat().st_size:,} bytes)')
+
+if not folders and not archives:
+    print('   nothing with agent.yaml is mounted, so this session cannot rebuild')
+    print('   what IS under', INPUT, ':')
+    for dirpath, _, filenames in os.walk(INPUT):
+        print('     ', dirpath, sorted(filenames)[:8], f'({len(filenames)} files)')
+    print('   /kaggle/working holds:',
+          sorted(p.name for p in Path('/kaggle/working').iterdir()))
+    raise SystemExit('attach the Dataset (or add the missing files to /kaggle/input) '
+                     'and run this cell again')
+
+# ---------------------------------------------------------------------------
+# 2. rebuild /kaggle/working/submission from it
+# ---------------------------------------------------------------------------
+# `kaggle datasets version -r zip` uploads a folder as one .zip, and whether the
+# mount shows the folder or the archive depends on how it was uploaded, so both
+# are handled. The working copy is never wiped unless a source was found.
+if DEST.exists():
+    shutil.rmtree(DEST)
+    print('== 2. removed the previous working copy ==')
+
+if folders:
+    source = folders[-1]
+    if 'sample_submission' in source.parts:
+        print("   WARNING: nothing but the competition's sample submission is mounted.")
+        print('   Its adapter is an all-zero no-op, so this would score the base model.')
+        print('   Attach your own Dataset before running the scored session.')
+    print('== 2. copying', source, '(the best candidate: a real bundle beats the sample '
+          'submission, then newest agent.yaml) ==')
+    shutil.copytree(source, DEST)
+else:
+    archive = max(archives, key=lambda p: p.stat().st_mtime)
+    print('== 2. extracting', archive, '==')
+    staging = Path('/tmp/_bundle_setup')
+    if staging.exists():
+        shutil.rmtree(staging)
+    with zipfile.ZipFile(archive) as handle:
+        handle.extractall(staging)
+    roots = sorted({p.parent for p in staging.rglob('agent.yaml')})
+    if len(roots) != 1:
+        raise SystemExit(f'{archive} holds agent.yaml in {len(roots)} places: {roots}')
+    shutil.copytree(roots[0], DEST)
+    shutil.rmtree(staging)
+
+print('   working copy holds:', sorted(p.name for p in DEST.iterdir()))
+
+
+# ---------------------------------------------------------------------------
+# 3. arm B: drop the adapter, and stop agent.yaml pointing at it
+# ---------------------------------------------------------------------------
+if ARM == 'base':
+    print('== 3. adapter (base arm: the LoRA is not used) ==')
+    adapters = DEST / 'adapters'
+    had = adapters.is_dir()
+    shutil.rmtree(adapters, ignore_errors=True)
+    print('   adapters/ was present:', had, '| now removed:', not adapters.exists())
+
+    agent = DEST / 'agent.yaml'
+    text = agent.read_text(encoding='utf-8')
+    stripped = re.sub(r'(?m)^adapter:.*$', '# adapter: none (base arm)', text)
+    if stripped != text:
+        agent.write_text(stripped, encoding='utf-8')
+    named = [line for line in stripped.splitlines() if 'adapter:' in line]
+    print('   agent.yaml adapter line:', named[:1] or '(no adapter line - already gone)')
+    print('== 4. end state ==')
+    print('   base arm: the working copy is ready and serves the base model.')
+    print('   Do not run the cell that copies the Dataset again: that copy brings '
+          'adapters/ back, and the base arm is only a base arm while it is gone.')
+    print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')
+
+
+# ---------------------------------------------------------------------------
+# 3b. arm A: does the adapter still carry the vision tower?
+# ---------------------------------------------------------------------------
+else:
+    print('== 3. adapter ==')
+    if not ADAPTER.is_file():
+        adapters = DEST / 'adapters'
+        print('   missing:', ADAPTER)
+        print('   adapters/ holds:',
+              sorted(p.name for p in adapters.iterdir()) if adapters.is_dir() else 'nothing')
+        print('   an empty adapters/ means the mounted Dataset version is missing the '
+              'file - or, if you meant arm B, set ARM = \'base\' at the top')
+        print('   (if the last thing you ran was the old standalone prune cell, this '
+              'is the same mistake: it copies nothing, so it cannot work before this '
+              'cell has rebuilt the working copy)')
+        raise SystemExit('the adapter is not in the working copy - see the listing above')
+
+    from safetensors.torch import load_file, save_file
+    import torch
+
+    tensors = load_file(str(ADAPTER))
+    vision = sorted(k for k in tensors if 'vision_tower' in k)
+    print(f'   {len(tensors)} tensors, payload {payload_bytes(tensors):,} bytes, '
+          f'vision_tower keys: {len(vision)}')
+
+    if not vision:
+        print('   already pruned - nothing to do')
+    else:
+        # vLLM refuses these tensors itself, but it refuses them by killing the
+        # server, so check before spending the tensors: a vision lora_B that is
+        # all zero makes B@A zero for every input, which is what makes dropping
+        # the pair a no-op. If one is not zero, this adapter is not the one this
+        # cell knows.
+        moving = sorted(k for k in vision
+                        if k.endswith('lora_B.weight') and int(torch.count_nonzero(tensors[k])))
+        if moving:
+            raise SystemExit(f'{len(moving)} vision lora_B tensors are not zero, e.g. '
+                             f'{moving[:3]} - do not prune this adapter')
+        keep = {k: v for k, v in tensors.items() if 'vision_tower' not in k}
+        # Write beside the original and swap only after the rewrite is verified,
+        # so a crash here cannot leave a half-written adapter behind.
+        pruned_path = ADAPTER.with_name('adapter_model.pruned.safetensors')
+        save_file(keep, str(pruned_path), metadata={'format': 'pt'})
+        back = load_file(str(pruned_path))
+        if set(back) != set(keep):
+            raise SystemExit('the rewritten file does not hold the same key set')
+        changed = [k for k in back if not torch.equal(back[k], keep[k])]
+        if changed:
+            raise SystemExit(f'the rewrite changed {len(changed)} tensors, e.g. {changed[:3]}')
+        os.replace(pruned_path, ADAPTER)
+        tensors = back
+        print(f'   dropped {len(vision)} vision tensors (all lora_B zero, all lora_A '
+              f'irrelevant once B is zero); kept {len(back)} tensors, every one identical')
+
+    # -----------------------------------------------------------------------
+    # 4. end state
+    # -----------------------------------------------------------------------
+    digest = hashlib.sha256()
+    with ADAPTER.open('rb') as handle:
+        for block in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(block)
+
+    payload = payload_bytes(tensors)
+    print('== 4. end state ==')
+    print('   file   :', ADAPTER)
+    print('   size   :', f'{ADAPTER.stat().st_size:,} bytes')
+    print('   tensors:', len(tensors), '| payload', f'{payload:,}', 'bytes | vision keys 0')
+    print('   sha256 :', digest.hexdigest())
+
+    if payload != PAYLOAD_PRUNED:
+        print(f'   WARNING: payload is {payload:,} bytes, not the measured '
+              f'{PAYLOAD_PRUNED:,} - check which adapter this is before starting the server')
+    else:
+        print('   OK: this is the adapter the A/B is meant to serve.')
+        print('   Do not run the cell that copies the Dataset again: that copy is the '
+              'un-pruned adapter, and the server rejects it.')
+        print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')
 ```

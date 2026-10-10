@@ -456,17 +456,27 @@ examples (`_tmp_verify_build.py`, since deleted): the parts form renders
 identically except for **one** extra space after the system turn - the template's
 sequence branch does `item['text'] | trim + ' '` - and that space sits inside the
 masked prompt. `build_sequence` builds 102/102 in both copies, and the label mask
-still covers exactly the prompt with the assistant turn as the only loss target.
-
-Two things the same run exposed that this fix does NOT address: `LIMIT = 8` was a
+still covers exactly the prompt with the assistant turn as the only loss target.Two things the same run exposed that this fix does NOT address: `LIMIT = 8` was a
 smoke value, so the real run needs `LIMIT = 0`; and at `MAX_SEQ_LEN = 8192` the
 prompt alone is about two thirds of the window, so a large share of the assistant
-turn - the only part carrying loss - is truncated. Raising `MAX_SEQ_LEN` costs
-activation memory, so the cheaper move is to keep the assistant turn whole and
-left-truncate the prompt instead.
+turn - the only part carrying loss - was truncated. That part is now fixed:
+`build_sequence` left-truncates the prompt instead (BOS kept, the whole assistant
+turn survives, the run log counts `N prompt-left-truncated`), pinned offline by
+`.freebuff/test_truncation.py` with a Gemma-shaped stub tokenizer (8/8 checks on
+both copies of Cell F). The other half of the tokenizer-processor divergence is
+also closed: both loaders now render through the same parts-based apply_chat
+template path, so the torch backend builds 102, not 100.
+Raising `MAX_SEQ_LEN` still costs activation memory, so the cheaper move was to
+keep the assistant turn whole and left-truncate the prompt - implemented, not
+just planned.
 
 ## Offline L4 sessions: stage the base model and the wheels
 
+> **Read "Solved: do not download it" below before running any of this.** The
+> normal path is to attach the published dataset and never download the base at
+> all. The recipes on this page are the fallback for staging your own copy, and
+> they put the download outside `/kaggle/working` because that is the capped
+> filesystem.
 The competition's code requirements say, in as many words:
 
 > Restricted Use - L4s are only available for notebooks attached to this
@@ -483,17 +493,281 @@ with no torch, no unsloth and no bitsandbytes.
 Stage both in a throwaway session that is **not** attached to the competition
 (Internet ON, CPU is enough, no GPU quota spent):
 
+    !df -h /kaggle/working /kaggle/temp      # /kaggle/working holds ~18-19.5 GB
+    !df -h /kaggle/temp /kaggle/working       # /kaggle/working holds ~19.5 GB
+    !pip uninstall -y hf-xet                 # the reliable way to turn Xet off
     !pip download -q unsloth -d /kaggle/working/wheelhouse
-    import os
-    from kaggle_secrets import UserSecretsClient
-    from huggingface_hub import snapshot_download
-    os.environ['HF_TOKEN'] = UserSecretsClient().get_secret('HF_TOKEN')
-    snapshot_download('unsloth/gemma-4-31B-it-unsloth-bnb-4bit',
-                      local_dir='/kaggle/working/model')
 
-The `UserSecretsClient` line is not optional: a Kaggle secret is not an
-environment variable, and Gemma is gated, so `snapshot_download` needs the token
-handed to it explicitly or it 401s. Run this on **CPU only** - it is pure
+    import os
+    os.environ['HF_HUB_DISABLE_XET'] = '1'       # some versions ignore the flag
+    os.environ['HF_HOME'] = '/kaggle/temp/hf'    # caches off the capped disk
+    os.environ['HF_XET_CACHE'] = '/kaggle/temp/hf/xet'
+    from huggingface_hub import HfApi, snapshot_download
+    try:
+        from kaggle_secrets import UserSecretsClient
+        os.environ.setdefault('HF_TOKEN', UserSecretsClient().get_secret('HF_TOKEN'))
+    except Exception as exc:
+        print(f'no HF_TOKEN secret attached ({exc!r}); trying anonymously')
+    repo = 'unsloth/gemma-4-31B-it-unsloth-bnb-4bit'
+    info = HfApi().model_info(repo, files_metadata=True)
+    total = sum(s.size or 0 for s in info.siblings)
+    for s in sorted(info.siblings, key=lambda x: -(x.size or 0)):
+        print(f'{(s.size or 0) / 2**30:7.2f} GiB  {s.rfilename}')
+    print(f'TOTAL {total / 2**30:.2f} GiB = {total / 1e9:.2f} GB')
+    snapshot_download(repo, local_dir='/kaggle/temp/model', max_workers=1)
+
+`/kaggle/temp` is scratch, so a download there cannot be saved as a notebook output -
+publish it as a dataset instead (`kaggle datasets create -p /kaggle/temp/model -r zip`
+with `KAGGLE_USERNAME` and `KAGGLE_KEY` attached as secrets), which is the only route
+past the 19.5 GB cap.
+
+### Solved: do not download it - attach the dataset
+
+The base model is already published on Kaggle, so the staging problem disappears:
+`mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` (public). Verified against the hub on
+2026-10-06 with `kaggle datasets files` and the hub tree API - every file size
+matches:
+
+| file | mirror | hub (rev 8e256fc6) |
+|---|---|---|
+| model-00001-of-00004.safetensors | 4,955,672,168 | 4,955,672,168 |
+| model-00002-of-00004.safetensors | 4,968,118,751 | 4,968,118,751 |
+| model-00003-of-00004.safetensors | 4,996,516,483 | 4,996,516,483 |
+| model-00004-of-00004.safetensors | 4,161,484,319 | 4,161,484,319 |
+| model.safetensors.index.json | 349,481 | 349,481 |
+| tokenizer.json | 32,169,626 | 32,169,626 |
+| config.json | 5,586 | 5,586 |
+| processor_config.json | 1,688 | 1,688 |
+| generation_config.json | 208 | 208 |
+| README.md / .gitattributes | 27,903 / 1,570 | 27,903 / 1,570 |
+| chat_template.jinja | 16,934 | 18,924 |
+| tokenizer_config.json | 20,057 | 22,084 |
+
+The last two differ, and the difference is the useful part. The mirror's
+`chat_template.jinja` (16,934 B, sha256
+`94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413`) is
+**byte-identical to the chat template of the served competition checkpoint**
+`gemma-4-31b-it-qat-w4a16-ct`, and it is the template `sft_train.jsonl` was
+rendered with. The hub's copy is a different, larger template. For this pipeline
+the mirror is therefore the *better* artifact, not a degraded one. Its
+`tokenizer_config.json` differs from the hub's only inside the embedded
+`chat_template` string: every other key (`<pad>`, `<eos>`, `bos_token`,
+`padding_side=left`, `response_schema`, `processor_class`, `tokenizer_class`) is
+identical, and `tokenizer.json` - the file that decides token ids - matches byte
+for byte.
+
+Two more things the check settled:
+
+- **The hub repo is not gated.** The API answers `"gated": false` for
+  `unsloth/gemma-4-31B-it-unsloth-bnb-4bit`, so no `HF_TOKEN` was ever needed.
+  The `BackendError` seen earlier came from Kaggle's secrets service, not from
+  Hugging Face, and the anonymous attempt had already got through.
+- **The ceiling is on `/kaggle/working` only.** Unsloth's own Gemma 4 31B Kaggle
+  notebook downloads 62.5 GB of BF16 weights without trouble because it never
+  passes `local_dir` - the weights land in `/root/.cache/huggingface`, on the
+  root filesystem.
+
+`find_local_model()` already looks for exactly this shape (a Gemma `config.json`
+with `tokenizer_config.json` and `*.safetensors` beside it), so attaching the
+dataset needs no code change. `report_base_dir()` now prints each shard's size
+and the template digest in `[1/6]`, which is what makes the table above checkable
+from the run log instead of from this document.
+
+**Fallback: stage your own copy as a dataset, not as a notebook output.** To
+avoid training on a stranger's mirror, download outside `/kaggle/working` and
+publish with the Kaggle API from the staging session - Kaggle's own recipe for
+datasets over 20 GB is their notebook "How to create very large datasets from a
+notebook". Secrets `KAGGLE_USERNAME` + `KAGGLE_KEY`, a `dataset-metadata.json`
+in the directory, then `kaggle datasets create -p /kaggle/temp/model -r zip`. A
+dataset is not capped at 19.5 GB, but a *private* dataset is capped at 20 GB and
+this one is 19.08 GB, so it may have to be public; and `/kaggle/temp` is scratch
+that dies with the session, so the upload has to succeed in that session.
+
+### Solved: do not download it - attach the dataset
+
+The base model is already published on Kaggle, so the staging problem disappears:
+`mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` (public). Verified against the hub on
+2026-10-06 with `kaggle datasets files` and the hub tree API - every file size
+matches:
+
+| file | mirror | hub (rev 8e256fc6) |
+|---|---|---|
+| model-00001-of-00004.safetensors | 4,955,672,168 | 4,955,672,168 |
+| model-00002-of-00004.safetensors | 4,968,118,751 | 4,968,118,751 |
+| model-00003-of-00004.safetensors | 4,996,516,483 | 4,996,516,483 |
+| model-00004-of-00004.safetensors | 4,161,484,319 | 4,161,484,319 |
+| model.safetensors.index.json | 349,481 | 349,481 |
+| tokenizer.json | 32,169,626 | 32,169,626 |
+| config.json | 5,586 | 5,586 |
+| processor_config.json | 1,688 | 1,688 |
+| generation_config.json | 208 | 208 |
+| README.md / .gitattributes | 27,903 / 1,570 | 27,903 / 1,570 |
+| chat_template.jinja | 16,934 | 18,924 |
+| tokenizer_config.json | 20,057 | 22,084 |
+
+The last two differ, and the difference is the useful part. The mirror's
+`chat_template.jinja` (16,934 B, sha256
+`94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413`) is
+**byte-identical to the chat template of the served competition checkpoint**
+`gemma-4-31b-it-qat-w4a16-ct`, and it is the template `sft_train.jsonl` was
+rendered with. The hub's copy is a different, larger template. For this pipeline
+the mirror is therefore the *better* artifact, not a degraded one. Its
+`tokenizer_config.json` differs from the hub's only inside the embedded
+`chat_template` string: every other key (`<pad>`, `<eos>`, `bos_token`,
+`padding_side=left`, `response_schema`, `processor_class`, `tokenizer_class`) is
+identical, and `tokenizer.json` - the file that decides token ids - matches byte
+for byte.
+
+Two more things the check settled:
+
+- **The hub repo is not gated.** The API answers `"gated": false` for
+  `unsloth/gemma-4-31B-it-unsloth-bnb-4bit`, so no `HF_TOKEN` was ever needed.
+  The `BackendError` seen earlier came from Kaggle's secrets service, not from
+  Hugging Face, and the anonymous attempt had already got through.
+- **The ceiling is on `/kaggle/working` only.** Unsloth's own Gemma 4 31B Kaggle
+  notebook downloads 62.5 GB of BF16 weights without trouble because it never
+  passes `local_dir` - the weights land in `/root/.cache/huggingface`, on the
+  root filesystem.
+
+`find_local_model()` already looks for exactly this shape (a Gemma `config.json`
+with `tokenizer_config.json` and `*.safetensors` beside it), so attaching the
+dataset needs no code change. `report_base_dir()` now prints each shard's size
+and the template digest in `[1/6]`, which is what makes the table above checkable
+from the run log instead of from this document.
+
+**Fallback: stage your own copy as a dataset, not as a notebook output.** To
+avoid training on a stranger's mirror, download outside `/kaggle/working` and
+publish with the Kaggle API from the staging session - Kaggle's own recipe for
+datasets over 20 GB is their notebook "How to create very large datasets from a
+notebook". Secrets `KAGGLE_USERNAME` + `KAGGLE_KEY`, a `dataset-metadata.json`
+in the directory, then `kaggle datasets create -p /kaggle/temp/model -r zip`. A
+dataset is not capped at 19.5 GB, but a *private* dataset is capped at 20 GB and
+this one is 19.08 GB, so it may have to be public; and `/kaggle/temp` is scratch
+that dies with the session, so the upload has to succeed in that session.
+
+### Measured: the base is 17.8 GiB and the bucket is about 18 GB
+
+The pre-check settled the two open questions. The repo is **17.8 GiB
+(19.1 GB)** of genuine weights - no GGUF, no extra formats, nothing
+droppable - and the download fails a second time, now from `http_get`, because
+one copy of those weights does not fit `/kaggle/working`: **19.08 GB of
+payload against a 19.5 GB cap**, with the downloader's own `.incomplete`
+copy counted against the same cap.
+
+The arithmetic from the failed run: a shard of 4,161 MB was refused with
+3,065 MB free, so the finished files plus the free space came to roughly 18 GB
+of bucket. Kaggle's documentation says up to 20 GB of output and this filesystem
+reports less, and any killed download keeps its gigabytes - the two failures
+here were the same session (`/tmp/ipykernel_16/`), so the second attempt was
+already carrying the first one's leftovers.
+
+**Read `df` against the listing before downloading.** Free space >= the TOTAL:
+the plain single-session download works. Free space < the TOTAL: see the next
+section.
+
+One thing worth knowing: the 20 GB ceiling applies only to `/kaggle/working`.
+The container's root filesystem is far larger - Unsloth's own Gemma 4 31B Kaggle
+notebook downloads 62.5 GB of BF16 weights there without trouble, because it
+leaves the default HF cache (`/root/.cache/huggingface`) alone instead of
+passing `local_dir`. The ceiling bites only because an offline L4 session can
+read weights only from an attached input, which must be a version output or a
+dataset and is therefore capped.
+
+### The model does not fit one session: split the shards
+
+Half the shards per staging session, both attached to the training session, and
+joined by symlinks so a single directory appears with no extra bytes on disk.
+
+Staging session 1 - run the setup recipe, then this instead of the plain
+download:
+
+    shards = sorted(s.rfilename for s in info.siblings
+                    if s.rfilename.endswith('.safetensors'))
+    meta = [s.rfilename for s in info.siblings
+            if not s.rfilename.endswith('.safetensors')]
+    HALF = len(shards) // 2
+    PART = 1                       # 1 now, 2 in the next session
+    mine = shards[:HALF] if PART == 1 else shards[HALF:]
+    snapshot_download(repo,
+                      local_dir=f'/kaggle/working/model_part{PART}',
+                      allow_patterns=mine + (meta if PART == 2 else []),
+                      max_workers=1)
+
+Then Save Version -> Quick Save with the advanced "save output files" option -
+about 9.5 GB, comfortably under every cap. Start a **new staging session**, re-run
+the setup recipe, set `PART = 2`, save that version too, and attach both outputs
+to the training notebook.
+
+Training session, before Cell F - rebuild one directory out of symlinks, which
+costs no disk because the inputs are read-only mounts:
+
+    import glob, os
+    os.makedirs('/kaggle/working/model', exist_ok=True)
+    for p in glob.glob('/kaggle/input/*/model_part*/*'):
+        dst = '/kaggle/working/model/' + os.path.basename(p)
+        if not os.path.exists(dst):
+            os.symlink(p, dst)
+    print(sorted(os.listdir('/kaggle/working/model')))
+
+Then set `SFT_MODEL_DIR = '/kaggle/working/model'` before running Cell F - the
+finder honours it - and confirm the directory holds one `config.json`, one
+`model.safetensors.index.json` and every shard the index names.
+
+The alternative is to upload the staged model as a Kaggle **Dataset**
+(`kaggle datasets create -p ... -r tar`, capped at 20 GB like everything else,
+and it needs the API token inside the notebook). That is the route to prefer if
+you would rather have a durable input than two saved versions, and it works from
+`/kaggle/temp` - which is on the roomy root filesystem - without ever writing the
+weights into `/kaggle/working`.
+
+> **Superseded for the normal path.** Everything below is the fallback for
+> staging your own copy. For the training run itself, attach the existing
+> dataset ("Solved: do not download it" above) and skip all of it.
+
+> **Superseded for the normal path.** Everything below is the fallback for
+> staging your own copy. For the training run itself, attach the existing
+> dataset ("Solved: do not download it" above) and skip all of it.
+
+### The first failure is disk, not the quota
+
+The first attempt died inside `snapshot_download` with
+`RuntimeError: File reconstruction error: IO Error: No space left on device
+(os error 28)` raised from `xet_get`. That is not "the model does not fit a
+Kaggle session" - it is the downloader needing **two** copies at once:
+
+- `/kaggle/working` is capped near 19.5 GB and the model is about 18 GB.
+- With Xet on (the default once `hf-xet` is installed), the downloader also
+  fills `$HF_HOME/xet` - `/root/.cache/huggingface/xet` - with reconstructed
+  chunks, and writes the file through
+  `/kaggle/working/model/.cache/huggingface/download/<name>.<etag>.incomplete`,
+  which lives *inside* `local_dir` and therefore counts against the same cap.
+
+The recipe above removes all of it: `pip uninstall -y hf-xet` (uninstalling is
+the reliable form - `HF_HUB_DISABLE_XET=1` is documented but ignored by some
+`huggingface_hub` versions), `HF_HOME`/`HF_XET_CACHE` pointed at `/kaggle/temp`
+(scratch, outside the 19.5 GB), and `max_workers=1` so only one file is being
+reconstructed. That leaves a single ~18 GB copy inside `/kaggle/working`, which
+fits. The `HfApi().model_info(..., files_metadata=True)` pre-check prints the
+repo's total size before anything is written, so a repo carrying extra formats
+shows up as a number instead of as another crash; if it is much more than
+~18 GB, add
+`allow_patterns=['*.safetensors', '*.json', '*.jinja', 'tokenizer*', '*.model',
+'*.txt']`.
+
+After a failure, `rm -rf /kaggle/working/model` and retry in a **new session**:
+a half-finished download keeps its gigabytes, and the retry counts them against
+the same cap. Expect the edit above to be the whole fix - the model does fit,
+it just needs to be the only thing being written.
+
+Two further traps here, both hit on the first attempt. First, try the download **without**
+a secret: the unsloth mirror is usually not gated, so the token is often
+unnecessary. Second, never let the token lookup abort the cell - an *unattached*
+secret raises `BackendError: No user secrets exist for kernel id ... and label
+HF_TOKEN` from Kaggle's own secrets service before Hugging Face is contacted,
+which reads like a 401 and is not one. If the token really is needed, create the
+secret in Add-ons -> Secrets **and** tick "attach" on the staging notebook, then
+restart that session: secrets are per-notebook and session-scoped, so a session
+started before the attach cannot see it. Run this on **CPU only** - it is pure
 network and disk, so it should not spend the weekly GPU hours on an accelerator
 it cannot use.
 
@@ -520,9 +794,564 @@ Cell F then finds both by itself:
 
 `SFT_WHEELHOUSE`, `SFT_MODEL_DIR` and `SFT_INPUT_DIR` override the search, and
 with neither staged Cell F falls back to the old PyPI + hub path and says so in
-`[1/6]`. The base is ~17.4 GiB against a 20 GB notebook-output cap, so give the
-model a session of its own if saving the version complains.
+`[1/6]`. The base is ~18 GB against a ~19.5 GB notebook-output cap, so it wants a
+staging session of its own: keep `/kaggle/working` holding the model and the
+wheelhouse and nothing else, and if the version save still complains, split the
+safetensors shards across two datasets and reassemble them in the training
+session before Cell F runs.
 
 If `pip install --no-index` fails with "No matching distribution found", the
 wheelhouse is missing a dependency: rebuild it in an Internet session running the
 same image, because the wheel tags are per-Python-version.
+
+
+## Status update: stage 1 SFT ran, and the check that would have caught a bad adapter was broken
+
+The 4x L4 Kaggle run finished on 2026-10-06. `BACKEND='auto'` behaved as
+designed: the Unsloth loader failed its pre-flight (`ValueError: too many values
+to unpack (expected 4)` from `repeat_kv`) after 2m18s of loading, released its
+GPUs, and the plain transformers + peft + bitsandbytes loader trained on the
+same 4-bit weights.
+
+    [5/6] 100 examples, 13 steps, 6068s (1:31:38), 1.682140 -> 0.777603
+    saved /kaggle/working/lora_out/final_adapter
+    [6/6] adapters/main_lora/adapter_model.safetensors  509.4 MiB
+          agent.yaml: adapter: main_lora (uncommented)
+
+The loss falls monotonically over the first seven steps and then bounces around
+0.54-0.78, which is what 13 steps of a rank-16 LoRA on 100 examples looks like:
+the direction is set, the noise has not averaged out. The next step is not more
+epochs, it is the A/B on the hold-out tasks (a fresh session, vLLM, this bundle
+against the base) - that is the only measurement that says whether the adapter
+helps rather than merely moving.
+
+Two things that run exposed, both fixed:
+
+- **The no-op check checked nothing.** `[6/6]` ended with
+  `<name>: F32 (not checked)` for all 616 `lora_B` tensors, because it only
+  looked at their dtype. Dtype cannot separate a trained adapter from an
+  untrained one: peft initialises every `lora_B` to zeros, and a trained one is
+  stored as F32 exactly like an untouched one. The one property that *is*
+  decidable - is every `lora_B` still exactly zero - was the one it did not
+  read. It now reads the values (peak `|value|` per tensor, via the IEEE-754
+  bit patterns, still pure stdlib) and prints a verdict per tower:
+  `REAL`, `NO-OP`, `PARTIAL`, `DIVERGED` or `SUSPECT`. The vision tower is
+  judged separately from the language tower and is *expected* to be all zero,
+  because `sft_train.jsonl` is text-only - calling that a failure would have
+  flagged every good run.
+- **Unsloth has to be imported before transformers**, not after: it says so
+  itself (`Unsloth should be imported before [transformers, peft]`), and with
+  `BACKEND='auto'` the old import order meant the first candidate was evaluated
+  against a half-patched stack. The cell now imports it first when it is the
+  loader it is about to try, and imports neither for `BACKEND='torch'`. The
+  `requires_grad` warning in the training log (`float(loss)` -> `loss.detach()`)
+  is fixed in the same pass.
+
+`notebooks/cells/check_adapter.py` (**Cell Q**) is the same checker as a
+standalone cell: paste it into any session, CPU only, and it prints a verdict for
+every `adapter_model.safetensors` under `/kaggle/input` and `/kaggle/working`
+(plus `adapter_config.json`'s `r`, `lora_alpha`, `target_modules` and base). That
+is the cheap half of the QA - it says the adapter is not a no-op, not that it
+helps. It is generated from Cell F by `notebooks/sync_cells.py`, which also
+embeds every cell into `CELLS_TO_PASTE.md` and the notebook and verifies the
+three copies are byte-identical (`python notebooks/sync_cells.py`; `--write` to
+fix drift). The hand-rolled version of that sync is what let the notebook and the
+paste doc disagree.
+
+The first Cell Q run on Kaggle checked nothing, and how it failed is worth
+recording: it printed a single `UNREADABLE` line for
+`kernel-2c738d3c-....json`. ipykernel's own argv ends in
+`-f /root/.local/share/jupyter/runtime/kernel-<uuid>.json` and that connection
+file exists, so a `Path(a).exists()` filter adopted it as the only candidate -
+which also meant the auto-search never ran, so the real adapter was never opened.
+The filter now accepts only directories and `.safetensors`; an empty search lists
+the `.safetensors` files that ARE there (usually the base model's shards, which at
+least shows the mount is fine and the adapter is not attached); a `PATHS` entry
+that does not exist is named rather than ignored; and a run in which every file is
+`UNREADABLE` no longer ends in the "do not ship" verdict it cannot support.
+
+The re-run on 6 Oct 2026, in the session that still held the adapter, returned
+`REAL`: 410/410 language-tower `lora_B` non-zero, `|value|` 0.001061 .. 0.03161,
+the 189 tensors outside the language tower still zero as expected, `r=16`,
+`alpha=32`. The same numbers came from `lora_out/torch/checkpoint-13` and from
+`submission_with_adapter/adapters/main_lora`, so the installed bundle really does
+carry the trained adapter and not an empty shell. Three things came with it:
+
+- The competition's own `sample_submission/adapters/{main_lora,tool_lora}` are
+  all-zero no-ops too (`r=4`, `alpha=8`, `q_proj`+`o_proj`,
+  base `google/gemma-4-31b-it-qat-w4a16-ct`). The "sample adapters are no-ops"
+  claim rested on the wheelhouse's files before; now it rests on the official
+  sample as well, and a non-zero adapter is already ahead of it on that axis.
+- Our `adapter_config.json` names the *local* unsloth bnb-4bit dataset path as its
+  base, while the harness serves `gemma-4-31b-it-qat-w4a16-ct`. So the A/B has a
+  second question to answer, before any score: does patched vLLM 0.19.1 load
+  these weights against the packed W4A16 base at all.
+- The tensor count settles at 599 `lora_B` (410 language, 189 vision). The file's
+  509.4 MiB is ~133.5M F32 values against the 133,481,728 trainable parameters
+  the run reported, so the whole adapter is in there; the earlier 616 came from
+  the version of the check that proved nothing, and nothing depends on it now.
+
+Still open, in order:
+
+1. The A/B on `training/data/sft_holdout.jsonl` in a fresh vLLM session. Nothing
+   below it can be interpreted until this exists; a 509 MB adapter that loads and
+   changes nothing on 24 held-out tasks is a real possible outcome.2. **The two backends built different sequences - resolved in this pass.** The
+   Unsloth path built 102 and skipped none; the torch path built 100 and
+   skipped two (`fastapi_14463`, `fastapi_13786`, "prompt alone exceeds
+   max_seq_len=8192") because `load_tokenizer` used a plain `AutoTokenizer`
+   while the Unsloth path went through Gemma 4's *processor*. Both loaders now
+   render through the same parts-based `apply_chat_template` fallback
+   (`_render` retries on the text tokenizer behind the processor, which is
+   what a skip was), and right-truncation is gone (`build_sequence`
+   left-truncates the prompt), so the skip no longer fires at all - the same
+   102 sequences on either backend, pinned by `.freebuff/test_truncation.py`.
+   A future run trains on the full set on both backends.
+3. Cell P still has not been run. It is the only thing that decides whether the
+   >4-dim key comes from a mis-generated attention body or from a 4-D
+   `hidden_states`, and therefore whether the ~2x faster Unsloth path is
+   recoverable.
+
+## The adapter does not load: vLLM rejects the vision tower (found by the first A/B attempt)
+
+The first arm-A session got much further than the earlier one - the
+`RuntimeError: Failed to infer device type` did not recur, the 31B QAT base loaded
+across 4x L4 at `tensor_parallel_size=4` (88.7 s of shard loading, 222.6 s to a
+warmed engine, 37,344 KV tokens) - and then died at the moment the adapter was
+attached:
+
+    ValueError: While loading /kaggle/working/submission/adapters/main_lora,
+    expected target modules in {'down_proj', 'embedding_projection', 'gate_proj',
+    'k_proj', 'o_proj', 'q_proj', 'up_proj', 'v_proj'} but received
+    ['vision_tower.encoder.layers.0.mlp.down_proj.linear', ...]
+
+Nothing about the weights is wrong. vLLM 0.19.1 `LoRAModel.from_local_checkpoint`
+walks every tensor in `adapter_model.safetensors` and keeps
+`module_name.rsplit('.', 1)[-1]` as a base name; anything outside the model's
+expected set is fatal. Our 189 vision-tower modules are stored as
+`base_model.model.model.vision_tower.encoder.layers.N.<proj>.linear.lora_A|B.weight`
+- the vision tower wraps its Linear layers - so their base name is the literal
+string `"linear"`. The message prints *full* module names, which makes it read
+like a path-mapping problem; it is a base-name problem. The `skip_prefixes` hook
+that could have rescued them is passed by the model class, not by the CLI, so no
+server flag bypasses the check (`vllm-project/vllm#41702` is the same failure on
+an unsloth-trained Gemma4, closed as not planned).
+
+This was not an A/B artifact: the harness starts the same server with the same
+adapter, so the scored run would have died the same way, after ~4 minutes of
+loading.
+
+The fix is to delete the keys vLLM cannot map, and here that is provably
+lossless. A LoRA delta is `B @ A`; measured on the shipped file, all 189 vision
+`lora_B` tensors are still at their zero initialisation (every byte `0x00`, hence
+exactly `+0.0`), so their delta is exactly zero whether they load or not. Their
+`lora_A` factors are non-zero random, which does not matter for the same reason.
+Only the 410 language modules carry learning (`lora_B` max `|value|` 0.0316,
+`lora_A` max 0.0210).
+
+`scripts/prune_adapter.py` (stdlib only, no torch) enforces that proof: it refuses
+to drop a `lora_B` tensor that is not all-zero unless `--force`, removes the rest,
+rewrites the safetensors container, and then checks the artifact - name set,
+`__metadata__`, header/data layout, dtype/shape, byte-identical payloads against
+the original, and a replay of vLLM's own base-name rule.
+
+| | before | after |
+| --- | --- | --- |
+| tensors | 1198 (599 A+B pairs) | 820 (410 pairs) |
+| file bytes | 534,111,600 | 489,840,816 |
+| sha256 | `ed0930d0...07434` | `96f8001c...7e7ab` |
+| unpacked bundle | 509.39 MiB | 467.17 MiB |
+
+The pre-prune file is kept outside the bundle at
+`.freebuff/backup/main_lora/adapter_model.safetensors` (untracked, 534,111,600 B,
+sha256 `ed0930d0...07434`) until arm A confirms the pruned adapter is accepted.
+Re-running `python scripts/prune_adapter.py .freebuff/backup/main_lora` reproduces
+the shipped file byte for byte, which is how the shipped one was produced.
+
+What this does *not* settle: whether patched vLLM actually **applies** the
+remaining language LoRA against the packed W4A16 base, given the
+`base_model_name_or_path` mismatch. Loading without complaint is only the
+precondition; the A/B is still the measurement.
+
+### The next attempt failed earlier: an empty working copy, over a pre-prune mount
+
+The prune cell was then pasted into a session whose `/kaggle/working/submission`
+had never been rebuilt, and it died on
+`FileNotFoundError: /kaggle/working/submission/adapters/main_lora/adapter_model.safetensors`
+- a message about the adapter that hid the real cause, an empty working folder. Two
+paths are in play and they are easy to confuse: `/kaggle/input/datasets/<owner>/<slug>`
+is the attached Dataset (read-only), and `/kaggle/working/submission` is the working
+copy the harness and vLLM read. The mount is read-only and the working copy does
+not survive the session, so pruning can only ever happen in the working copy, and
+that copy has to be rebuilt from the mount every time.
+
+The attached Dataset was stale in the same way. `kaggle datasets list -m` reports it
+at 470,580,044 bytes; compressing the pre-prune adapter at the level the CLI uses
+gives 470,562,042 bytes, and the bundle's other files account for the ~12 KB left,
+while the shipped pruned bundle packs to 452,696,050. So the mounted version is the
+pre-prune one, and a session that copies it and starts the server reproduces the
+original vision-tower crash.
+
+`notebooks/cells/bundle_setup.py` ("Cell R" in `notebooks/CELLS_TO_PASTE.md`) is what
+a session now starts with. It prints what is mounted, rebuilds the working copy from
+the newest `agent.yaml` under `/kaggle/input` (from the folder, or from the `.zip`
+the CLI uploads when the mount still shows the archive), prunes the adapter in that
+session, and asserts the end state: 820 tensors, 489,717,760 payload bytes, no
+`vision_tower` key. Only the payload total is asserted, never a hash: torch's
+`save_file` lays the header out differently from the locally built file, so the file
+bytes legitimately differ while every kept tensor is identical.
+
+Fixing the Dataset instead is not possible from this machine: with
+`KAGGLE_API_TOKEN` set, `kaggle datasets list -m` answers 200 while `files`, `status`
+and `download` all answer 403 from `api.kaggle.com/v1/...`, so no version can be
+uploaded or inspected from here. That upload has to happen in the Kaggle web UI.
+
+`.freebuff/test_cell_r.py` runs the cell in a sandbox with a numpy-backed
+safetensors stand-in. On the real pre-prune file it loaded 1,198 tensors, proved the
+378 vision `lora_B` are zero, kept 820, and reported every kept tensor identical with
+payload 489,717,760.
+
+### It happened a second time, so the cell now sets the arm itself
+
+The same `FileNotFoundError` came back on 2026-10-07 from a different session - the
+pasted traceback names `safetensors/torch.py` line 336, the earlier one line 359, so
+it was a different image rather than the first failure re-sent. The prune cell had
+been pasted again without the rebuild ahead of it. That is enough to stop treating
+"run the copy step first" as something a person has to remember.
+
+`bundle_setup.py` therefore covers both arms. The statement after its comment block
+is `ARM = 'adapter'`, and section 3 branches on it:
+
+- `ARM = 'adapter'` - arm A, what the cell always did: check every vision `lora_B` is
+  zero, rewrite the file without the vision tower, re-read it and compare every kept
+  tensor, assert the 489,717,760-byte payload.
+- `ARM = 'base'` - arm B: `adapters/` is removed and the working copy's `agent.yaml`
+  has its `adapter: main_lora` line replaced by `# adapter: none (base arm)`, so the
+  hand-pasted strip cell is no longer needed either.
+
+Sections 1 and 2 - finding the bundle and rebuilding the working copy - are identical
+for both arms, which is the point: no session can reach the adapter before the folder
+that holds it exists. When the adapter genuinely is missing in arm A the cell says so,
+and now also names the other reading: "if you meant arm B, set ARM = 'base' at the
+top".
+
+`.freebuff/test_cell_r.py` covers eight cases: `real`, `pruned`, `zip`, `zip-nested`,
+`empty`, `no-adapter`, `base`, `base-zip`. The base cases assert `adapters/` is gone
+and the adapter line is commented out; `real` and `pruned` assert the end state above
+(820 tensors, 489,717,760 payload bytes, no vision key). All eight exit 0.
+
+### Cell R ran for real on Kaggle on 2026-10-07, and the hash question answered itself
+
+The session attached both the competition data and the Dataset, so section 1 listed two
+folders and had to choose:
+
+```
+folder : /kaggle/input/competitions/gemma-4-developer-agent/sample_submission -> [...]
+folder : /kaggle/input/datasets/bokhangnghunh/gemma4-devagent-submission -> [...]
+```
+
+It chose the Dataset, and section 3 reported the expected shape: 1,198 tensors,
+533,926,912 payload bytes, 378 vision keys, then `dropped 378 ... kept 820 tensors,
+every one identical`. Section 4 printed 489,840,816 bytes / payload 489,717,760 / 0
+vision keys, then `OK: this is the adapter the A/B is meant to serve`.
+
+Two things came out of that output.
+
+**The competition mount carries a decoy bundle.** `sample_submission` has its own
+`agent.yaml`, `adapters/`, `configs/`, `eval_config.yaml`, `prompts/` and `sub_agents/`
+- it looks complete, and its adapter is the all-zero no-op. The cell originally picked a
+folder by `agent.yaml` mtime alone, which is a coin flip between the two. It now ranks
+any folder under a `sample_submission` path last, prints which one it rejected and why,
+and - if the sample is all that is mounted - copies it with a `WARNING` that this would
+score the base model. `.freebuff/test_cell_r.py` pins both: `two-folders` (the sample
+newer by an hour, the Dataset still chosen) and `only-sample` (the warning fires).
+
+**The sha256 differs and that is not a problem.** The notebook's file is 489,840,816
+bytes with a 489,717,760-byte payload, exactly the shipped file's numbers, but its hash
+is `1db843f723b7428b...` against the shipped `96f8001c4b46e02a...`. Same size, and the
+cell had already proved every kept tensor byte-identical to the one it read with
+`torch.equal`. What is left that can differ is arrangement: the safetensors header is
+JSON written in the order the tensor dict iterates, and the loader's dict order is not
+part of the format's contract, so the key order - and with it the order of the payloads
+behind them - is free while every decoded tensor is the same. The shipped file's order
+does follow the backup's with the vision keys removed (checked), so the divergence is on
+the write side, not in the content.
+
+The rule that follows is the one the cell already implements: assert the payload total
+(it counts tensor data and is layout-independent) plus a per-tensor `torch.equal` against
+what was read, and never a hash. A hash assertion would pass locally and fail on Kaggle
+while the file was, tensor for tensor, correct.
+
+### It came back a third time, and the cause is no longer the mount
+
+The same `FileNotFoundError` arrived again on 2026-10-07 - same file, same
+`safetensors/torch.py` line 336 - this time after Cell R had been pasted into the
+notebook. That detail is the diagnosis. Cell R rebuilds `/kaggle/working/submission`
+and prunes in the same run, so a session that has run it in the adapter arm cannot
+produce this traceback. The file is absent, and only two states make it absent:
+
+- **the old prune cell ran in a kernel where Cell R had not run** (or had not run
+  since a restart, because the working copy is per session), so the folder does not
+  exist at all - that cell copies nothing and deletes nothing;
+- **Cell R ran as the base arm**, `ARM = 'base'`, which removes `adapters/` on
+  purpose, while the notebook still held the arm-A prune cell above it.
+
+A third state is possible and the cell separates it from the other two. The mounted
+Dataset version could itself hold no adapter in `adapters/main_lora/`, in which case
+the copy succeeds, the folder appears in Cell R's section 2 listing, and the file is
+still not there. That is what Cell R's own section 3 report answers: it prints
+`missing: ...` and then the names `adapters/` actually holds.
+
+The downloaded arm-B notebook identifies the state, and it is the harmless one. Its
+copy cell carries execution count 2 and its output lists the working copy including
+`adapters`, so the copy ran and succeeded. The prune cell right below it carries
+execution count 4, so it was not the execution that followed the copy. The cell that
+ran in between is no longer in the saved notebook - the download contains no Cell R at
+all - and the operator confirms it was Cell R with `ARM = 'base'`. Nothing failed:
+execution 2 copied a complete bundle, execution 3 removed the adapter because in the
+base arm that is the point, and execution 4 was a cell whose only job is to read the
+file execution 3 had deleted. The traceback was the base arm working.
+
+`notebooks/gemma-4-developer-agent-khang-duong-arm-b.ipynb` was rebuilt the same day so
+the pair cannot do that again: the copy cell and the prune cell are gone, Cell R sits
+where they were with `ARM = 'base'` and a comment saying so, and a markdown note above
+it records this session's execution counts. Nothing else in the file moved - 20 cells
+in, 20 cells out, every other cell and output untouched - and it still validates as
+nbformat 4.5.
+
+Every reading has the same fix, which is why the cell and not the operator had to
+change: the standalone prune cell has to leave the notebook. It was never a fallback
+- its only job was to prune a file Cell R now creates, prunes and verifies in one run
+- and its failure mode is a message about the adapter when the truth is a folder that
+does not exist. In the arm-A notebook that is one edit before the next run: delete the
+cell whose first line is `import shutil`, the one that assigns
+`AD = Path('/kaggle/working/submission/adapters/main_lora')`, and paste Cell R where
+it was.
+
+There is a matching trap on the other side, now printed by the cell itself: a copy
+cell left in the notebook undoes Cell R if it runs afterwards. In the base arm it
+brings `adapters/` back with the Dataset, and in the adapter arm it brings back the
+un-pruned file the server rejects. So the copy step is Cell R's job from now on, and
+the old copy cell belongs next to the prune cell - deleted.
+
+The ordering rule is unchanged and worth stating once more, because it is the thing
+the traceback hides: `adapters/` is read from the session's working copy, the working
+copy is rebuilt from the read-only mount, and the mount is still the pre-prune Dataset
+(470,580,044 bytes). A session is therefore Cell R first, then Cell A, then the graph,
+config and vLLM cells.
+
+### The vLLM cell died on a harness import the earlier session had
+
+The `## 4. Start vLLM Server` cell stopped on 2026-10-09 before vLLM was reached at
+all:
+
+```
+ModuleNotFoundError: No module named 'swegemma.models.discovery'
+```
+
+The line numbers locate the fault exactly. Line 3 (`from adk_submission import
+VllmConfig, VllmServer, discover_adapters`) and line 4 (`from swegemma.config import
+ALLOWED_ADAPTER_EXTENSIONS`) both imported, and only line 5 - the
+`validate_single_declared_model` helper - did not. Nothing about the submission is
+implicated: the failure is upstream of `AGENT_DIR` and of vLLM.
+
+It is not a notebook change either. The 2026-10-07 arm-A session ran that exact cell
+from the same mounts and reached `vLLM server started on http://127.0.0.1:8000/v1
+(tp=4)` - the notebook's own copy of the cell carries execution count 8 and that
+output. So `swegemma` in that session exposed `models.discovery` and this one's build
+does not. Two readings survive: the wheelhouse dataset version attached to the session
+differs, or the wheelhouse install did not take and an older copy already in the image
+is being imported. The `swegemma` version Cell A prints is what separates them -
+`swegemma 0.2.7` on 2026-10-07 - so that line is worth reading before anything else
+on the next session.
+
+The helper did one thing: read the model name `agent.yaml` declares. The cell
+therefore no longer depends on it. It imports it defensively and, when the module is
+absent, scans `agent.yaml` for the top-level `model:` line and asserts there is
+exactly one. `yaml.safe_load` cannot do that read: agent.yaml embeds
+`!include prompts/system.md`, which safe_load has no constructor for, which is why the
+fallback is a regex over the text. Both arms and both runners of the cell are
+unaffected - `declared_model` still ends up in
+`create_model_registry(aliases=[declared_model, TARGET_MODEL_NAME])`, and on
+2026-10-07 it was the same string the helper returned.
+
+If a future session still cannot see the module, the one-line probe is
+`python -c "import swegemma, pkgutil; print(sorted(m.name for m in
+pkgutil.walk_packages(swegemma.__path__, 'swegemma.')))"`, which lists what the
+installed build actually exports.
+
+`.freebuff/test_declared_model_fallback.py` pins all of it without a GPU: the
+fallback returns `gemma-4-31b-it-qat-w4a16-ct` from the real `submission/agent.yaml`,
+the harness helper is still called when the module imports, an `agent.yaml` with two
+`model:` lines or none aborts, the patched cell compiles, and only cell 11 of the
+notebook differs from HEAD. That last comparison reads the git blob as bytes on
+purpose - universal-newline decoding rewrites two lone CR bytes inside cells 4 and 7
+and reports them as changed when they are not, which is how a first attempt at this
+test produced a false failure.
+
+### The fallback ran for real, and the arm-A session is replicated
+
+On 2026-10-09 the patched cell ran on Kaggle and printed, in order: the one-line
+notice (`swegemma.models.discovery is missing in this session; agent.yaml declares
+'gemma-4-31b-it-qat-w4a16-ct'`), `MODEL_PATH exists: True`, and `vLLM server started
+on http://127.0.0.1:8000/v1 (tp=4)`. That is the same three lines that ended the
+arm-A session, plus the notice, so the module being absent cost nothing - same
+served model, same tensor parallelism, same endpoint. The fallback notice is now
+the permanent tell for which arm of the import the session took; had it not
+printed, the harness helper would have been used, and seeing it printed rules out
+any silent change in what the helper would have returned.
+
+The version question stays open and now matters less: the cell works with either
+build, but `swegemma.evaluate` drives cell 14, so Cell A's `swegemma ...` line
+still decides whether a session is trustworthy for the eval, not just startable.
+The probe stays in this document for the session that has GPU time to spend on
+the answer.
+
+### Arm B ran on 2026-10-09, and it confirms the LoRA's 1/7 was real; the versions did move
+
+`notebooks/gemma-4-developer-agent-khang-duong-arm-b.ipynb` came back with the full
+arm-B session: Cell R printed `== Cell R: arm 'base' ==`, chose the Dataset over the
+sample submission, and reported `adapters/ was present: True | now removed: True` with
+`agent.yaml adapter line: ['# adapter: none (base arm)']` - the base arm asserted and
+correct. Cell A passed, the server started, and the eval cell ran with
+`RUN_TAG = 'ab_base'`, the same ten `ALWAYS_INCLUDE` tasks. The total:
+
+```
+Resolved 1/10 tasks in this run (ab_base)
+Locally trustworthy subset (7 tasks, wheels/snapshot confounds excluded): resolved 1/7
+```
+
+Arm A (`ab_adapter`) was 1/10 and 1/7. So with this iteration's prompts, the LoRA
+changes nothing measurable: the same one task resolves with whatever model is served,
+and the adapter's contribution is inside the noise of a 10-task sample. The honest
+framing is that one A/B pair cannot prove the adapter is useless - it proves only
+that 1/7 vs 1/7 is no evidence it helps, at this sample size. The iteration-5/6
+prompt-side fixes (0/10 twice) plus the adapter equal to base at 1/10 both say the
+remaining gap is prompt/harness strategy, not weights - which is what the calibration
+section in docs/leaderboard_submission.md predicted for the hidden run.
+
+The single resolved task was `rich_4077`, in both arms: arm A at 400 patch chars,
+19 tool calls, 212.8 s; arm B at 423 chars, 17 calls, 190.5 s; both exit_code=0.
+That reproduction strengthens the read: the task the base model solves,
+the adapter does not change - and the per-task lines in each notebook pin it, since
+they are the only `resolved=True` lines either file holds (checked by re-extraction,
+not memory).
+
+**The harness versions moved, and the 1/7 carries that footnote.** Cell A printed
+`swegemma 0.2.11` and `adk_submission 0.2.13` - not the `0.2.7` / `0.2.12` of the
+2026-10-07 arm-A session. Both arms-unlike-earlier-runs caveats apply: this run's
+harness is newer than the calibrated one, so part of any difference from iteration 10
+(1/10, 1/7) could be the harness rather than the prompts. But since the A/B**inside**
+this session held the versions constant across both arms, the arm-vs-arm conclusion
+(the adapter adds nothing measurable) stands unconfounded; only the run-to-run
+comparison (1/10 pre-A/B vs 1/10 arm A) does not. The eval also still hit the
+`[src-fix] WARNING: no sandbox setup script was patched` line, so httpx/requests
+tasks may grade against unreleased wheels in both arms alike.
+
+Session mechanics worth keeping: the arm-B notebook still carried execution counts
+1-8 from the run and every output, and the fallback notice printed again - so the
+run saved cleanly and Cell R's assertion, not the server cell, is what made it the
+base arm. The Dataset mount is still the pre-prune version; Cell R pruned in-session
+as designed.
+
+### What the SFT set is, where it came from, and what a weakness-free upgrade looks like
+
+`training/data/` holds the current training set (re-generated 2026-10-05, not touched
+since): 102 train + 24 hold-out examples, one per task, from
+`training/export_sft.py` over the competition's own `tasks.jsonl` (tasks with
+replayable gold patches only). The pipeline: the system turn is this iteration's
+prompts, the user turn reconstructs HARNESS_README 5.2's exact `build_agent_prompt`,
+and the assistant turn is one message carrying 2-53 `edit_file`/`write_file` calls that
+apply the gold patch, replayed against the task snapshot so every target is known
+correct. Three tasks were skipped for oversized patches (>40k chars), 24 of the train
+set are env-blocked (kept on purpose - the gold patch is still valid supervision), and
+the split is repo-stratified.
+
+What the A/B now says about it, and the honest reading:
+
+- **The current LoRA (rank 16-32, trained from this set once) does not move resolve
+  rate off the noise floor (1/10 / 1/7, both arms).** 102 text-only examples onto a
+  31B model is a tiny alignment pass, and the A/B shows its contribution is
+  indistinguishable at that sample size. The set is not broken - the model is
+  legitimate to conclude that a 100-example SFT pass on a 31B base nudges nothing
+  measurable against a 4-minute task budget.
+- **The biggest known gap in it is trajectory shape.** Every target is a perfect,
+  late-final answer: the model is trained to see the full repo problem once and then
+  emit the whole fix in one shot. The scored agent, meanwhile, gets graded on whether
+  it *spends its 20 calls* well - and its own traces show the failure loop is
+  read-greptype calls and early their exhaustion (6/10 and 4/10 hitting the cap,
+  mostly with a partial patch and zero resolution). The set has no examples of a
+  good 20-call trajectory, because none exist locally: scratch traces exist but
+  resolving 1/10 means 9 of 10 local trajectories are lessons in what not to do.
+- **What would actually improve the dataset, ranked by payoff per unit of work:**
+
+  1. **Self-distillation on the one solved task, scaled.** Take `rich_4077` - the
+     single task arm B resolved on its own, exit_code=0, 423 patch chars - and turn
+     its real 17-call trace into a training example, exactly as it happened. This is
+     the only trajectory in hand where the actual agent succeeded with its actual
+     prompt set, and it is not in the SFT set at all. Repeat the run on other
+     unresolved tasks with the weaker-arm trick (sample multiple completions, keep
+     the ones that resolve, grade against the gold test) to mint more real
+     trajectories cheaply, or with STaR-style restarting on failures if the batch
+     stays this small. Every example added this way teaches pacing, not just the fix.
+  2. **Negative examples from cap-hitters.** The 8-9 tasks that burn their call budget
+     per arm without resolving are free supervision of a different kind - not for SFT
+     (which only learns from successes) but for the next iteration's prompt rules: each
+     cap-hitter's trace is a worked example of exactly which rule didn't fire
+     (third read-only call, first edit by call 4, never edit tests). Mining them for
+     rule violations is how iteration 10's pace block was written, and the traces
+     still exist.
+  3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
+  3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
+     patches are excluded today; a curriculum that emits partial, plausible targets
+     (e.g. first-fix-required-only subsets via the test patch, or a decomposed set of
+     edit calls per hunk) would put the largest three tasks back into the set.
+  4. **Env-blocked unblocking.** 24 of 102 train examples are env-blocked (`
+     inline_snapshot`, 13 `httpbin`). The `[src-fix]` pattern already patched in the
+     notebook is a first pass at correcting the released-wheels grading for these; a
+     sandbox image that could grade env-blocked tasks would raise the number of
+     self-distillation cycles that can grade successfully, multiplying step 1.
+
+  All four items reuse the existing pipeline (`export_sft.py` is template-versioned,
+  and `freeze_holdout.py` guards the split). The second-highest-leverage change is
+  simply to re-run the export with a template-version bump after any of the above,
+  so the manifest always says which assumptions the current set carries.
+
+Per-task `-> resolved=...` lines extracted from both notebooks' eval outputs, arms run
+with the same prompts, tasks, and observational coverage (mean tool calls 17.3 vs 17.2,
+mean patch chars 974 vs 935 - dead even):
+
+| metric | arm A (adapter) | arm B (base) |
+|---|---|---|
+| Mean tool calls / task | 17.3 | 17.2 |
+| Mean patch chars / task | 974 | 935 |
+| Mean duration / task | 277.5 s | 235.3 s |
+| Tasks hitting the ~4.5-min timeout window | 6/10 | 4/10 |
+| Total run time (10 tasks, eval only) | ~46 min | ~39 min |
+
+The duration gap is real but not clean evidence the adapter *slows* things: the
+biggest single contributor is one task (`fastapi_15280`, 311 s in arm A vs 138 s in
+arm B, exits as timeout-with-no-patch in A, turns-budget-exceeded-early in B), and
+secondly, `requests_7427` (278 vs 184 s). Remove both and the arms are within ~5%
+of each other. At the same time, six of arm A's ten tasks ended at the cap while only
+four of arm B's did, and patch size is the same on average - so the weak-draft read is
+that arm A spent clock with nothing extra to show for it, while arm B occasionally
+finished sooner with the same blank result. That is consistency with a no-op adapter,
+not proof of it: per-task latency in this harness is dominated by whether an agent
+finds an early exit, which is a strategy artifact, not a model property.
+
+Per-task deltas (tool calls, duration, patch chars), arm A -> arm B:
+
+```
+fastapi_15588  20->11 calls, 1713->1026 chars  (A burned its cap, B stopped at 11)
+fastapi_15280  311->138 s, timeout to early-exit   (the whole run-time delta)
+rich_4070     3090->5374 chars (B writes bigger patches on the same fail)
+rich_4077      423 vs 400 chars, both resolve     (adapter had no bearing)
+httpx_3672     1067 chars -> 0 chars, both fail   (B tried less, failed the same)
+```
+
+Everything else moves within noise. What the secondary metrics rule out: the adapter
+does not make the agent cheaper in calls, more concise in patches, or faster per task.
+Combined with resolution 1/7 vs 1/7, there is no dimension on which the LoRA earns its
+~490 MB and its deployment complexity. The next experiment's zero-arm is the base arm;
+an adapter re-earns its place only if a future iteration's retrained LoRA beats arm B
+on a batch big enough to clear this example's noise.

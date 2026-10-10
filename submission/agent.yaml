@@ -1,6 +1,6 @@
 name: coder_agent
 model: gemma-4-31b-it-qat-w4a16-ct
-# adapter: main_lora   # uncomment once a LoRA adapter is trained and placed
+adapter: main_lora     # the rank-16 LoRA trained by notebooks/cells/train_lora_sft.py
                         # under submission/adapters/main_lora/
 instruction: !include prompts/system.md
 # The `code_analyzer` AgentTool was removed in iteration 7: it was declared but

@@ -701,9 +701,15 @@ current bundle to get the one number that is not bound by our own cap.
 
 ## Iteration 10 Prep (call cap + pace alignment)
 
-Nothing in the scored path had changed when iteration 10 started; this is the
-first change of the iteration. Two harness rules (HARNESS_README 6 and 6.1)
-decided the numbers:
+**Status: prep only.** Iteration 10 has never been run, locally or hidden, so no
+iteration-10 numbers exist anywhere - the last run in this log is the iteration 9
+result above, and `leaderboard_submission.md` is a plan with blanks. `RUN_TAG`
+was moved to `iter10` as the tag the next scored run will use; the tag is not
+evidence of a run.
+
+Nothing in the scored path had changed when this prep began; these are the first
+changes of the iteration. Two harness rules (HARNESS_README 6 and 6.1) decided
+the numbers:
 
 - `budget_warning` ("Only X tool call(s) remaining (Y/Z used). Finalize your
   edits and call submit_patch soon.") is injected into every tool result only
@@ -739,3 +745,38 @@ Held back for a later iteration: removing `read_file` from `agent.yaml`. The
 read-storm is the observed mechanism behind the no-edit tasks (6-15 reads
 against a stated cap of 3), but the call cap plus the in-band warning is one
 variable; that would be two.
+
+## Post-A/B training-side fix: the assistant turn is no longer the thing that
+gets cut
+
+Iteration-log context: the A/B (both arms at 1/10, resolved rich_4077 in both)
+closed out the current LoRA as "no measurable effect", which makes whatever the
+next training run does the thing that changes. Two defects of Cell F were left
+open in that runbook - both now fixed in code, verified offline against a
+Gemma-shaped stub tokenizer, and documented against the plan:
+
+- **Right-truncation cut the loss target.** `build_sequence` sliced
+  `input_ids[:max_len]`, so the tail - the assistant turn, the only part the
+  loss covers - was what disappeared on long examples, and "prompt alone
+  exceeds max_seq_len" skipped two examples entirely (this is also why the
+  torch backend built 100 sequences while the Unsloth path built 102). It now
+  LEFT-truncates the prompt: BOS stays at index 0, the surviving prompt
+  segment shifts down by `drop = n - max_len`, and the whole assistant turn
+  survives on every example. The returned row carries `prompt_truncated` and
+  the run log prints `N prompt-left-truncated` instead of hiding the cut in a
+  skip. Changed in both `training/train_lora_sft.py` and
+  `notebooks/cells/train_lora_sft.py` (synced into the notebook and
+  `CELLS_TO_PASTE.md` by `notebooks/sync_cells.py`).
+- **Verified, not just written:** `.freebuff/test_truncation.py` pins the math
+  with a stub whose `apply_chat_template` emits `<bos>` first and appends the
+  `<start_of_turn>model` token only in the generation render (the shape the
+  real template has). Eight checks - fits unchanged, over-long keeps the
+  assistant whole with loss starting exactly at the shifted boundary, ids
+  match the documented shift, prompt-far-over-limit still trains - all pass
+  against both copies. For the exported set this puts the big gold patches
+  back in the trainable tail instead of the cut-off one.
+
+Not touched: `submission/` (the scored bundle), `RUN_TAG`, the hold-out list,
+anything serving-side. The change affects the next training run only, and the
+regenerated dataset needs a Kaggle version update before that run anyway
+(because the export also picks up the iteration-10 system.md).

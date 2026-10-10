@@ -1,5 +1,8 @@
 # Submitting iteration 10 to the real leaderboard once
 
+**Status: not submitted, and iteration 10 has not been run locally either** - the
+table below is still blank. Nothing here is a result.
+
 Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
 the hidden score with the local run (iterations 5-9: 0/10, trusted subset 0/7
 at iteration 8). The comparison tells us how much the local harness understates
@@ -35,9 +38,42 @@ one submission at the right moment, not to be the score.
       (`eval_config.yaml` and `prompts/system.md` both changed this iteration,
       so the version update is required, not optional: cell 5 fails against the
       old mount.)
-- [ ] Notebook cells re-pasted from the repo: cell 5 (`verify_prompts.py`),
-      cell 14 (`eval_phase1.py`), cell 18 (`diagnose_traces.py`). Cell 14 now
-      includes the src-layout sandbox fix.
+- [ ] `adapters/main_lora/adapter_model.safetensors` in that dataset is the
+      **pruned** file: 820 tensors, 489,840,816 B, sha256
+      `96f8001c4b46e02acadcf0fa91de34b4b43ea43050d7c0d93ce71968fb72e7ab`.
+      The unpruned 1198-tensor file makes vLLM 0.19.1 abort the server with
+      `ValueError: While loading ... expected target modules in {...} but
+      received ['vision_tower...linear', ...]`, i.e. the scored run dies about
+      four minutes into model loading. Regenerate with
+      `python scripts/prune_adapter.py submission/adapters/main_lora` (it refuses
+      to drop a `lora_B` that is not exactly zero), then run the version command
+      above.
+- [ ] The session opens by running **Cell R** (`notebooks/cells/bundle_setup.py`,
+      paste-doc section in `notebooks/CELLS_TO_PASTE.md`) instead of the hand-copied
+      prune cell: it finds the bundle under `/kaggle/input`, rebuilds
+      `/kaggle/working/submission` from it, prints what it found, and only then
+      touches the adapter. Its `ARM = 'adapter'` line is what makes this the scored
+      arm; `ARM = 'base'` removes the adapter instead, for the base arm of the A/B.
+      The working copy does not survive a session, so this runs first, every time -
+      running the prune cell alone dies on `FileNotFoundError` and points at the
+      adapter rather than at the empty folder that is the real cause, so the
+      standalone prune cell is obsolete - delete it, and keep Cell R only.
+- [ ] Notebook cells re-pasted from the repo: cell 11 (`## 4. Start vLLM
+      Server`, the declared-model fallback), cell 5 (`verify_prompts.py`),
+      cell 14 (`eval_phase1.py`), cell 18 (`diagnose_traces.py`). Cell 14
+      includes the src-layout sandbox fix; cell 11 no longer imports
+      `swegemma.models.discovery` unconditionally, because a session on
+      2026-10-09 raised `ModuleNotFoundError` for it while `adk_submission` and
+      `swegemma.config` imported fine - if missing, the cell reads the declared
+      model out of `agent.yaml` instead.
+- [ ] Read the `swegemma` version Cell A prints before starting the server. The
+      2026-10-07 session had `swegemma 0.2.7`; a different number is the signal
+      that the wheelhouse build changed and the cell is running a newer or older
+      harness than the one the run was calibrated against. The 2026-10-09
+      session confirmed the server cell itself no longer cares: it printed the
+      fallback notice and started the server exactly like arm A did
+      (`vLLM server started on http://127.0.0.1:8000/v1 (tp=4)`). The version
+      still decides whether the harness is trustworthy for the eval cell.
 - [ ] One Kaggle session with the competition data, the wheelhouse dataset and
       the Gemma model instance attached, `nvidiaL4` accelerator.
 - [ ] This is the only submission planned for the day (limit is 1/day; do not

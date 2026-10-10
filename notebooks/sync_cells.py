@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Keep every copy of a Kaggle cell byte-identical to its source file.
+
+Each pasted cell exists in three places and they drift silently:
+
+    notebooks/cells/<name>.py                  the source of truth, CRLF
+    notebooks/CELLS_TO_PASTE.md                the ```python block under its heading
+    notebooks/gemma-4-developer-agent-*.ipynb  the cell whose id is listed below
+
+A cell that the notebook runs but the paste doc does not show (or the other way
+round) is the kind of bug that only shows up as a mystery in a live log, which
+is exactly what happened to the [6/6] adapter check.
+
+    python notebooks/sync_cells.py            # verify (exit 1 on any drift)
+    python notebooks/sync_cells.py --write    # rewrite the doc + notebook from the sources
+
+`--write` also regenerates the derived cell below. Never hand-edit that one.
+
+The notebook is written as `json.dumps(nb, indent=1, sort_keys=False,
+ensure_ascii=False)` with LF turned into CRLF, which is the only serialisation
+that reproduces the file byte for byte (checked on every run); a notebook saved
+by the Kaggle editor is normalised the same way, so a hand-edited notebook is
+reported instead of silently rewritten.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CELLS_DIR = ROOT / 'notebooks' / 'cells'
+PASTE_DOC = ROOT / 'notebooks' / 'CELLS_TO_PASTE.md'
+NOTEBOOK = ROOT / 'notebooks' / 'gemma-4-developer-agent-lora-sft.ipynb'
+
+# heading is the exact paste-doc heading line; cell_id is the notebook cell, or
+# None for a cell that lives only in the paste doc.
+CELLS = [
+    {'file': CELLS_DIR / 'train_lora_sft.py',
+     'heading': '## Cell F - Train the LoRA adapter (stage 1 SFT)',
+     'cell_id': 'lora-sft-cell-f'},
+    {'file': CELLS_DIR / 'probe_attention_dims.py',
+     'heading': '## Cell P - Probe: why does SDPA see a >4-dim key?',
+     'cell_id': None},
+    {'file': CELLS_DIR / 'check_adapter.py',
+     'heading': '## Cell Q - Check an adapter you already trained',
+     'cell_id': 'lora-sft-cell-q'},
+    {'file': CELLS_DIR / 'bundle_setup.py',
+     'heading': '## Cell R - Set up the working bundle, then set the arm',
+     'cell_id': None},
+]
+
+# The one cell that is not hand-written: it is Cell F's checker, verbatim, plus
+# its own main block. Generated so the two can never disagree.
+DERIVED = CELLS_DIR / 'check_adapter.py'
+DERIVED_FROM = CELLS_DIR / 'train_lora_sft.py'
+DERIVED_START = '# safetensors dtype -> bytes per value'
+DERIVED_END = '\n\n\n# ---------------------------------------------------------------------------\n# sequences'
+DERIVED_HEADER = '''\
+# Cell Q - verify an adapter that already exists: no training, no GPU, seconds.
+#
+# Use it on the adapter a training session produced, once it is somewhere you
+# can point at: /kaggle/working/lora_out/final_adapter in the session that
+# trained it, an attached dataset after Save Version, or adapters/<slot>/ inside
+# a packaged submission. Paste this cell into ANY notebook session (CPU only is
+# fine - it never touches torch) and it prints a verdict per file.
+#
+# Why it exists: the first LoRA run ended with a check that printed
+# "(not checked)" for all 616 lora_B tensors, because it only looked at their
+# dtype. Dtype cannot tell a trained adapter from an untrained one - peft
+# initialises every lora_B to zeros and both are stored as F32 - so it proved
+# nothing. This reads the values.
+#
+# What it is looking for: a lora_B that is still exactly zero to every bit
+# received no gradient, so shipping it changes nothing. Only the language tower
+# decides that. The vision tower is expected to be all zero (the SFT data is
+# text-only) and is reported separately. REAL means the language tower moves;
+# NO-OP means nothing would change; PARTIAL means some modules were missed;
+# DIVERGED means a lora_B holds inf/nan.
+#
+# This file is GENERATED from notebooks/cells/train_lora_sft.py by
+# notebooks/sync_cells.py: the checker below is the same code Cell F runs at
+# [6/6]. Edit Cell F and re-run that tool; never edit this file.
+import array
+import json
+import math
+import os
+import struct
+import sys
+from pathlib import Path
+
+'''
+
+DERIVED_MAIN = '''
+
+# ---------------------------------------------------------------------------
+# run
+# ---------------------------------------------------------------------------
+# Set this to a directory or a file to check exactly that; leave it empty to
+# look under every attached dataset and under /kaggle/working. It is the knob to
+# reach for when the search finds nothing (the adapter may be somewhere else) or
+# finds files you are not interested in.
+PATHS = []
+SEARCH_ROOTS = [Path('/kaggle/input'), Path('/kaggle/working')]
+
+ADAPTER_FILE = 'adapter_model.safetensors'
+
+
+def find(root):
+    """Walk `root` once: every adapter file under it, plus up to ten other
+    .safetensors, for the 'where is it then?' message when the adapter is not
+    here (the base model's shards are what usually turn up)."""
+    adapters, others = [], []
+    for dirpath, _, filenames in os.walk(root):
+        for name in filenames:
+            if name == ADAPTER_FILE:
+                adapters.append(Path(dirpath) / name)
+            elif name.endswith('.safetensors') and len(others) < 10:
+                others.append(Path(dirpath) / name)
+    return sorted(adapters), sorted(others)
+
+
+if __name__ == '__main__':
+    # ipykernel's own argv is not all noise: it is
+    # ['ipykernel_launcher.py', '-f', '/root/.local/share/jupyter/runtime/
+    #  kernel-<uuid>.json'], and that connection file DOES exist. So a bare
+    # exists() check adopts it as a candidate - and because that makes `named`
+    # non-empty, it also stops the search below from ever running. Only
+    # directories and .safetensors count.
+    named = [Path(a) for a in sys.argv[1:]
+             if Path(a).exists() and (Path(a).is_dir() or Path(a).suffix == '.safetensors')]
+    named += [Path(p) for p in PATHS]
+
+    found, nearby = [], []
+    for target in named:
+        if target.is_dir():
+            hits, others = find(target)
+            found += hits
+            nearby += others
+        else:
+            found.append(target)
+    if not named:
+        for root in SEARCH_ROOTS:
+            if root.is_dir():
+                hits, others = find(root)
+                found += hits
+                nearby += others
+    found = [f for f in dict.fromkeys(found) if f.is_file()]
+
+    print('== Cell Q: is this adapter real? ==')
+    for gone in [str(p) for p in PATHS if not Path(p).exists()]:
+        print(f'  warning: this PATHS entry does not exist here: {gone}')
+
+    if not found:
+        print('  no adapter_model.safetensors under',
+              [str(t) for t in named] or [str(r) for r in SEARCH_ROOTS])
+        if nearby:
+            print(f'  {_plural(len(nearby), "other .safetensors file")} did turn up, so'
+                  ' the mount is readable:')
+            for path in nearby:
+                print(f'    {path}')
+            print('  if one of those is the adapter, point PATHS at its folder.')
+        else:
+            print('  no .safetensors there at all, so the adapter is not attached to'
+                  ' this session.')
+        print('  to name it explicitly, e.g. in the session that trained it:')
+        print("    PATHS = ['/kaggle/working/lora_out/final_adapter']")
+
+    verdicts = []
+    for path in found:
+        print()
+        verdicts.append(print_adapter_report(path))
+        config = path.parent / 'adapter_config.json'
+        if config.exists():
+            conf = json.loads(config.read_text(encoding='utf-8'))
+            print(f'    adapter_config.json: r={conf.get("r")}'
+                  f' alpha={conf.get("lora_alpha")}'
+                  f' dropout={conf.get("lora_dropout")}'
+                  f' base={conf.get("base_model_name_or_path")}')
+            targets = conf.get('target_modules')
+            if isinstance(targets, list) and len(targets) > 2 and all(len(t) == 1 for t in targets):
+                targets = ''.join(targets)      # a string that arrived as its characters
+            if isinstance(targets, str):
+                # peft accepts a regex here, so this is not always a list - the
+                # trained adapter's is an 842 character pattern. sorted() on a
+                # string "sorts" its characters one at a time, which is what
+                # this printed the first time it met one.
+                head = targets if len(targets) <= 120 else targets[:117] + '...'
+                print(f'    target_modules: a {len(targets):,} character pattern'
+                      ' (a regex, not a list)')
+                print(f'      {head}')
+            elif targets:
+                print(f'    target_modules ({len(targets)}): {sorted(targets)}')
+    print()
+    if not verdicts:
+        print('  nothing was checked, so this run says nothing about the adapter.')
+    elif any(v == 'REAL' for v in verdicts):
+        print('  => at least one file above is a real update.')
+        print('     Next: the behavioural proof is an A/B against the base on the')
+        print('     hold-out tasks in a fresh vLLM session - the numbers here only')
+        print('     prove the adapter is not a no-op.')
+    elif all(v == 'UNREADABLE' for v in verdicts):
+        print('  => none of the files above could be read as an adapter, so nothing')
+        print('     was actually checked - point PATHS at the adapter file.')
+    else:
+        print('  => NONE of the files above is a usable update. Do not ship them;')
+        print('     re-run Cell F and read its [6/6] block.')
+'''
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding='utf-8', newline='')      # newline='' keeps the CRLFs
+
+
+def write(path: Path, text: str) -> None:
+    path.write_text(text, encoding='utf-8', newline='')
+
+
+def nb_dumps(nb: dict) -> bytes:
+    return (json.dumps(nb, indent=1, sort_keys=False, ensure_ascii=False)
+            .replace('\n', '\r\n') + '\r\n').encode('utf-8')
+
+
+def fence_body(doc: str, heading: str) -> tuple[str, int, int]:
+    """(the code block under `heading`, its start, its end-exclusive index).
+
+    Anchored on `\\r\\n```python\\r\\n` so an indented fence inside a cell's own
+    header comment cannot be mistaken for the block.
+    """
+    head = doc.index('\r\n' + heading + '\r\n')
+    open_marker = '\r\n```python\r\n'
+    start = doc.index(open_marker, head) + len(open_marker)
+    stop = doc.find('\r\n## ', head + len(heading))
+    if doc.count(open_marker, head, len(doc) if stop == -1 else stop) != 1:
+        raise AssertionError(f'{heading!r} does not have exactly one ```python block')
+    end = doc.index('\r\n```\r\n', start) + len('\r\n')
+    return doc[start:end], start, end
+
+
+def derive() -> str:
+    text = read(DERIVED_FROM).replace('\r\n', '\n')
+    start = text.index(DERIVED_START)
+    end = text.index(DERIVED_END, start)
+    return (DERIVED_HEADER + text[start:end] + DERIVED_MAIN).replace('\n', '\r\n')
+
+
+def build(check_only: bool) -> list[str]:
+    problems: list[str] = []
+
+    def note(ok: bool, message: str) -> None:
+        print(f'  {"ok  " if ok else "FAIL"} {message}')
+        if not ok:
+            problems.append(message)
+
+    raw = NOTEBOOK.read_bytes()
+    nb = json.loads(raw.decode('utf-8'))
+    note(nb_dumps(nb) == raw, f'{NOTEBOOK.name} round-trips byte for byte')
+    note(nb['nbformat'] == 4 and nb['nbformat_minor'] == 5, f"nbformat {nb['nbformat']}.{nb['nbformat_minor']}")
+    by_id = {c.get('id'): c for c in nb['cells']}
+    doc = read(PASTE_DOC)
+    note(doc.count('\r\n') == doc.count('\n') and '\r' not in doc.replace('\r\n', ''), 'paste doc is all-CRLF')
+
+    derived = derive()
+    if not check_only:
+        write(DERIVED, derived)
+    note(DERIVED.exists() and read(DERIVED) == derived,
+         f'{DERIVED.name} matches the checker in {DERIVED_FROM.name}'
+         + ('' if DERIVED.exists() else ' (missing - run --write)'))
+
+    fences = 0
+    for cell in CELLS:
+        name = cell['file'].name
+        if not cell['file'].exists():
+            note(False, f'{name}: missing (run --write if it is the generated cell)')
+            continue
+        want = read(cell['file'])
+        note(want.count('\r\n') == want.count('\n') and '\r' not in want.replace('\r\n', ''),
+             f'{name}: {len(want.encode("utf-8"))} bytes, all-CRLF')
+
+        try:
+            body, start, end = fence_body(doc, cell['heading'])
+        except (ValueError, AssertionError) as exc:
+            hint = (f'  -> add a section headed {cell["heading"]!r} with one '
+                    '```python block to the paste doc, then re-run --write')
+            note(False, f'{name}: no paste-doc section ({exc})')
+            print(hint)
+            continue
+        fences += 1
+        if body == want:
+            note(True, f'{name} == the paste-doc block under {cell["heading"][:24]}...')
+        else:
+            note(False, f'{name} != the paste-doc block ({len(body)} vs {len(want)} bytes)')
+            if not check_only:
+                write(PASTE_DOC, doc[:start] + want + doc[end:])
+                doc = read(PASTE_DOC)
+                note(fence_body(doc, cell['heading'])[0] == want,
+                     f'{name}: paste doc rewritten and re-checked')
+
+        if cell['cell_id'] is None:
+            note(cell['cell_id'] is None, f'{name} is paste-doc only (no notebook cell)')
+            continue
+        # The notebook stores one element per line, newline included, plus a
+        # trailing empty element. A '\n'.join() here silently eats the last byte.
+        lines = want.replace('\r\n', '\n').splitlines(keepends=True)
+        if want.endswith('\n'):
+            lines.append('')
+        nbcell = by_id.get(cell['cell_id'])
+        if nbcell is None:
+            if check_only:
+                note(False, f'{name}: no notebook cell {cell["cell_id"]!r} - run --write')
+                continue
+            # Same key order as the cells already in the file, so the notebook
+            # keeps reading as one hand-written document.
+            nbcell = {'cell_type': 'code', 'execution_count': None,
+                      'id': cell['cell_id'], 'metadata': {}, 'outputs': [],
+                      'source': lines}
+            nb['cells'].append(nbcell)
+            by_id[cell['cell_id']] = nbcell
+            note(True, f'{name}: added notebook cell {cell["cell_id"]} ({len(lines)} lines)')
+            continue
+        if nbcell['source'] == lines:
+            note(True, f'{name} == notebook cell {cell["cell_id"]} ({len(lines)} lines)')
+        else:
+            note(False, f'{name} != notebook cell {cell["cell_id"]}'
+                        f' ({len(nbcell["source"])} stored vs {len(lines)} lines)')
+            if not check_only:
+                # prove the line convention on the OLD content before mutating
+                old = nbcell['source']
+                assert old[-1] == '' and all(l.endswith('\n') for l in old[:-1]), \
+                    f'{cell["cell_id"]}: unexpected source convention - refusing to write'
+                nbcell['source'] = lines
+
+    if not check_only:
+        write(NOTEBOOK, nb_dumps(nb).decode('utf-8'))
+        note(nb_dumps(json.loads(NOTEBOOK.read_bytes().decode('utf-8'))) == NOTEBOOK.read_bytes(),
+             f'{NOTEBOOK.name} rewritten and still round-trips')
+
+    note(fences == len(CELLS), f'{fences} of {len(CELLS)} cell blocks are in the paste doc')
+    return problems
+
+
+def main() -> None:
+    check_only = '--write' not in sys.argv
+    print(f'== sync_cells: {"checking" if check_only else "writing"} '
+          f'{len(CELLS)} cells across {PASTE_DOC.name} and {NOTEBOOK.name} ==')
+    problems = build(check_only)
+    if check_only:
+        print(f'== {"all in sync" if not problems else str(len(problems)) + " PROBLEM(S)"} ==')
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == '__main__':
+    main()
