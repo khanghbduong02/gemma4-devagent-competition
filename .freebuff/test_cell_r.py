@@ -49,6 +49,10 @@ class Tensor:
     def element_size(self) -> int:
         return int(self.array.itemsize)
 
+    @property
+    def shape(self) -> tuple:
+        return tuple(self.array.shape)
+
 
 def load_file(path: str) -> dict[str, Tensor]:
     with open(path, 'rb') as handle:
@@ -113,6 +117,17 @@ def small_adapter() -> dict[str, Tensor]:
     }
 
 
+def small_config() -> dict:
+    """The config that goes with small_adapter(): rank 64, q_proj only.
+
+    The cell now reads the config and checks it against the tensors, so a fixture
+    whose pair disagrees would report a mismatch it did not mean to test.
+    """
+    return {'peft_type': 'LORA', 'r': 64, 'lora_alpha': 128, 'lora_dropout': 0.0,
+            'target_modules': ['q_proj'],
+            'base_model_name_or_path': 'google/gemma-4-31b-it-qat-w4a16-ct'}
+
+
 def build(case: str) -> None:
     # the base-* cases reuse a mount fixture; what changes is the ARM the cell runs as
     if case.startswith('base-'):
@@ -138,6 +153,8 @@ def build(case: str) -> None:
                                            encoding='utf-8')
         save_file(small_adapter(), str(sample / 'adapters' / 'main_lora'
                                        / 'adapter_model.safetensors'))
+        (sample / 'adapters' / 'main_lora' / 'adapter_config.json').write_text(
+            json.dumps(small_config()), encoding='utf-8')
         if case == 'only-sample':
             return
         # newer than the real bundle, so only the ranking can reject it
@@ -167,6 +184,9 @@ def build(case: str) -> None:
             (outer / 'submission' / 'adapters' / 'main_lora').mkdir(parents=True)
             save_file(small_adapter(), str(outer / 'submission' / 'adapters' / 'main_lora'
                                           / 'adapter_model.safetensors'))
+            (outer / 'submission' / 'adapters' / 'main_lora'
+             / 'adapter_config.json').write_text(json.dumps(small_config()),
+                                                 encoding='utf-8')
             shutil.make_archive(str(INPUT / 'submission'), 'zip', outer)
             shutil.rmtree(outer)
             shutil.rmtree(tree)
@@ -174,6 +194,8 @@ def build(case: str) -> None:
         staged = tree / 'adapters' / 'main_lora'
         staged.mkdir(parents=True)
         save_file(small_adapter(), str(staged / 'adapter_model.safetensors'))
+        (staged / 'adapter_config.json').write_text(json.dumps(small_config()),
+                                                    encoding='utf-8')
         shutil.make_archive(str(INPUT / 'submission'), 'zip', tree)
         shutil.rmtree(tree)
         return
@@ -183,8 +205,10 @@ def build(case: str) -> None:
     # BUILD that once used an unpruned fixture input is not reproducible here
     # without a second 500 MB blob on disk
     shutil.copyfile(SHIPPED, tree / 'adapters' / 'main_lora' / 'adapter_model.safetensors')
-    (tree / 'adapters' / 'main_lora' / 'adapter_config.json').write_text('{"r": 16}\n',
-                                                                        encoding='utf-8')
+    # the config that actually ships with the adapter, so the cell's recipe check
+    # sees the same pair of files a real session does
+    shutil.copyfile(SHIPPED.with_name('adapter_config.json'),
+                    tree / 'adapters' / 'main_lora' / 'adapter_config.json')
 
 
 def patched_source(arm: str = 'adapter') -> str:
@@ -205,7 +229,6 @@ def patched_source(arm: str = 'adapter') -> str:
 
 
 ADAPTER_FILE = WORK / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
-PAYLOAD_PRUNED = 489_717_760
 
 
 def check_end_state(case: str) -> bool:
@@ -225,12 +248,27 @@ def check_end_state(case: str) -> bool:
                   f'competitions/.../sample_submission -> {picked_right} ----')
             if not picked_right:
                 return False
+        # The expectation is the shipped adapter itself. It used to be a frozen
+        # "820 tensors, 489,717,760 bytes" - the rank-16, 7-projection adapter -
+        # which reported a failure the day the recipe became rank 8 on q/v, while
+        # nothing was wrong. What has to hold is that the copy Cell R leaves is the
+        # shipped one, tensor for tensor, with no vision key.
+        shipped = load_file(str(SHIPPED))
         tensors = load_file(str(ADAPTER_FILE))
         payload = sum(t.numel() * t.element_size() for t in tensors.values())
+        want = sum(t.numel() * t.element_size() for t in shipped.values())
         vision = [k for k in tensors if 'vision_tower' in k]
-        ok = len(tensors) == 820 and payload == PAYLOAD_PRUNED and not vision
-        print(f'---- assert {case}: 820 tensors, payload {PAYLOAD_PRUNED:,}, '
-              f'no vision keys -> {ok} (got {len(tensors)}, {payload:,}, {len(vision)}) ----')
+        changed = [k for k in sorted(set(shipped) | set(tensors))
+                   if k not in shipped or k not in tensors
+                   or shipped[k].array.shape != tensors[k].array.shape
+                   or not np.array_equal(shipped[k].array, tensors[k].array)]
+        ok = not changed and not vision and len(tensors) == len(shipped)
+        print(f'---- assert {case}: the copy == the shipped adapter ({len(shipped)} '
+              f'tensors, {want:,} bytes, no vision keys) -> {ok} (got {len(tensors)}, '
+              f'{payload:,} bytes, {len(vision)} vision keys, {len(changed)} tensors '
+              'differ) ----')
+        if changed:
+            print('     first differences:', changed[:3])
         return ok
     if case == 'only-sample':
         # nothing else is mounted, so it uses the sample and says so loudly

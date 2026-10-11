@@ -38,8 +38,9 @@
 #                    removed and agent.yaml stops naming it.
 #
 # End state asserted below for arm A: adapters/main_lora/adapter_model.safetensors
-# holds 820 tensors and 489,717,760 bytes of payload, with no vision_tower key.
+# holds no vision_tower key and one paired lora_A/lora_B per module (see 4).
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -55,20 +56,72 @@ assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r
 
 DEST = Path('/kaggle/working/submission')
 ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
+CONFIG = ADAPTER.with_name('adapter_config.json')
 INPUT = Path('/kaggle/input')
 
-# Measured on the local bundle: un-pruned 1,198 tensors / 533,926,912 payload
-# bytes, pruned 820 tensors / 489,717,760 payload bytes. The payload total is
-# the check to trust: it counts tensor data only, so it survives a different
-# container layout. (The locally built file is sha256 96f8001c...7e7ab, but
-# torch's save_file lays the header out differently, so a hash taken here is
-# expected to differ while every kept tensor is byte-identical.)
-PAYLOAD_PRUNED = 489_717_760
+# What counts as "the right adapter" is read off the file itself instead of being
+# pinned to a byte count. The old check compared the payload with a hard-coded
+# 489,717,760 - the rank-16, 7-projection adapter - so as soon as the recipe moved
+# to rank 8 on q/v it printed a WARNING that read like a fault. What actually
+# decides whether a server can load the file is checked below: no vision_tower
+# key, one lora_A/lora_B pair per module, and the rank the config records. A hash
+# taken here is still not comparable with a locally built file, because torch's
+# save_file lays the header out differently.
 
 
 def payload_bytes(tensors):
     """Tensor data in `tensors`, excluding the safetensors header."""
     return sum(t.numel() * t.element_size() for t in tensors.values())
+
+
+def lora_half(name):
+    """(module name, 'lora_A' or 'lora_B') for a peft weight, else None."""
+    for kind in ('lora_A', 'lora_B'):
+        if name.endswith(f'.{kind}.weight'):
+            return name[: -len(f'.{kind}.weight')], kind
+    return None
+
+
+def recipe_problems(tensors, config):
+    """Why `tensors` is not the adapter `config` describes - [] when it is."""
+    problems = []
+    if not config:
+        problems.append('there is no readable adapter_config.json beside the '
+                        'adapter, so nothing can load it')
+    vision = sorted(k for k in tensors if 'vision_tower' in k)
+    if vision:
+        problems.append(f'{len(vision)} vision_tower tensors are still here, e.g. '
+                        f'{vision[0]}')
+    halves = {'lora_A': {}, 'lora_B': {}}
+    for name, tensor in tensors.items():
+        split = lora_half(name)
+        if split:
+            halves[split[1]][split[0]] = tuple(tensor.shape)
+    if not halves['lora_B']:
+        problems.append('no lora_A/lora_B pair in the file at all - this is not a '
+                        'LoRA adapter')
+    else:
+        ranks = ({shape[0] for shape in halves['lora_A'].values()}
+                 | {shape[-1] for shape in halves['lora_B'].values()})
+        rank = config.get('r')
+        if rank and ranks != {rank}:
+            problems.append(f'adapter_config.json says r={rank}, but the tensors were '
+                            f'built with r={sorted(ranks)}')
+        if set(halves['lora_A']) != set(halves['lora_B']):
+            odd = sorted(set(halves['lora_A']) ^ set(halves['lora_B']))
+            problems.append(f'{len(odd)} modules carry only one half of their pair, '
+                            f'e.g. {odd[0]}')
+        names = {name.rsplit('.', 1)[-1] for name in halves['lora_B']}
+        targets = config.get('target_modules')
+        if isinstance(targets, list) and set(targets) != names:
+            problems.append(f'adapter_config.json targets {sorted(targets)} while the '
+                            f'tensors carry {sorted(names)}')
+        elif isinstance(targets, str):
+            allowed = set(re.findall(r'\.([A-Za-z_][A-Za-z0-9_]*)', targets))
+            if not names <= allowed:
+                problems.append('the target_modules pattern does not cover '
+                                f'{sorted(names - allowed)}')
+    return problems
 
 
 print(f'== Cell R: arm {ARM!r} ==')
@@ -242,11 +295,16 @@ else:
     print('   tensors:', len(tensors), '| payload', f'{payload:,}', 'bytes | vision keys 0')
     print('   sha256 :', digest.hexdigest())
 
-    if payload != PAYLOAD_PRUNED:
-        print(f'   WARNING: payload is {payload:,} bytes, not the measured '
-              f'{PAYLOAD_PRUNED:,} - check which adapter this is before starting the server')
+    config = json.loads(CONFIG.read_text(encoding='utf-8')) if CONFIG.is_file() else {}
+    problems = recipe_problems(tensors, config)
+    if problems:
+        print('   WARNING: this is not the adapter agent.yaml names:')
+        for problem in problems:
+            print('     -', problem)
+        print('   check which adapter this is before starting the server.')
     else:
-        print('   OK: this is the adapter the A/B is meant to serve.')
+        print(f"   OK: r={config.get('r')} on {config.get('target_modules')} - the "
+              'recipe adapter_config.json records, and nothing above has to be undone.')
         print('   Do not run the cell that copies the Dataset again: that copy is the '
               'un-pruned adapter, and the server rejects it.')
         print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')
