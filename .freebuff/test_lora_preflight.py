@@ -241,6 +241,8 @@ def numeric_loss_checks(module):
          and module._final_logit_softcap(Model(None)) == 0.0),
         (f"{module.__name__}: logit head found through the multimodal nesting",
          _logit_head_descent(module)),
+        (f"{module.__name__}: the Trainer's wrapper does not hide the backbone",
+         _logit_head_through_wrapper(module)),
     ]
 
 
@@ -261,6 +263,38 @@ def _logit_head_descent(module):
     found, head = module._logit_head(wrapper)
     blind = Node(base_model=Node(model=Node(language_model=text_stack)))
     return found is text_stack and head == "HEAD" and module._logit_head(blind) == (None, None)
+
+
+def _logit_head_through_wrapper(module):
+    """A DDP/compile wrapper must not hide the backbone -- the v18 session's bug.
+
+    That run's probe measured a 2.28 GiB peak at seq 1024 and training OOMed on
+    the same rung with 4.63 GiB live, because the Trainer hands the loss a
+    wrapped model: the search looked for `base_model`/`model`, found neither on
+    the DDP object, and the loss fell back to materializing every [B, S, V]
+    logit. Both wrappers below are the ones torch/accelerate really use.
+    """
+
+    class Node:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+        def forward(self, *args, **kwargs):
+            pass
+
+    text_stack = Node(layers=[0, 1])
+    cond = Node(model=Node(language_model=text_stack))
+    peft_like = Node(base_model=Node(model=cond),
+                     get_output_embeddings=lambda: "HEAD",
+                     config={"text_config": {"final_logit_softcapping": 30.0}})
+    ddp_like = Node(module=peft_like)
+    compiled = Node(module=Node(_orig_mod=peft_like))
+    found, head = module._logit_head(ddp_like)
+    return (found is text_stack and head == "HEAD"
+            and module._logit_head(compiled) == (text_stack, "HEAD")
+            and module._unwrap_wrappers(ddp_like) is peft_like
+            and module._unwrap_wrappers(peft_like) is peft_like
+            and module._final_logit_softcap(ddp_like) == 30.0)
 
 
 def main() -> None:
@@ -289,9 +323,25 @@ def main() -> None:
             ("script", script, (None,)),
             ("cell", cell, ()),
         ):
-            rows, _, _ = module.build_rows([row()], tokenizer, *args, 1024)
-            batch = module.preflight_batch(rows, 0)
-            checks.append((f"{label}: preflight batch is 1024", batch["input_ids"].shape == (1, 1024)))
+            rows, _, _ = module.build_rows([row(), row()], tokenizer, *args, 1024)
+            # The row count is the trainer's per-device batch size, not a fixed
+            # 1: the cost is per token in the step, so a probe that measured one
+            # row would clear a rung for a step twice as wide.
+            one = module.preflight_batch(rows, 0)
+            two = module.preflight_batch(rows, 0, 2)
+            checks.append((f"{label}: preflight batch is the trainer's shape",
+                           one["input_ids"].shape == (1, 1024)
+                           and two["input_ids"].shape == (2, 1024)
+                           and module.preflight_batch(rows, 0, 0)["input_ids"].shape == (1, 1024)))
+    # ...and the ladder has to pass that same knob in, in both copies.
+    for label, path, knob in (("script", ROOT / "training" / "train_lora_sft.py",
+                               "args.batch_size"),
+                              ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py",
+                               "BATCH_SIZE")):
+        other_text = path.read_text(encoding="utf-8")
+        checks.append((f"{label}: one batch-size knob feeds probe and Trainer",
+                       f"preflight_batch(rows, tokenizer.pad_token_id, {knob})" in other_text
+                       and f"per_device_train_batch_size={knob}" in other_text))
 
     # DDP initialization binds the local CUDA device before opening NCCL.
     events = []
@@ -584,33 +634,51 @@ def main() -> None:
                    len(guard) == 1 and holds(guard[0], ast.Break)
                    and {"predicted_need", "affordable"} <= guard_calls))
 
-    # The guard itself, against the 2026-10-11 log's clean runs: 0.94 GiB at
-    # 1024, 2.21 at 2048, 4.85 at 4096, on a card with 4.85 GiB to spend. The
-    # two-point line calls 4096 at 4.75 GiB -- 2% low, inside RUNG_SAFETY -- so
-    # the guard refuses it, accepts 3584, and after a failed probe shrinks the
-    # budget it steps the winner down instead of re-probing anything.
+    # The guard itself, against the v18 log's two clean measurements -- 1.21 GiB
+    # at 512 and 2.28 GiB at 1024, batch 1, i.e. ~2.09 MB per token in the step
+    # (the v16 numbers this test used before were deltas between poisoned
+    # baselines, 60% low, and believing them is what let the ladder clear 1024
+    # for a training step that needed 4.63 GiB). Budget 4.85 GiB: the line calls
+    # 2048 at 4.42 GiB, so the guard refuses it and the rungs between 1024 and
+    # 2048 have to keep the loss within ~15% of the ceiling.
     gib = 1024 ** 3
-    logged = [(1024, int(0.94 * gib)), (2048, int(2.21 * gib))]
+    logged = [(512, int(1.21 * gib)), (1024, int(2.28 * gib))]
     budget = int(4.85 * gib)
     checks.append(("the prediction waits for two measured rungs",
                    script.predicted_need([], 4096) is None
                    and script.predicted_need(logged[:1], 4096) is None))
-    predicted = script.predicted_need(logged, 4096)
-    checks.append(("the line calls 4096 within 5% of its measured 4.85 GiB",
+    predicted = script.predicted_need(logged, 2048)
+    checks.append(("the measured line extrapolates at ~2.09 MB per token",
                    predicted is not None
-                   and abs(predicted - 4.85 * gib) <= 0.05 * 4.85 * gib))
-    checks.append(("4096 is refused: predicted need is outside the safety margin",
-                   not script.affordable(logged, 4096, budget)))
-    checks.append(("3584 and 3072 are probed: predicted inside the margin",
-                   script.affordable(logged, 3584, budget)
-                   and script.affordable(logged, 3072, budget)
+                   and abs(predicted - 4.42 * gib) <= 0.05 * gib))
+    checks.append(("2048 is refused: 0.4 GiB of headroom is not a margin",
+                   not script.affordable(logged, 2048, budget)))
+    checks.append(("1792 and 1536 are probed: predicted inside the margin",
+                   script.affordable(logged, 1792, budget)
+                   and script.affordable(logged, 1536, budget)
                    and script.RUNG_SAFETY < 1))
-    measured_all = logged + [(3584, int(4.19 * gib))]
+    checks.append(("the rungs resolve the ceiling to 256 tokens above 1024",
+                   {1280, 1536, 1792} <= set(script.LADDER)
+                   and {1280, 1536, 1792} <= set(cell.LADDER)))
+    measured_all = logged + [(1792, int(3.89 * gib))]
     checks.append(("the winner is the largest measured rung the budget still covers",
-                   script.pick_rung(measured_all, budget) == 3584))
+                   script.pick_rung(measured_all, budget) == 1792))
     checks.append(("a failed probe shrinks the budget and the winner steps down",
-                   script.pick_rung([(1024, int(0.94 * gib)), (3584, int(4.19 * gib))],
-                                    budget - int(2.58 * gib)) == 1024))
+                   script.pick_rung([(1024, int(2.28 * gib)), (1792, int(3.89 * gib))],
+                                    budget - int(2.0 * gib)) == 1024))
+    # The log has to say which loss path ran, and both copies have to run the
+    # same one: the wrapper fix above is only worth anything if a session can
+    # read it out of the log.
+    for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
+                        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
+        other = ast.parse(path.read_text(encoding="utf-8"))
+        loss_fn = next(node for node in other.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "chunked_causal_loss")
+        reports = [node for node in ast.walk(loss_fn) if isinstance(node, ast.Call)
+                   and isinstance(node.func, ast.Name) and node.func.id == "print"]
+        checks.append((f"{label}: the loss announces which path it took",
+                       any("loss path" in ast.dump(node) for node in reports)
+                       and "_LOSS_PATHS_REPORTED" in path.read_text(encoding="utf-8")))
     # Both copies must carry the guard: the cell is what the notebook runs, the
     # script is what Cell D copies out of the dataset.
     for label, module in (("script", script), ("cell", cell)):

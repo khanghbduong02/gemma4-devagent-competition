@@ -126,40 +126,47 @@ INPUT_DIR = Path(os.environ.get("SFT_INPUT_DIR", "/kaggle/input"))
 # bf16 logits themselves (~V*seq*2 bytes: 4.3 GiB at 8192), which is what the
 # ladder now probes. Each OOM rung aborts seconds in, so the ladder costs
 # seconds per rung -- not a 15-minute session per guess.
-# Rungs, walked SMALLEST FIRST (see rung_order). The spacing is the point, and
-# the v16 log calibrated it exactly. Gradient checkpointing saves one bf16
-# [seq, hidden] per layer, and those saved inputs are what fills the card: the
-# leaks measured +2.58 GiB after 4096, +1.29 after 2048, +0.64 after 1024,
-# which is 661 KiB per token, i.e. 63 x 5376 x 2 bytes -- the same 63 layers the
-# load line prints (63 x 412,876,800 params at 0.5629 B per nf4 param = 13.64 GiB
-# of quantised layers, logged as 13.638).
+# Rungs, walked SMALLEST FIRST and never probed above what the budget can hold
+# (see rung_order). The spacing is the point: the v18 log measured the cost
+# directly, and it is per TOKEN in the step, ~2.09 MB, at batch 1:
 #
-# The rung's real peak is a LINE in seq, not `saved + constant`: the log's clean
-# runs measured 0.94 GiB at 1024, 2.21 at 2048 and 4.85 at 4096, i.e. ~1.29 MB
-# per token (the saved inputs plus a backward working set that also grows with
-# seq). The card has 22.03 GiB, 16.75 of it model and ~0.43 of CUDA/NCCL
-# context, which leaves 4.85 GiB:
+#   seq 512 -> 1024 meant 1.21 GiB -> 2.28 GiB of peak above the 16.77 GiB base
 #
-#   rung   need   against the 4.85 GiB budget
-#   1024   0.9G   fits
-#   2048   2.2G   fits
-#   2560   2.8G   fits
-#   3072   3.4G   fits
-#   3584   4.1G   fits   <- the largest rung that does (0.75 GiB spare)
-#   4096   4.9G   no     over the ceiling, hence the 19 MiB miss at 4096
-#   8192  10.1G   no     5.2 GiB of it is the saved inputs alone
+# That is three bf16 [seq, 5376] tensors per position -- the checkpointed block
+# inputs, the embedding output and the text backbone's last hidden state, each
+# 63 x 5376 x 2 = 661 KiB -- plus the fp32 [seq, 5376] every RMSNorm builds
+# inside each recomputed block (transformers' GemmaRMSNorm upcasts, and that
+# cast is kept for backward). ~2.05 MB/token predicted, 2.09 measured.
 #
-# So 4096 dies by its own arithmetic and 8192 can never fit on this card at any
-# chunk size -- but a probe that fails holds its graph (see rung_order), so the
-# ladder predicts each rung's peak from the rungs it has already measured and
-# stops BEFORE one it cannot afford. RUNG_SAFETY is that margin.
-LADDER = [512, 1024, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
+# The budget is one number: 22.03 GiB card, 16.75 model, ~0.43 CUDA/NCCL
+# context, leaving 4.85 GiB -- about 2 200 tokens per step, however they are
+# split: batch 2 at 1024 costs what batch 1 at 2048 does.
+#
+#   rung   need (batch 1)   verdict
+#   512    1.2G             fits
+#   1024   2.3G             fits
+#   1280   2.8G             fits
+#   1536   3.3G             fits
+#   1792   3.9G             fits   <- the largest rung inside 90% of the budget
+#   2048   4.4G             the guard refuses it: 0.4 GiB left is not a margin
+#   4096   8.7G             no
+#   8192  17.1G             no
+#
+# The v16 log's numbers (0.94 / 2.21 / 4.85 GiB at 1024 / 2048 / 4096, read as
+# "1.29 MB per token") were an artifact of the descending ladder: every one of
+# those rungs started on a card the previous failure had already poisoned, so
+# the deltas were the leak, not the rung's peak. The clean measurement is 60%
+# higher, which is why 2048 has to be refused too -- and why no memory trick
+# reaches 8192 on this card at 2 MB per token.
+LADDER = [512, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
 
 # Fraction of the free budget a rung's predicted peak may use. The prediction is
-# a two-point line through measured rungs, and it called 4096 at 4.75 GiB
-# against a real 4.85 (2% low). The cost of being wrong is asymmetric: a probe
-# that fails keeps its checkpointed inputs and shrinks the budget every later
-# rung is measured against, so 10% covers the line's error with room.
+# a two-point line through rungs this session measured itself, so it carries the
+# batch size, the loss path and the dtype of what is really being run; 10%
+# covers the line's error (2%) plus what a probe cannot see -- the optimizer's
+# persistent state and DDP's buckets, ~0.16 GiB. Being wrong is asymmetric: a
+# probe that fails holds its graph and shrinks the budget every later rung is
+# measured against.
 RUNG_SAFETY = 0.90
 
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
@@ -175,7 +182,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v18-budget-guard"
+SCRIPT_REVISION = "v19-same-loss-path"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -630,7 +637,7 @@ def load_torch_model(model_path: Path | None, model_id: str, rank: int):
     report_memory("after load")
     print(f"batch staging device: {staging_device(model)}")
     backbone, _ = _logit_head(model)
-    print("chunked-head loss path: "
+    print("chunked-head loss path (load-time check): "
           + ("available" if backbone is not None else
              "UNAVAILABLE - the full forward will materialize all logits"))
     return model, load_tokenizer(model_path, model_id)
@@ -936,10 +943,23 @@ def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
     return rows, skipped, truncated
 
 
-def preflight_batch(rows: list[dict], pad_token_id: int) -> dict:
-    """Use the longest actual row so the tested forward has exactly rung length."""
-    longest = max(rows, key=lambda row: len(row["input_ids"]))
-    return make_collator(pad_token_id)([longest])
+def preflight_batch(rows: list[dict], pad_token_id: int, batch_size: int = 1) -> dict:
+    """The longest `batch_size` rows, so the probe IS the shape training runs.
+
+    Every row is built at exactly this rung's length, so the batch's sequence
+    length is the rung either way; the row COUNT is the part that has to match,
+    because the cost is per token in the step. --batch-size is a documented
+    knob, and a probe that kept measuring one row would under-report a step
+    twice that wide by exactly the amount that fills the card.
+    """
+    ordered = sorted(rows, key=lambda row: len(row["input_ids"]), reverse=True)
+    return make_collator(pad_token_id)(ordered[:max(1, int(batch_size))])
+
+
+# Paths chunked_causal_loss has announced in this process, so each one is
+# printed once -- including the one the Trainer's wrapped model turns out to
+# take, which is the line the v18 log was missing.
+_LOSS_PATHS_REPORTED: set[str] = set()
 
 
 def chunked_causal_loss(model, batch: dict):
@@ -954,6 +974,13 @@ def chunked_causal_loss(model, batch: dict):
     chunking changes nothing but the peak). Both preflight and
     ChunkedCausalTrainer call this, so a rung the ladder accepts is a rung
     training fits -- not a rung whose probe passed on a cheaper code path.
+
+    That last sentence was false until v19, and it cost a session: the probe
+    runs before the Trainer exists, so it sees the bare peft model and takes
+    Path A, while training's `model` is DDP-wrapped and _logit_head could not
+    find the backbone through it -- Path B, ~1 GiB more at S=1024. The wrapper
+    is now unwrapped in _logit_head, and this function prints which path it
+    actually used so the log states it instead of implying it.
     """
     import torch
     import torch.nn.functional as F
@@ -964,7 +991,22 @@ def chunked_causal_loss(model, batch: dict):
     cols = labels.shape[1] - 1
     total = None
     denom = 0
-    backbone, head = _logit_head(model)
+    unwrapped = _unwrap_wrappers(model)
+    backbone, head = _logit_head(unwrapped)
+    # Which path ran is not a detail: Path B materializes the whole [B, S, V]
+    # logits, ~1 GiB at S=1024, and the v18 run OOMed in training on a rung the
+    # probe had cleared because the Trainer's DDP wrapper hid the backbone --
+    # from this call, not from the probe's. So the report is keyed by the path
+    # AND whether a wrapper was in the way, which is what makes the log prove
+    # the two runs agree instead of implying it.
+    path = ("chunked head (no [B, S, V] logits)" if backbone is not None else
+            "FULL FORWARD - the text backbone was not reachable, so every logit "
+            "materializes here")
+    key = f"{path}|wrapped={unwrapped is not model}"
+    if key not in _LOSS_PATHS_REPORTED:
+        _LOSS_PATHS_REPORTED.add(key)
+        suffix = " (through the Trainer wrapper)" if unwrapped is not model else ""
+        print(f"loss path: {path}{suffix}")
     if backbone is not None:
         # Path A: no [B, S, V] tensor is ever built. The stock full-model
         # forward allocates ALL logits before any loss code runs -- 2.15 GiB
@@ -1017,6 +1059,32 @@ def chunked_causal_loss(model, batch: dict):
     return total / denom
 
 
+def _unwrap_wrappers(node):
+    """Peel a training wrapper off the model tree.
+
+    The v18 log proved this matters: the probe measured a 2.28 GiB peak at seq
+    1024, and training then OOMed on the same rung, the same batch size and the
+    same script with 4.63 GiB live -- because the Trainer wraps the model in
+    DDP before any forward, and _logit_head searched `base_model`/`model`, found
+    neither on the wrapper, and gave up. The training loss silently took the
+    full-logits path the probe had avoided, so the ladder's verdict was about a
+    code path training never runs. Unwrapping first keeps them identical.
+    """
+    seen: set[int] = set()
+    while id(node) not in seen:
+        seen.add(id(node))
+        child = None
+        for name in ("module", "_orig_mod"):
+            candidate = getattr(node, name, None)
+            if candidate is not None and candidate is not node:
+                child = candidate
+                break
+        if child is None:
+            return node
+        node = child
+    return node
+
+
 def _logit_head(model):
     """(text backbone, output embedding) when they can be driven separately.
 
@@ -1024,7 +1092,13 @@ def _logit_head(model):
     instead of accepting a fully materialized [B, S, V] logits tensor from the
     wrapper's own head. (None, None) means this wrapper does not expose both;
     the caller then uses the plain forward.
+
+    Wrappers come off FIRST (see _unwrap_wrappers): under DDP the model the
+    Trainer hands to the loss is not the model the probe saw, and the first live
+    DDP run paid for that difference -- 4.63 GiB in training against the 2.28
+    GiB the ladder had just measured at the same rung.
     """
+    model = _unwrap_wrappers(model)
     head = None
     getter = getattr(model, "get_output_embeddings", None)
     if callable(getter):
@@ -1078,8 +1152,13 @@ def _final_logit_softcap(model) -> float:
     Bypassing the ForCausalLM head would silently drop this, and softcapping
     changes the loss -- so it has to be reapplied by hand. The config is the
     source of truth; it may be an attribute or a nested mapping.
+
+    Unwrapped first for the same reason _logit_head is: a DDP wrapper has no
+    `.config`, so under training this returned 0.0 while the probe applied the
+    real 30.0 -- two different losses, and the adapter would have been trained
+    against the wrong one.
     """
-    config = getattr(model, "config", None)
+    config = getattr(_unwrap_wrappers(model), "config", None)
     inner = (config.get("text_config") if isinstance(config, dict)
              else getattr(config, "text_config", None))
     for holder in (config, inner):
@@ -1320,7 +1399,7 @@ def main() -> None:
                 rows, skipped, truncated = [], [], 0
             if build_problem is None and rows:
                 try:
-                    batch = preflight_batch(rows, tokenizer.pad_token_id)
+                    batch = preflight_batch(rows, tokenizer.pad_token_id, args.batch_size)
                 except Exception as exc:
                     build_problem = f"{type(exc).__name__}: {exc}"
                     batch = None
