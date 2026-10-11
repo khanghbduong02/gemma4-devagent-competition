@@ -1,0 +1,6 @@
+# The user imports the working-tree .ipynb into Kaggle, so the file on disk is
+# the artifact - not the blob. Without this, a Windows checkout (core.autocrlf)
+# rewrites every notebook to CRLF and the imported file stops being the one the
+# checks read: on 2026-10-11 the serving notebook was CRLF in the worktree while
+# its blob was LF, and the import lost the session and its inputs.
+*.ipynb text eol=lf

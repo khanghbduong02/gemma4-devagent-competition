@@ -21,6 +21,21 @@ must not exist: on 2026-10-11 Cell R was fixed only in the paste doc, the
 serving notebook kept the old cell, and the reply asked for a hand-paste.
 Register the cell to its notebook first, then change it.
 
+## The imported file is the artifact: LF, no BOM, committed
+
+The user imports the working-tree `.ipynb`, not the git blob, so anything that
+rewrites line endings on checkout swaps the artifact out from under the tests.
+`core.autocrlf=true` on this Windows checkout made every notebook CRLF on disk
+while the commits held LF; on 2026-10-11 the serving notebook went to Kaggle
+that way and the import came back with a dead session and no inputs. Whether
+CRLF caused that is unproven - that the imported bytes were not the tested
+bytes is not. `.gitattributes` pins `*.ipynb text eol=lf`, `sync_cells.py`
+writes LF JSON only, and `.freebuff/test_notebook_import.py` proves the file on
+disk equals the bytes staged to commit and that the serving notebook still
+carries its four `metadata.kaggle.dataSources`. Never strip the inputs to
+"fix" an import: that list is a decision, and a session that loses it starts
+with nothing attached.
+
 ## The trainer ships via the dataset, not the notebook
 Cell D copies `train_lora_sft.py` from the attached SFT dataset
 (`/kaggle/input/.../gemma4-devagent-sft-data/training/`), so a notebook-only
@@ -47,6 +62,7 @@ button. Never assume they know which version is latest or where to click.
 just fixed, so the plain pass after it is the one that must be exit 0),
 `py_compile` on touched files, `.freebuff/test_lora_preflight.py`,
 `.freebuff/test_truncation.py`, `.freebuff/test_declared_model_fallback.py`,
-`.freebuff/test_cell_r.py real`. No torch/GPU here: torch-level proof comes
-from the Kaggle ladder log. Commit only relevant files; leave unrelated
+`.freebuff/test_cell_r.py real`, and - after `git add`, because it compares the
+disk file with the staged blob - `.freebuff/test_notebook_import.py`.
+No torch/GPU here: torch-level proof comes from the Kaggle ladder log. Commit only relevant files; leave unrelated
 untracked paths (`submission/adapters/`, `.freebuff/sandbox/`, …) alone.

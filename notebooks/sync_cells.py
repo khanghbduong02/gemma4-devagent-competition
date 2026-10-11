@@ -25,10 +25,16 @@ depends on (Cell B, the optional deployment-cost measurement) may stay that way.
 `--write` also regenerates the derived cell below. Never hand-edit that one.
 
 A notebook is written as `json.dumps(nb, indent=1, sort_keys=False,
-ensure_ascii=False)` with LF turned into CRLF, which is the only serialisation
-that reproduces the file byte for byte (checked on every run); a notebook saved
-by the Kaggle editor is normalised the same way, so a hand-edited notebook is
-reported instead of silently rewritten.
+ensure_ascii=False)` in UTF-8 with LF endings and a final newline, which is the
+only serialisation that reproduces the file byte for byte (checked on every
+run), so a hand-edited notebook is reported instead of silently rewritten.
+
+LF is not cosmetic. The user imports the working-tree file into Kaggle, so a
+notebook that leaves here with CRLF is a different artifact from the one the
+checks read; on 2026-10-11 the serving notebook was written CRLF and the import
+came back with a dead session and no inputs. Kaggle's own downloads
+(`*-arm-a.ipynb`, `*-arm-b.ipynb`) carry no CR at all, and `.gitattributes`
+pins `*.ipynb text eol=lf` so a Windows checkout cannot reintroduce them.
 """
 from __future__ import annotations
 
@@ -247,8 +253,9 @@ def write(path: Path, text: str) -> None:
 
 
 def nb_dumps(nb: dict) -> bytes:
+    """The notebook as Kaggle sees it: UTF-8, LF only, one final newline."""
     return (json.dumps(nb, indent=1, sort_keys=False, ensure_ascii=False)
-            .replace('\n', '\r\n') + '\r\n').encode('utf-8')
+            + '\n').encode('utf-8')
 
 
 def fence_body(doc: str, heading: str) -> tuple[str, int, int]:
@@ -290,6 +297,11 @@ def build(check_only: bool) -> list[str]:
         raw = path.read_bytes()
         nb = json.loads(raw.decode('utf-8'))
         note(nb_dumps(nb) == raw, f'{path.name} round-trips byte for byte')
+        # The user imports this file; a CR anywhere means Kaggle is handed a
+        # document no other tool wrote, and the blob/diff checks above no
+        # longer describe what was tested.
+        note(b'\r' not in raw and not raw.startswith(b'\xef\xbb\xbf'),
+             f'{path.name} is LF-only UTF-8, no BOM (importable as saved)')
         note(nb['nbformat'] == 4 and nb['nbformat_minor'] == 5,
              f"{path.name}: nbformat {nb['nbformat']}.{nb['nbformat_minor']}")
         books[path] = nb

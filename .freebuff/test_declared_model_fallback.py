@@ -38,7 +38,14 @@ def check(name, ok, detail=''):
 raw = NB.read_text(encoding='utf-8', newline='')
 nb = json.loads(raw)
 check('notebook parses and has 19 cells', len(nb['cells']) == 19, f"{len(nb['cells'])} cells")
-check('no lone LF in the file', raw.count('\n') == raw.count('\r\n'), f"{raw.count('\n') - raw.count('\r\n')} lone LF")
+# The user imports the file on disk, so it must be the document Kaggle itself
+# writes: UTF-8, LF-only, no BOM. It used to be CRLF here - an artifact of a
+# Windows checkout (core.autocrlf), never of the commit - and the import came
+# back with a dead session and no inputs. `.gitattributes` now pins
+# `*.ipynb text eol=lf` so the two cannot drift again.
+check('LF-only UTF-8, no CR, no BOM',
+      '\r' not in raw and not raw.startswith('\ufeff'),
+      f"{raw.count(chr(13))} CR byte(s)")
 
 try:
     import nbformat
@@ -47,10 +54,10 @@ try:
 except ImportError:
     print('SKIP  nbformat is not installed here')
 
-# Bytes, then decode - not text=True. The HEAD blob is LF-only, but two cells
-# hold lone CR bytes inside their JSON strings, and universal-newline decoding
-# rewrites those to LF, which makes cells 4 and 7 look modified when they are
-# not. The byte-preserving read is the honest comparison.
+# Bytes, then decode - not text=True. The worktree file and the HEAD blob are
+# both LF-only, so the byte-preserving read below compares the file the user
+# imports with the file the commit stores; universal-newline decoding would
+# hide exactly the drift this test exists to catch.
 head = subprocess.run(
     ['git', 'show', f'HEAD:{NB.as_posix()}'], capture_output=True, check=True
 ).stdout.decode('utf-8')
