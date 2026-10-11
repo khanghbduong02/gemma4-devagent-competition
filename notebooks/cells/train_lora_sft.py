@@ -171,13 +171,20 @@ SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb
 MAX_SEQ_LEN = 8192
 # Rungs the preflight descends when a full-length forward does not fit. The
 # cross-entropy loss is the memory wall at this vocab size: stock transformers
-# (4.x through 5.19) never chunks it, so the fp32 logits materialize as
-# ~V*seq*4*3 bytes ~= 20 GiB at 8192 / 5 GiB at 2048 / 2.5 GiB at 1024 (loss
-# source: src/transformers/loss/loss_utils.py -- ForCausalLMLoss does
-# logits.float() then one whole-tensor cross_entropy). Each OOM rung aborts
-# inside the loss allocation, seconds after the forward's layers start, so
-# the ladder costs seconds per rung -- not a 15-minute session per guess.
+# (4.x through 5.19) never chunks it -- ForCausalLMLoss does logits.float()
+# on the whole [B, S, V] tensor, a ~V*seq*4*3-byte transient that OOMs a 22 GiB
+# L4 at EVERY rung once the loaded baseline is ~21.6 GiB (log 2026-10-11:
+# even seq 512 died trying to allocate 22 MiB). So neither preflight nor
+# training uses the stock loss: chunked_causal_loss forwards without labels
+# (bf16 logits, no float upcast) and runs float cross-entropy 256 rows at a
+# time. The remaining wall is the bf16 logits themselves (~V*seq*2 bytes:
+# 4.3 GiB at 8192), which is what the ladder now probes. Each OOM rung aborts
+# seconds in, so the ladder costs seconds per rung -- not a 15-minute session
+# per guess.
 LADDER = [8192, 4096, 2048, 1024, 512]
+# Logits rows per cross-entropy chunk: 256 x 262144 in float is ~268 MiB
+# transient, freed per chunk, so the loss peak stays flat in sequence length.
+LOSS_CHUNK = 256
 RANK = 16                                   # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -644,6 +651,83 @@ def preflight_batch(rows: list[dict], pad_token_id: int) -> dict:
     return make_collator(pad_token_id)([longest])
 
 
+def chunked_causal_loss(model, batch: dict):
+    """Causal-LM loss that never materializes full-sequence fp32 logits.
+
+    The stock loss upcasts the whole [B, S, V] logits to float at once; at
+    V=262144 that transient alone exceeds a loaded L4's headroom at every
+    rung. This forwards WITHOUT labels -- the model returns bf16 logits with
+    no loss attached -- shifts, then runs float cross-entropy LOSS_CHUNK rows
+    at a time and returns the masked mean over exactly the tokens the stock
+    loss would average over (sum reduction per chunk is order-independent, so
+    chunking changes nothing but the peak). Both preflight and
+    ChunkedCausalTrainer call this, so a rung the ladder accepts is a rung
+    training fits -- not a rung whose probe passed on a cheaper code path.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    labels = batch['labels']
+    inputs = {k: v for k, v in batch.items() if k != 'labels'}
+    outputs = model(**inputs)
+    logits = getattr(outputs, 'logits', None)
+    if logits is None:
+        raise RuntimeError('the forward returned no logits, so no loss can be built')
+    vocab = logits.shape[-1]
+    shifted = logits[:, :-1, :]  # view, no copy; the per-chunk copy is below
+    total = logits.new_zeros((), dtype=torch.float32)
+    denom = 0
+    rows = labels.shape[0]
+    cols = labels.shape[1] - 1
+    for b in range(rows):
+        targets = labels[b, 1:]
+        for start in range(0, cols, LOSS_CHUNK):
+            stop = min(start + LOSS_CHUNK, cols)
+            # Slice the seq dim (a view), copy only this chunk to float.
+            piece = shifted[b, start:stop, :].contiguous().float()
+            part = targets[start:stop]
+            total = total + F.cross_entropy(piece.view(-1, vocab), part,
+                                            reduction='sum', ignore_index=-100)
+            denom += int((part != -100).sum())
+            del piece
+    if denom == 0:
+        raise RuntimeError('no unmasked label tokens in this batch')
+    return total / denom
+
+
+def _prove_optimizer_headroom(device, gib: float = 1.0) -> None:
+    """Allocate ~1 GiB of scratch so the rung also fits Trainer's optimizer.
+
+    Preflight backward only builds grads; the first optimizer step additionally
+    needs 8-bit states (~0.25 GiB at this LoRA size) plus fp32 master weights
+    (~0.5 GiB). A rung that fits backward but not the step would pass the probe
+    and die minutes into training instead of seconds into the ladder.
+    """
+    import torch
+
+    probe = torch.empty(int(gib * 1024 ** 3), dtype=torch.uint8, device=device)
+    probe.zero_()
+    del probe
+
+
+def make_chunked_trainer(base):
+    """Trainer subclass whose loss is chunked_causal_loss (see above).
+
+    A factory because Trainer is imported late in the cell (so the offline
+    checks work without torch); the cell calls make_chunked_trainer(Trainer)
+    at the single Trainer(...) call site.
+    """
+
+    class ChunkedCausalTrainer(base):
+        def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+            loss = chunked_causal_loss(model, dict(inputs))
+            if return_outputs:
+                return loss, {}
+            return loss
+
+    return ChunkedCausalTrainer
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -960,10 +1044,7 @@ def preflight(backend: str, model, batch: dict | None) -> str | None:
                 batch['mm_token_type_ids'] = torch.zeros_like(batch['input_ids'])
             model.train()
             with torch.autocast('cuda', dtype=torch.bfloat16):
-                outputs = model(**batch)
-            loss = getattr(outputs, 'loss', None)
-            if loss is None:
-                raise RuntimeError('the forward returned no loss')
+                loss = chunked_causal_loss(model, batch)
             value = float(loss.detach())
             if not torch.isfinite(loss.detach()):
                 raise RuntimeError(f'the first-batch loss is {value}')
@@ -971,14 +1052,13 @@ def preflight(backend: str, model, batch: dict | None) -> str | None:
             torch.cuda.synchronize()
             if not any(p.grad is not None for p in model.parameters() if p.requires_grad):
                 raise RuntimeError('backward produced no trainable gradients')
+            _prove_optimizer_headroom(device)
             print(f'  pre-flight ({backend}): forward+backward loss {value:.4f}')
     except Exception as exc:  # OOM and model-specific failures both reject this rung
         problem = f'{type(exc).__name__}: {exc}'
     finally:
         if model is not None:
             model.zero_grad(set_to_none=True)
-        if 'outputs' in locals():
-            del outputs
         if 'loss' in locals():
             del loss
         gc.collect()
@@ -1179,7 +1259,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
 
     print('\n[5/6] train')
     started = time.time()
-    trainer = Trainer(
+    trainer = make_chunked_trainer(Trainer)(
         model=model,
         train_dataset=rows,
         data_collator=make_collator(tokenizer.pad_token_id),

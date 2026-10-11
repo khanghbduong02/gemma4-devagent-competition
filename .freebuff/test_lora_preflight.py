@@ -175,6 +175,46 @@ def main() -> None:
     checks.append(("load and row-building decisions are synchronized",
                    len(main_agreements) >= 2))
 
+    # The 2026-10-11 ladder proved the stock loss OOMs every rung (even 512):
+    # ForCausalLMLoss float()s the whole [B, S, 262144] logits. Probe and
+    # Trainer must therefore share one chunked loss, and the probe must also
+    # cover the optimizer states the first step needs. Pin all of that here.
+    for label, module, path in (
+        ("script", script, ROOT / "training" / "train_lora_sft.py"),
+        ("cell", cell, ROOT / "notebooks" / "cells" / "train_lora_sft.py"),
+    ):
+        other = ast.parse(path.read_text(encoding="utf-8"))
+        defined = {node.name for node in other.body
+                   if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        checks.append((f"{label}: chunked loss helpers defined",
+                       {"chunked_causal_loss", "_prove_optimizer_headroom",
+                        "make_chunked_trainer"} <= defined))
+        checks.append((f"{label}: LOSS_CHUNK bounds the vocab transient",
+                       getattr(module, "LOSS_CHUNK", None) == 256))
+        probe = next(node for node in other.body
+                     if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+        probe_calls = {node.func.id for node in ast.walk(probe)
+                       if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        checks.append((f"{label}: preflight probes the chunked loss, not model(**batch)",
+                       "chunked_causal_loss" in probe_calls
+                       and "_prove_optimizer_headroom" in probe_calls))
+        calls = [node for node in ast.walk(other) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name)
+                 and node.func.id == "make_chunked_trainer"]
+        checks.append((f"{label}: Trainer built chunked",
+                       any(len(node.args) == 1 and isinstance(node.args[0], ast.Name)
+                           and node.args[0].id == "Trainer" for node in calls)))
+    # The stock-loss call must be gone from the probe path: model(**batch)
+    # WITH labels is what materialized full fp32 logits inside the forward.
+    for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
+                        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
+        other = ast.parse(path.read_text(encoding="utf-8"))
+        probe = next(node for node in other.body
+                     if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+        src = ast.get_source_segment(path.read_text(encoding="utf-8"), probe) or ""
+        checks.append((f"{label}: preflight forwards without labels",
+                       "model(**batch)" not in src))
+
     failures = []
     for name, passed in checks:
         print(("PASS " if passed else "FAIL ") + name)
