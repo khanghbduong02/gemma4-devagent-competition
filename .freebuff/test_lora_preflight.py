@@ -314,13 +314,23 @@ def main() -> None:
                        script.agree_on_success("CUDA OOM") == "CUDA OOM"))
 
     # Guard the critical preflight behavior: backward and synchronization are
-    # both required before a rung is reported as fitting.
+    # both required before a rung is reported as fitting -- and they must now
+    # sit in _probe_rung, whose frame is dead before reclaim_exception() runs.
+    # Keeping them in preflight is what made the cleanup impossible: the frame
+    # holding `loss` was the one clear_frames() has to skip.
     tree = ast.parse((ROOT / "training" / "train_lora_sft.py").read_text(encoding="utf-8"))
-    fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+    fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_probe_rung")
     calls = {node.func.attr for node in ast.walk(fn) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute)}
-    checks.append(("preflight includes backward and CUDA synchronization",
+    checks.append(("the probe includes backward and CUDA synchronization",
                    "backward" in calls and "synchronize" in calls))
+    pre = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+    pre_calls = {node.func.id for node in ast.walk(pre)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+    pre_assigned = {node.id for node in ast.walk(pre) if isinstance(node, ast.Name)
+                    and isinstance(node.ctx, ast.Store)}
+    checks.append(("the graph lives in a frame preflight can clear",
+                   "_probe_rung" in pre_calls and "loss" not in pre_assigned))
 
     main_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
     main_calls = [node for node in ast.walk(main_fn) if isinstance(node, ast.Call)]
@@ -348,13 +358,16 @@ def main() -> None:
         checks.append((f"{label}: chunked loss helpers defined",
                        {"chunked_causal_loss", "_prove_optimizer_headroom",
                         "make_chunked_trainer"} <= defined))
+        # 64 rows: the v15 ladder missed by 10 MiB at 8192 and 60 MiB at 4096
+        # and died on 256/512 MiB allocations, which is this chunk's fp32 form
+        # plus the log_softmax cross_entropy builds. Bigger is a regression.
         checks.append((f"{label}: LOSS_CHUNK bounds the vocab transient",
-                       getattr(module, "LOSS_CHUNK", None) == 256))
+                       getattr(module, "LOSS_CHUNK", None) == 64))
         probe = next(node for node in other.body
-                     if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+                     if isinstance(node, ast.FunctionDef) and node.name == "_probe_rung")
         probe_calls = {node.func.id for node in ast.walk(probe)
                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
-        checks.append((f"{label}: preflight probes the chunked loss, not model(**batch)",
+        checks.append((f"{label}: the probe runs the chunked loss and the headroom check",
                        "chunked_causal_loss" in probe_calls
                        and "_prove_optimizer_headroom" in probe_calls))
         calls = [node for node in ast.walk(other) if isinstance(node, ast.Call)
@@ -454,9 +467,26 @@ def main() -> None:
         other = ast.parse(src)
         probe = next(node for node in other.body
                      if isinstance(node, ast.FunctionDef) and node.name == "preflight")
-        probe_src = ast.get_source_segment(src, probe) or ""
-        checks.append((f"{label}: failed rung clears traceback frames",
-                       "clear_frames" in probe_src))
+        probe_calls = {node.func.id for node in ast.walk(probe)
+                       if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        reclaim = next(node for node in other.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "reclaim_exception")
+        reclaim_src = ast.get_source_segment(src, reclaim) or ""
+        checks.append((f"{label}: a failed rung clears its frames",
+                       "reclaim_exception" in probe_calls))
+        # traceback.clear_frames() is the call that silently did nothing: it
+        # skips a still-executing frame, which is the frame that held the graph.
+        # Assert on the AST, not the text: the docstring is allowed to name it.
+        reclaim_attrs = {node.attr for node in ast.walk(reclaim) if isinstance(node, ast.Attribute)}
+        checks.append((f"{label}: frames are cleared directly, not via clear_frames",
+                       "clear" in reclaim_attrs and "clear_frames" not in reclaim_attrs
+                       and "__context__" in reclaim_src and "__cause__" in reclaim_src))
+        # The probe's tensors moved one frame down, so both frames are the
+        # probe path for this assertion.
+        rung = next(node for node in other.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "_probe_rung")
+        probe_src = (ast.get_source_segment(src, probe) or "") + \
+                    (ast.get_source_segment(src, rung) or "")
         park = next(node for node in other.body
                     if isinstance(node, ast.FunctionDef) and node.name == "park_vision_tower")
         park_src = ast.get_source_segment(src, park) or ""
@@ -467,6 +497,49 @@ def main() -> None:
         checks.append((f"{label}: optimizer probe sized from the adapter",
                        "optimizer_headroom_bytes" in defined
                        and "optimizer_headroom_bytes(model)" in probe_src))
+
+    # reclaim_exception() must clear the frame that pins a failed rung's
+    # autograd graph -- and must not raise on the one frame it cannot clear,
+    # the caller's, which is still executing when the cleanup runs.
+    captured: list = []
+
+    def inner_probe():
+        blob = {"graph": object()}  # noqa: F841 - stands in for the live graph
+        captured.append(sys._getframe())
+        raise MemoryError("out of memory")
+
+    def preflight_like():
+        problem = None
+        try:
+            inner_probe()
+        except MemoryError as exc:
+            problem = f"{type(exc).__name__}: {exc}"
+            script.reclaim_exception(exc)
+        return problem
+
+    result = preflight_like()
+    checks.append(("reclaim_exception survives its own still-executing frame",
+                   result == "MemoryError: out of memory"))
+    checks.append(("reclaim_exception clears the frame holding the graph",
+                   bool(captured) and captured[0].f_locals == {}))
+
+    # A chained exception keeps its inner frames through __cause__, which
+    # tb_next does not reach -- the reason a bare traceback.clear_frames()
+    # could leave a whole failed rung's graph alive.
+    captured.clear()
+
+    def chained():
+        try:
+            inner_probe()
+        except MemoryError as inner:
+            raise ValueError("wrapped") from inner
+
+    try:
+        chained()
+    except ValueError as exc:
+        script.reclaim_exception(exc)
+    checks.append(("reclaim_exception walks the __cause__ chain",
+                   bool(captured) and captured[0].f_locals == {}))
 
     # The probe must be proportional, and far below the 1 GiB blanket that
     # rejected good rungs.
@@ -491,11 +564,12 @@ def main() -> None:
     for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
                         ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
         other = ast.parse(path.read_text(encoding="utf-8"))
-        probe = next(node for node in other.body
-                     if isinstance(node, ast.FunctionDef) and node.name == "preflight")
-        src = ast.get_source_segment(path.read_text(encoding="utf-8"), probe) or ""
-        checks.append((f"{label}: preflight forwards without labels",
-                       "model(**batch)" not in src))
+        text = path.read_text(encoding="utf-8")
+        probe_src_all = "".join(
+            ast.get_source_segment(text, node) or "" for node in other.body
+            if isinstance(node, ast.FunctionDef) and node.name in ("preflight", "_probe_rung"))
+        checks.append((f"{label}: the probe path forwards without labels",
+                       "model(**batch)" not in probe_src_all))
 
     # v14's ladder failed EVERY rung with "index is on cpu, different from
     # other tensors on cuda:N": the parking step had put the vision tower on

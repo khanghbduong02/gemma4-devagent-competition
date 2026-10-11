@@ -1498,15 +1498,20 @@ MAX_SEQ_LEN = 8192
 # seconds in, so the ladder costs seconds per rung -- not a 15-minute session
 # per guess.
 LADDER = [8192, 4096, 2048, 1024, 512]
-# Logits rows per cross-entropy chunk: 256 x 262144 in float is ~268 MiB
-# transient, freed per chunk, so the loss peak stays flat in sequence length.
-LOSS_CHUNK = 256
+# Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
+# and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
+# this chunk's float32 form plus the log_softmax cross_entropy builds from it.
+# 64 rows makes that transient ~64 MiB instead of ~256 MiB, which is the whole
+# miss plus margin; the cost is 4x more head calls against the 2.6 GiB tied
+# embedding, a few minutes over a 100-sequence run. Memory is the binding
+# constraint here, so it wins over time.
+LOSS_CHUNK = 64
 
 # Bumped on every behavior change and printed at startup: the Kaggle log is
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v15-staging-device'
+SCRIPT_REVISION = 'v16-reclaimed-frames'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2605,52 +2610,92 @@ def staging_device(model):
     return torch.device('cpu')
 
 
+def reclaim_exception(exc) -> None:
+    """Drop every frame an exception chain keeps alive, so the graph dies with it.
+
+    v14 called traceback.clear_frames() here and it could not work: clear_frames
+    skips a frame that is still executing (it raises RuntimeError and swallows
+    it), and the frame that held the autograd graph was the one calling it.
+    preflight had `loss` among its locals, `loss.grad_fn` reached every
+    checkpointed block, and each of those holds its block's saved input --
+    measured, exactly one [seq, hidden] bf16 tensor per layer: +2.58 GiB after
+    the 4096 rung (4096 x 5376 x 2 x 61 layers), +1.29 after 2048, +0.64 after
+    1024. So a failed rung permanently ate the memory every later rung needed,
+    and the ladder failed all the way down to 512 on a 22 MiB allocation.
+
+    v14's log looked clean only because every rung died at batch.to(device)
+    with a device error, before `loss` existed to pin anything.
+
+    The frames are clearable now that the tensors live in _probe_rung(), which
+    has returned by the time we get here. __cause__/__context__ frames are
+    walked too: they are not reachable through tb_next.
+    """
+    seen: set[int] = set()
+    pending = [exc]
+    while pending:
+        node = pending.pop()
+        tb = getattr(node, '__traceback__', None)
+        while tb is not None:
+            frame = tb.tb_frame
+            if id(frame) not in seen:
+                seen.add(id(frame))
+                try:
+                    frame.clear()
+                except (RuntimeError, ValueError):
+                    pass  # still executing: only its caller can drop those refs
+            tb = tb.tb_next
+        for link in ('__cause__', '__context__'):
+            nxt = getattr(node, link, None)
+            if nxt is not None and nxt is not node:
+                pending.append(nxt)
+
+
+def _probe_rung(backend: str, model, batch: dict) -> float:
+    """One real training forward+backward, returning the loss.
+
+    A separate function on purpose: its frame holds `loss`, the hidden states
+    and the chunked loss's temporaries, so after it returns (or raises) those
+    locals are no longer in a frame that reclaim_exception() has to skip.
+    """
+    import torch  # noqa: E402
+
+    device = staging_device(model)
+    batch = {k: v.to(device) for k, v in batch.items()}
+    if backend == 'unsloth':
+        batch['mm_token_type_ids'] = torch.zeros_like(batch['input_ids'])
+    model.train()
+    with torch.autocast('cuda', dtype=torch.bfloat16):
+        loss = chunked_causal_loss(model, batch)
+    value = float(loss.detach())
+    if not torch.isfinite(loss.detach()):
+        raise RuntimeError(f'the first-batch loss is {value}')
+    loss.backward()
+    torch.cuda.synchronize()
+    if not any(p.grad is not None for p in model.parameters() if p.requires_grad):
+        raise RuntimeError('backward produced no trainable gradients')
+    _prove_optimizer_headroom(device, optimizer_headroom_bytes(model))
+    return value
+
+
 def preflight(backend: str, model, batch: dict | None) -> str | None:
     """Run the actual training forward and backward before Trainer exists."""
     import gc  # noqa: E402
-    import traceback  # noqa: E402
     import torch  # noqa: E402
 
     problem = None
-    try:
-        if batch is not None:
-            report_memory('before forward')
-            device = staging_device(model)
-            batch = {k: v.to(device) for k, v in batch.items()}
-            if backend == 'unsloth':
-                batch['mm_token_type_ids'] = torch.zeros_like(batch['input_ids'])
-            model.train()
-            with torch.autocast('cuda', dtype=torch.bfloat16):
-                loss = chunked_causal_loss(model, batch)
-            value = float(loss.detach())
-            if not torch.isfinite(loss.detach()):
-                raise RuntimeError(f'the first-batch loss is {value}')
-            loss.backward()
-            torch.cuda.synchronize()
-            if not any(p.grad is not None for p in model.parameters() if p.requires_grad):
-                raise RuntimeError('backward produced no trainable gradients')
-            _prove_optimizer_headroom(device, optimizer_headroom_bytes(model))
+    if batch is not None:
+        report_memory('before forward')
+        try:
+            value = _probe_rung(backend, model, batch)
             print(f'  pre-flight ({backend}): forward+backward loss {value:.4f}')
             report_memory('after backward + optimizer headroom')
-    except Exception as exc:  # OOM and model-specific failures both reject this rung
-        problem = f'{type(exc).__name__}: {exc}'
-        # A failed rung must not poison the next one. The traceback pins this
-        # frame's locals, and with them the live autograd graph, so nothing
-        # below (zero_grad, gc, empty_cache) can free it. Measured on the v13
-        # ladder: the clean baseline was 17.31 GiB, then 17.31 / 17.31 /
-        # 19.90 / 21.18 / 21.18 GiB before each successive rung -- +2.6 GiB
-        # leaked per failed attempt, which is why even a 22 MiB alloc failed
-        # at 512. clear_frames() drops those frame locals.
-        tb = getattr(exc, '__traceback__', None)
-        if tb is not None:
-            traceback.clear_frames(tb)
-    finally:
-        if model is not None:
-            model.zero_grad(set_to_none=True)
-        if 'loss' in locals():
-            del loss
-        gc.collect()
-        torch.cuda.empty_cache()
+        except Exception as exc:  # OOM and model-specific failures both reject this rung
+            problem = f'{type(exc).__name__}: {exc}'
+            reclaim_exception(exc)
+    if model is not None:
+        model.zero_grad(set_to_none=True)
+    gc.collect()
+    torch.cuda.empty_cache()
     return agree_on_success(problem)
 
 
@@ -2820,6 +2865,32 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
                 chosen_rung = rung
                 break
             print(f'    pre-flight FAILED at seq {rung}: {problem}')
+        # A failed rung above the winner can still be holding its graph (see
+        # reclaim_exception), and the winner was measured before that happened.
+        # 'The ladder passed' has to mean 'training will fit', so confirm the
+        # winner in the memory state we are actually in and step down until one
+        # confirms. The rows are rebuilt here either way: after a failed rung
+        # the loop above left the FAILED rung's rows behind, and training one
+        # rung's rows at another rung's length is how a passing ladder would
+        # still produce a wrong run.
+        while chosen_rung is not None:
+            rows, skipped, truncated = [], [], 0
+            build_problem = None
+            batch = None
+            try:
+                rows, skipped, truncated = build_rows(examples, tokenizer, tools, chosen_rung)
+                batch = preflight_batch(rows, tokenizer.pad_token_id)
+            except Exception as exc:
+                build_problem = f'{type(exc).__name__}: {exc}'
+            build_problem = agree_on_success(build_problem)
+            problem = build_problem or preflight(candidate, model, batch)
+            if problem is None:
+                break
+            print(f'    rung {chosen_rung} will not confirm here: {problem}')
+            index = ladder.index(chosen_rung)
+            chosen_rung = ladder[index - 1] if index else None
+            if chosen_rung is not None:
+                print(f'    stepping down to seq {chosen_rung}')
         if chosen_rung is None:
             print('    no rung passed the real forward+backward; dropping this loader')
             model = tokenizer = None
