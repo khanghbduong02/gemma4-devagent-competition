@@ -541,6 +541,38 @@ def main() -> None:
     checks.append(("reclaim_exception walks the __cause__ chain",
                    bool(captured) and captured[0].f_locals == {}))
 
+    # The rung ladder must walk SMALLEST FIRST and stop at the first failure.
+    # Descending pays a failed rung's un-freeable checkpointed inputs before
+    # every lower rung, which is how three ladders failed down to 512 on a
+    # 22 MiB allocation with 4.9 GiB free.
+    checks.append(("rungs are walked smallest first",
+                   script.rung_order(8192) == sorted(script.rung_order(8192))))
+    checks.append(("the ladder ends at max_seq_len and dedupes",
+                   script.rung_order(8192)[-1] == 8192
+                   and script.rung_order(3072)[-1] == 3072
+                   and len(set(script.rung_order(8192))) == len(script.rung_order(8192))))
+    checks.append(("splitting 2048-4096 costs nothing that fits: rungs bracket the ceiling",
+                   {2560, 3072, 3584} <= set(script.LADDER)
+                   and set(script.LADDER) == set(cell.LADDER)))
+    loop = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
+    rung_ifs = [node for node in ast.walk(loop) if isinstance(node, ast.If)
+                and isinstance(node.test, ast.Compare)
+                and any(isinstance(c, ast.Name) and c.id == "problem" for c in ast.walk(node.test))]
+    def holds(node, kind):
+        return any(isinstance(child, kind) for child in ast.walk(node))
+
+    passing = [node for node in rung_ifs if holds(node, ast.Continue)]
+    checks.append(("a passing rung walks up instead of stopping",
+                   len(passing) == 1 and not holds(passing[0], ast.Break)))
+    failed_prints = [node.lineno for node in ast.walk(loop) if isinstance(node, ast.Call)
+                     and isinstance(node.func, ast.Name) and node.func.id == "print"
+                     and node.args and isinstance(node.args[0], ast.JoinedStr)
+                     and "pre-flight FAILED" in ast.dump(node.args[0])]
+    breaks = [node.lineno for node in ast.walk(loop) if isinstance(node, ast.Break)]
+    checks.append(("a failing rung ends the walk",
+                   bool(failed_prints) and bool(breaks)
+                   and min(breaks) > min(failed_prints)))
+
     # The probe must be proportional, and far below the 1 GiB blanket that
     # rejected good rungs.
     class Adapter:

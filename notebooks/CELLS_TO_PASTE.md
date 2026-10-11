@@ -1497,7 +1497,29 @@ MAX_SEQ_LEN = 8192
 # 4.3 GiB at 8192), which is what the ladder now probes. Each OOM rung aborts
 # seconds in, so the ladder costs seconds per rung -- not a 15-minute session
 # per guess.
-LADDER = [8192, 4096, 2048, 1024, 512]
+# Rungs, walked SMALLEST FIRST (see rung_order). The spacing is the point: the
+# v16 log calibrated this exactly. Gradient checkpointing saves one bf16
+# [seq, hidden] per layer and those saved inputs are what fills the card, at
+# 660 KB per token -- the leaks measured +2.58 GiB after 4096, +1.29 after 2048,
+# +0.64 after 1024, which is 660 KB/token x 61 layers, and it matches the
+# predicted 61 x 5376 x 2 bytes to 0.6%.
+#
+# With 2.27 GiB of non-activation working set and ~4.85 GiB left after the
+# 16.75 GiB model, the whole budget is:
+#
+#   rung   saved   need   slack
+#   2048   1.29G   3.56G  +1.29G   (cuts 326 tokens into the task)
+#   2560   1.61G   3.88G  +0.97G
+#   3072   1.93G   4.21G  +0.64G   <- task and answer both survive the cut
+#   3584   2.26G   4.53G  +0.32G
+#   4096   2.58G   4.85G  +0.00G   <- exactly the ceiling, hence the 10 MiB miss
+#   6144   3.87G   6.14G  -1.29G
+#   8192   5.16G   7.43G  -2.58G   <- cannot fit on this card, at any chunk size
+#
+# 4096 has zero slack, which is why the v15/v16 ladders died there by 10-60 MiB,
+# and 8192 is 2.58 GiB short, so no amount of leak-fixing was ever going to reach
+# it. 3072 is the highest rung with real room, and 2560/3584 bracket it.
+LADDER = [512, 1024, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
 # and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
 # this chunk's float32 form plus the log_softmax cross_entropy builds from it.
@@ -1511,7 +1533,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v16-reclaimed-frames'
+SCRIPT_REVISION = 'v17-ascending-rungs'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2579,6 +2601,30 @@ def agree_on_success(problem: str | None) -> str | None:
     return problem
 
 
+def rung_order(max_len: int) -> list[int]:
+    """The rungs to try, smallest first, ending at max_len.
+
+    Ascending, because a rung that fails AFTER its forward completes keeps that
+    forward's checkpointed saved inputs and nothing frees them. v13 cleared
+    frames with traceback.clear_frames() -- which skips a frame that is still
+    executing -- and v16 cleared every frame in the chain directly, walked
+    __cause__/__context__, zeroed grads and collected. The v16 log's memory
+    lines came back bit-identical to v15 (16.75 / 16.76 / 19.34 / 20.63 / 21.27),
+    so the holder is not a Python frame at all: it is the autograd graph of a
+    partially executed backward, which lives below Python. Cleanup is therefore
+    not a fix, it is a hope.
+
+    Order is the fix. Descending pays that cost before every lower rung, which
+    is exactly how three ladders "failed" all the way down to 512 on a 22 MiB
+    allocation while the card had 4.9 GiB free. Ascending pays it at most once,
+    on the LARGEST rung, and a failure there happens inside the forward -- at
+    8192 the v16 log leaked ~10 MiB, versus 2.58 GiB when the forward had
+    completed -- so every rung that could actually be used is measured against a
+    clean baseline.
+    """
+    return sorted({rung for rung in LADDER if rung <= max_len} | {max_len})
+
+
 def staging_device(model):
     """Where this batch must live: the text embedding's device, never model.device.
 
@@ -2833,8 +2879,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             tokenizer.pad_token = tokenizer.eos_token
         model.config.use_cache = False  # required for gradient checkpointing training
 
-        ladder = [rung for rung in LADDER if rung < MAX_SEQ_LEN]
-        ladder.insert(0, MAX_SEQ_LEN)
+        ladder = rung_order(MAX_SEQ_LEN)
         chosen_rung = None
         for rung in ladder:
             build_problem = None
@@ -2863,8 +2908,9 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             problem = preflight(candidate, model, batch)
             if problem is None:
                 chosen_rung = rung
-                break
+                continue  # walk up: the best rung is the last one that fit
             print(f'    pre-flight FAILED at seq {rung}: {problem}')
+            break  # nothing above this fits either, and a failure costs memory
         # A failed rung above the winner can still be holding its graph (see
         # reclaim_exception), and the winner was measured before that happened.
         # 'The ladder passed' has to mean 'training will fit', so confirm the
