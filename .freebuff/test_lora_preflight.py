@@ -219,6 +219,32 @@ def main() -> None:
                        bool(rev) and "SCRIPT_REVISION" in path.read_text(encoding="utf-8")))
     checks.append(("revision agrees across script and cell", len(set(revs)) == 1))
 
+    # The v11 ladder died inside the FORWARD with a 122M-param adapter, so v12
+    # puts the adapter on a diet (q/v, rank 8), pages the optimizer, and
+    # verifies checkpointing engagement in the log. Pin all three.
+    for label, module, path in (
+        ("script", script, ROOT / "training" / "train_lora_sft.py"),
+        ("cell", cell, ROOT / "notebooks" / "cells" / "train_lora_sft.py"),
+    ):
+        checks.append((f"{label}: LoRA diet q/v only",
+                       list(getattr(module, "TARGET_MODULES", [])) == ["q_proj", "v_proj"]))
+        src = path.read_text(encoding="utf-8")
+        checks.append((f"{label}: paged optimizer",
+                       "paged_adamw_8bit" in src and "\"adamw_8bit\"" not in src
+                       and "'adamw_8bit'" not in src))
+        other = ast.parse(src)
+        defined = {node.name for node in other.body
+                   if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        loader = next(node for node in other.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "load_torch_model")
+        loader_calls = {node.func.id for node in ast.walk(loader)
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        checks.append((f"{label}: checkpointing ensured and reported",
+                       "_ensure_checkpointing" in defined
+                       and "_ensure_checkpointing" in loader_calls))
+    checks.append(("rank default is 8",
+                   getattr(cell, "RANK", None) == 8))
+
     # The stock-loss call must be gone from the probe path: model(**batch)
     # WITH labels is what materialized full fp32 logits inside the forward.
     for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),

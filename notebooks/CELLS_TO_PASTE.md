@@ -1506,8 +1506,8 @@ LOSS_CHUNK = 256
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v11-chunked-ce'
-RANK = 16                                   # must be <= the server's max_lora_rank (128)
+SCRIPT_REVISION = 'v12-lora-diet'
+RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
 GRAD_ACCUM = 8
@@ -1538,10 +1538,12 @@ ADAPTER_DIR_NAME = 'main_lora'
 ADAPTER_FILES = ('adapter_model.safetensors', 'adapter_config.json')
 # Must match scripts/package_submission.py ALLOWED_EXTENSIONS.
 ALLOWED_ADAPTER_EXTENSIONS = {'.json', '.safetensors'}
-TARGET_MODULES = [
-    'q_proj', 'k_proj', 'v_proj', 'o_proj',
-    'gate_proj', 'up_proj', 'down_proj',
-]
+# q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
+# the FORWARD at every rung with the full 7-projection rank-16 adapter
+# (122M fp32 params+grads ~= 1 GiB on a ~21.6 GiB baseline), so the static
+# footprint itself must shrink. q/v at rank 8 is ~17M params; every name is
+# still inside the served base, so the adapter loads at inference unchanged.
+TARGET_MODULES = ['q_proj', 'v_proj']
 # TARGET_MODULES as bare suffixes also match the vision tower's attention/MLP
 # projections (1152x1152, wrapped in Gemma4ClippableLinear around a Linear4bit).
 # Stock peft dispatches on the wrapper instance and raises ValueError:
@@ -2238,6 +2240,31 @@ def prepare_light(model):
     return model
 
 
+def _ensure_checkpointing(model):
+    """Enable gradient checkpointing on the model and its text submodules.
+
+    The v11 ladder died inside the FORWARD with the same allocs as the stock
+    run, which should not happen with checkpointing active -- so either it
+    never engaged on this multimodal model or the peak is elsewhere. Enabling
+    is idempotent and every call below is a guarded, documented transformers
+    API; the printed flag tells the log which case this session is in.
+    """
+    for candidate in (model, getattr(model, 'base_model', model)):
+        enable = getattr(candidate, 'gradient_checkpointing_enable', None)
+        if callable(enable):
+            enable(gradient_checkpointing_kwargs={'use_reentrant': False})
+    holder = getattr(model, 'base_model', model)
+    for name in ('language_model', 'model', 'text_model'):
+        enable = getattr(getattr(holder, name, None), 'gradient_checkpointing_enable', None)
+        if callable(enable):
+            try:
+                enable(gradient_checkpointing_kwargs={'use_reentrant': False})
+            except Exception:  # noqa: BLE001 - best effort; the print reports
+                pass
+    print(f"gradient checkpointing: {getattr(model, 'is_gradient_checkpointing', 'unknown')}")
+    return model
+
+
 def load_torch_model(local_model) -> tuple:
     """transformers + peft + bitsandbytes, with no Unsloth patch in the path.
 
@@ -2297,6 +2324,7 @@ def load_torch_model(local_model) -> tuple:
         **TARGETS_PEFT,
         task_type='CAUSAL_LM',
     ))
+    model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f'  trainable parameters: {trainable:,}')
     return model, load_tokenizer(local_model)
@@ -2600,7 +2628,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             save_strategy='steps',
             save_steps=SAVE_STEPS,
             save_total_limit=2,
-            optim='adamw_8bit',
+            optim='paged_adamw_8bit',
             bf16=True,
             report_to='none',
             seed=3407,

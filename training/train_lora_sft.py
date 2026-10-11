@@ -136,14 +136,14 @@ LOSS_CHUNK = 256
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v11-chunked-ce"
+SCRIPT_REVISION = "v12-lora-diet"
 
-# Projections present in Gemma-family decoder layers; all are inside the
-# served base, so an adapter on these names loads at inference.
-TARGET_MODULES = [
-    "q_proj", "k_proj", "v_proj", "o_proj",
-    "gate_proj", "up_proj", "down_proj",
-]
+# q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
+# the FORWARD at every rung with the full 7-projection rank-16 adapter
+# (122M fp32 params+grads ≈ 1 GiB on a ~21.6 GiB baseline), so the static
+# footprint itself must shrink. q/v at rank 8 is ~17M params; every name is
+# still inside the served base, so the adapter loads at inference unchanged.
+TARGET_MODULES = ["q_proj", "v_proj"]
 
 # TARGET_MODULES as bare suffixes also match the vision tower's attention/MLP
 # projections (1152x1152, wrapped in Gemma4ClippableLinear around a Linear4bit).
@@ -508,6 +508,31 @@ def prepare_light(model):
     return model
 
 
+def _ensure_checkpointing(model):
+    """Enable gradient checkpointing on the model and its text submodules.
+
+    The v11 ladder died inside the FORWARD with the same allocs as the stock
+    run, which should not happen with checkpointing active -- so either it
+    never engaged on this multimodal model or the peak is elsewhere. Enabling
+    is idempotent and every call below is a guarded, documented transformers
+    API; the printed flag tells the log which case this session is in.
+    """
+    for candidate in (model, getattr(model, "base_model", model)):
+        enable = getattr(candidate, "gradient_checkpointing_enable", None)
+        if callable(enable):
+            enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    holder = getattr(model, "base_model", model)
+    for name in ("language_model", "model", "text_model"):
+        enable = getattr(getattr(holder, name, None), "gradient_checkpointing_enable", None)
+        if callable(enable):
+            try:
+                enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            except Exception:  # noqa: BLE001 - best effort; the print reports
+                pass
+    print(f"gradient checkpointing: {getattr(model, 'is_gradient_checkpointing', 'unknown')}")
+    return model
+
+
 def load_torch_model(model_path: Path | None, model_id: str, rank: int):
     """transformers + peft + bitsandbytes, with no Unsloth patch in the path.
 
@@ -556,6 +581,7 @@ def load_torch_model(model_path: Path | None, model_id: str, rank: int):
         exclude_modules=EXCLUDE_MODULES,
         task_type="CAUSAL_LM",
     ))
+    model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"trainable parameters: {trainable:,}")
     return model, load_tokenizer(model_path, model_id)
@@ -764,7 +790,7 @@ def main() -> None:
     ap.add_argument("--tools-json", type=Path, default=None,
                     help="JSON tool schema for apply_chat_template (capture from a trace)")
     ap.add_argument("--max-seq-len", type=int, default=8192)
-    ap.add_argument("--rank", type=int, default=16, help="must be <= the server's max_lora_rank (128)")
+    ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--grad-accum", type=int, default=8)
@@ -893,7 +919,7 @@ def main() -> None:
             save_strategy="steps",
             save_steps=args.save_steps,
             save_total_limit=2,
-            optim="adamw_8bit",
+            optim="paged_adamw_8bit",
             bf16=True,
             report_to="none",
             seed=3407,
