@@ -1,12 +1,25 @@
 # Agent instructions (standing rules — update when a session teaches a new one)
 
 ## Delivery: import, never paste
-The user imports the notebook on Kaggle; they never paste cells by hand.
-Every change to `training/train_lora_sft.py` or `notebooks/cells/*.py` must be
-mirrored with `python notebooks/sync_cells.py --write` (regenerates
-`notebooks/CELLS_TO_PASTE.md` + `notebooks/gemma-4-developer-agent-lora-sft.ipynb`),
-verified with a plain `python notebooks/sync_cells.py` pass, committed, and
-followed by an explicit "import now" message naming the file.
+The user imports a notebook file into Kaggle; they never paste cells by hand.
+An answer that says "copy/re-paste this cell" is the bug, not a workaround —
+never send one.
+
+`notebooks/sync_cells.py` owns every copy of a cell. Its `CELLS` list registers
+each cell source (`training/train_lora_sft.py`, `notebooks/cells/*.py`) with the
+notebook and cell id that must carry it:
+
+- `notebooks/gemma-4-developer-agent-lora-sft.ipynb` — the training session (D/F/P/Q)
+- `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` — the serving session (A/C/D/E/R), the file `docs/leaderboard_submission.md` tells the user to open
+
+After ANY change to a cell source: `python notebooks/sync_cells.py --write`,
+then a plain `python notebooks/sync_cells.py` pass, commit every file the write
+touched (source, `notebooks/CELLS_TO_PASTE.md`, each notebook), and end the
+reply with an explicit "import now: <notebook path>" line. A cell with no
+notebook cell cannot be imported by anyone, so for a cell any session runs it
+must not exist: on 2026-10-11 Cell R was fixed only in the paste doc, the
+serving notebook kept the old cell, and the reply asked for a hand-paste.
+Register the cell to its notebook first, then change it.
 
 ## The trainer ships via the dataset, not the notebook
 Cell D copies `train_lora_sft.py` from the attached SFT dataset
@@ -30,7 +43,9 @@ substantive reply closes with what to do next as explicit numbered steps
 button. Never assume they know which version is latest or where to click.
 
 ## Verify before commit (all must pass, exit-status-checked)
-`sync_cells.py`, `py_compile` on touched files, `.freebuff/test_lora_preflight.py`,
+`sync_cells.py` (a `--write` pass may exit 1 because it reports the drift it
+just fixed, so the plain pass after it is the one that must be exit 0),
+`py_compile` on touched files, `.freebuff/test_lora_preflight.py`,
 `.freebuff/test_truncation.py`, `.freebuff/test_declared_model_fallback.py`,
 `.freebuff/test_cell_r.py real`. No torch/GPU here: torch-level proof comes
 from the Kaggle ladder log. Commit only relevant files; leave unrelated

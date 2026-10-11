@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
 """Keep every copy of a Kaggle cell byte-identical to its source file.
 
-Each pasted cell exists in three places and they drift silently:
+Each cell exists in three places and they drift silently:
 
     notebooks/cells/<name>.py                  the source of truth, CRLF
     notebooks/CELLS_TO_PASTE.md                the ```python block under its heading
-    notebooks/gemma-4-developer-agent-*.ipynb  the cell whose id is listed below
+    the notebook whose file and cell id are listed below
 
-A cell that the notebook runs but the paste doc does not show (or the other way
-round) is the kind of bug that only shows up as a mystery in a live log, which
-is exactly what happened to the [6/6] adapter check.
+There are two notebooks, because there are two kinds of session:
+
+    notebooks/gemma-4-developer-agent-lora-sft.ipynb              training (D/F/P/Q)
+    notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb   serving (A/C/D/E/R)
+
+The serving notebook became a target on 2026-10-11, after Cell R was fixed in
+the paste doc but nowhere importable: this tool knew one notebook, so the fix
+could not reach the notebook the user actually opens, and the reply had to ask
+for a hand-paste - the exact workflow this project forbids. A cell with no
+notebook cell of its own is invisible to an import; only a cell no session run
+depends on (Cell B, the optional deployment-cost measurement) may stay that way.
 
     python notebooks/sync_cells.py            # verify (exit 1 on any drift)
-    python notebooks/sync_cells.py --write    # rewrite the doc + notebook from the sources
+    python notebooks/sync_cells.py --write    # rewrite the doc + notebooks from the sources
 
 `--write` also regenerates the derived cell below. Never hand-edit that one.
 
-The notebook is written as `json.dumps(nb, indent=1, sort_keys=False,
+A notebook is written as `json.dumps(nb, indent=1, sort_keys=False,
 ensure_ascii=False)` with LF turned into CRLF, which is the only serialisation
 that reproduces the file byte for byte (checked on every run); a notebook saved
 by the Kaggle editor is normalised the same way, so a hand-edited notebook is
@@ -31,26 +39,45 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CELLS_DIR = ROOT / 'notebooks' / 'cells'
 PASTE_DOC = ROOT / 'notebooks' / 'CELLS_TO_PASTE.md'
-NOTEBOOK = ROOT / 'notebooks' / 'gemma-4-developer-agent-lora-sft.ipynb'
+TRAINING = ROOT / 'notebooks' / 'gemma-4-developer-agent-lora-sft.ipynb'
+SERVING = ROOT / 'notebooks' / 'gemma-4-developer-agent-khang-duong-adapter.ipynb'
+NOTEBOOKS = (TRAINING, SERVING)
 
-# heading is the exact paste-doc heading line; cell_id is the notebook cell, or
-# None for a cell that lives only in the paste doc.
+# heading is the exact paste-doc heading line; notebook + cell_id are where the
+# cell has to appear for an import to carry it (None only for a cell no session
+# runs); after is the cell a cell added by --write follows.
 CELLS = [
     {'file': CELLS_DIR / 'train_lora_ddp_cell.py',
      'heading': '## Cell D - Train under DDP (one process per L4)',
-     'cell_id': 'lora-sft-cell-d'},
+     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-d'},
     {'file': CELLS_DIR / 'train_lora_sft.py',
      'heading': '## Cell F - Train the LoRA adapter (stage 1 SFT)',
-     'cell_id': 'lora-sft-cell-f'},
+     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-f'},
     {'file': CELLS_DIR / 'probe_attention_dims.py',
      'heading': '## Cell P - Probe: why does SDPA see a >4-dim key?',
-     'cell_id': None},
+     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-p',
+     'after': 'lora-sft-cell-f'},
     {'file': CELLS_DIR / 'check_adapter.py',
      'heading': '## Cell Q - Check an adapter you already trained',
-     'cell_id': 'lora-sft-cell-q'},
+     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-q'},
     {'file': CELLS_DIR / 'bundle_setup.py',
      'heading': '## Cell R - Set up the working bundle, then set the arm',
-     'cell_id': None},
+     'notebook': SERVING, 'cell_id': '8ee5c828'},
+    {'file': CELLS_DIR / 'verify_prompts.py',
+     'heading': '## Cell A - Verify the submission bundle and harness versions',
+     'notebook': SERVING, 'cell_id': '188c00ba'},
+    {'file': CELLS_DIR / 'preserve_old_results.py',
+     'heading': '## Cell C - Preserve previous results',
+     'notebook': SERVING, 'cell_id': 'c6b8d4ee'},
+    {'file': CELLS_DIR / 'eval_phase1.py',
+     'heading': '## Cell D - Eval cell - the one that actually runs the agent',
+     'notebook': SERVING, 'cell_id': '2736ffb0'},
+    {'file': CELLS_DIR / 'diagnose_traces.py',
+     'heading': '## Cell E - Diagnostics cell',
+     'notebook': SERVING, 'cell_id': '17df7418'},
+    {'file': CELLS_DIR / 'measure_adapter_kv.py',
+     'heading': '## Cell B - Gate 1 - measure the LoRA deployment cost',
+     'notebook': None, 'cell_id': None},
 ]
 
 # The one cell that is not hand-written: it is Cell F's checker, verbatim, plus
@@ -255,11 +282,18 @@ def build(check_only: bool) -> list[str]:
         if not ok:
             problems.append(message)
 
-    raw = NOTEBOOK.read_bytes()
-    nb = json.loads(raw.decode('utf-8'))
-    note(nb_dumps(nb) == raw, f'{NOTEBOOK.name} round-trips byte for byte')
-    note(nb['nbformat'] == 4 and nb['nbformat_minor'] == 5, f"nbformat {nb['nbformat']}.{nb['nbformat_minor']}")
-    by_id = {c.get('id'): c for c in nb['cells']}
+    # One load per notebook; every write happens at the end, so a failure
+    # halfway through leaves nothing half-written.
+    books: dict[Path, dict] = {}
+    by_id: dict[Path, dict] = {}
+    for path in NOTEBOOKS:
+        raw = path.read_bytes()
+        nb = json.loads(raw.decode('utf-8'))
+        note(nb_dumps(nb) == raw, f'{path.name} round-trips byte for byte')
+        note(nb['nbformat'] == 4 and nb['nbformat_minor'] == 5,
+             f"{path.name}: nbformat {nb['nbformat']}.{nb['nbformat_minor']}")
+        books[path] = nb
+        by_id[path] = {c.get('id'): c for c in nb['cells']}
     doc = read(PASTE_DOC)
     note(doc.count('\r\n') == doc.count('\n') and '\r' not in doc.replace('\r\n', ''), 'paste doc is all-CRLF')
 
@@ -299,54 +333,73 @@ def build(check_only: bool) -> list[str]:
                 note(fence_body(doc, cell['heading'])[0] == want,
                      f'{name}: paste doc rewritten and re-checked')
 
+        book = cell['notebook']
         if cell['cell_id'] is None:
-            note(cell['cell_id'] is None, f'{name} is paste-doc only (no notebook cell)')
+            note(book is None, f'{name} is paste-doc only (no notebook cell)')
             continue
+        nb = books[book]
+        cells_by_id = by_id[book]
         # The notebook stores one element per line, newline included, plus a
         # trailing empty element. A '\n'.join() here silently eats the last byte.
         lines = want.replace('\r\n', '\n').splitlines(keepends=True)
         if want.endswith('\n'):
             lines.append('')
-        nbcell = by_id.get(cell['cell_id'])
+        nbcell = cells_by_id.get(cell['cell_id'])
         if nbcell is None:
             if check_only:
-                note(False, f'{name}: no notebook cell {cell["cell_id"]!r} - run --write')
+                note(False, f'{name}: no {book.name} cell {cell["cell_id"]!r} - run --write')
                 continue
             # Same key order as the cells already in the file, so the notebook
             # keeps reading as one hand-written document.
             nbcell = {'cell_type': 'code', 'execution_count': None,
                       'id': cell['cell_id'], 'metadata': {}, 'outputs': [],
                       'source': lines}
-            nb['cells'].append(nbcell)
-            by_id[cell['cell_id']] = nbcell
-            note(True, f'{name}: added notebook cell {cell["cell_id"]} ({len(lines)} lines)')
+            # A new cell goes where its session needs it, not at the end: Cell
+            # P only makes sense right after Cell F, the run whose failure it
+            # probes, and the cells below it run after the probe's answer.
+            at = len(nb['cells'])
+            after = cell.get('after')
+            if after is not None:
+                for i, existing in enumerate(nb['cells']):
+                    if existing.get('id') == after:
+                        at = i + 1
+                        break
+            nb['cells'].insert(at, nbcell)
+            cells_by_id[cell['cell_id']] = nbcell
+            note(True, f'{name}: added {book.name} cell {cell["cell_id"]} at {at}'
+                      f' ({len(lines)} lines)')
             continue
         if nbcell['source'] == lines:
-            note(True, f'{name} == notebook cell {cell["cell_id"]} ({len(lines)} lines)')
+            note(True, f'{name} == {book.name} cell {cell["cell_id"]} ({len(lines)} lines)')
         else:
-            note(False, f'{name} != notebook cell {cell["cell_id"]}'
+            note(False, f'{name} != {book.name} cell {cell["cell_id"]}'
                         f' ({len(nbcell["source"])} stored vs {len(lines)} lines)')
             if not check_only:
-                # prove the line convention on the OLD content before mutating
+                # prove the line convention on the OLD content before mutating:
+                # every element but the last is one full line, newline included.
+                # The last element is '' (what --write writes), the final line
+                # with its newline (how the Kaggle editor saves a cell), or the
+                # final line without one (a source file before it was normalised).
                 old = nbcell['source']
-                assert old[-1] == '' and all(l.endswith('\n') for l in old[:-1]), \
+                assert old and all(l.endswith('\n') for l in old[:-1]), \
                     f'{cell["cell_id"]}: unexpected source convention - refusing to write'
                 nbcell['source'] = lines
 
     if not check_only:
-        write(NOTEBOOK, nb_dumps(nb).decode('utf-8'))
-        note(nb_dumps(json.loads(NOTEBOOK.read_bytes().decode('utf-8'))) == NOTEBOOK.read_bytes(),
-             f'{NOTEBOOK.name} rewritten and still round-trips')
+        for path, nb in books.items():
+            write(path, nb_dumps(nb).decode('utf-8'))
+            note(nb_dumps(json.loads(path.read_bytes().decode('utf-8'))) == path.read_bytes(),
+                 f'{path.name} rewritten and still round-trips')
 
     note(fences == len(CELLS), f'{fences} of {len(CELLS)} cell blocks are in the paste doc')
-    # The notebook's cell order is part of the doc too: a cell added by --write
-    # lands at the end, then a hand-move drifts the running order and nobody
-    # notices until a session runs the cells top to bottom.
+    # The training notebook's cell order is part of the doc too: a cell added by
+    # --write lands where 'after' says, then a hand-move drifts the running order
+    # and nobody notices until a session runs the cells top to bottom.
     want_order = ['lora-sft-md', 'lora-sft-prelude', 'lora-sft-cell-d',
-                  'lora-sft-cell-f', 'lora-sft-cell-q']
-    got_order = list(by_id)  # dict retains insertion order
+                  'lora-sft-cell-f', 'lora-sft-cell-p', 'lora-sft-cell-q']
+    got_order = [c.get('id') for c in books[TRAINING]['cells']]
     note(got_order == want_order,
-         f'notebook cell order == {want_order}'
+         f'{TRAINING.name} cell order == {want_order}'
          + ('' if got_order == want_order else f' (got {got_order})'))
     return problems
 
@@ -354,7 +407,7 @@ def build(check_only: bool) -> list[str]:
 def main() -> None:
     check_only = '--write' not in sys.argv
     print(f'== sync_cells: {"checking" if check_only else "writing"} '
-          f'{len(CELLS)} cells across {PASTE_DOC.name} and {NOTEBOOK.name} ==')
+          f'{len(CELLS)} cells across {PASTE_DOC.name} and {len(NOTEBOOKS)} notebooks ==')
     problems = build(check_only)
     if check_only:
         print(f'== {"all in sync" if not problems else str(len(problems)) + " PROBLEM(S)"} ==')
