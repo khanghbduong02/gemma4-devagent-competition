@@ -1166,6 +1166,7 @@ else:
 # command Cell F runs). It also resolves peft/bitsandbytes/accelerate, so the
 # script's `--backend torch` path (the only one pinned down for DDP here) gets
 # what it needs from the same install.
+import hashlib
 import os
 import shutil
 import subprocess
@@ -1208,7 +1209,7 @@ if not source.exists():
     if not hits:
         sys.exit('ERROR: train_lora_sft.py not found under /kaggle/input.\n'
                  '  Fix (the most likely cause): the attached SFT dataset is an\n'
-                 '  OLD version - this cell needs gemma4-devagent-sft-data v2 or\n'
+                 '  OLD version - this cell needs gemma4-devagent-sft-data v11 or\n'
                  '  newer, which bundles training/train_lora_sft.py alongside the\n'
                  '  data. Verify with: kaggle datasets files '
                  'bokhangnghunh/gemma4-devagent-sft-data.\n'
@@ -1220,6 +1221,10 @@ if target_root.exists():
     shutil.rmtree(target_root)
 shutil.copytree(source.parent, target_root)
 print(f'  copied {source.parent} -> {target_root}')
+raw = (target_root / 'train_lora_sft.py').read_bytes()
+print(f"  trainer script: {len(raw)} B sha256 {hashlib.sha256(raw).hexdigest()[:12]} "
+      "(compare with the revision line the workers print; a mismatch means "
+      "the attached dataset is older than the imported notebook)")
 
 print(f'\n[3/4] launch {NUM_GPUS} DDP workers')
 started = time.time()
@@ -1496,6 +1501,12 @@ LADDER = [8192, 4096, 2048, 1024, 512]
 # Logits rows per cross-entropy chunk: 256 x 262144 in float is ~268 MiB
 # transient, freed per chunk, so the loss peak stays flat in sequence length.
 LOSS_CHUNK = 256
+
+# Bumped on every behavior change and printed at startup: the Kaggle log is
+# the only window into which script revision a session actually ran (dataset
+# attachments pin a version, so a re-run can silently execute stale code -
+# exactly what happened when a v9 session re-ran after v10 was published).
+SCRIPT_REVISION = 'v11-chunked-ce'
 RANK = 16                                   # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2458,6 +2469,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print('  packages:  ', f'offline wheelhouse at {WHEELHOUSE}' if WHEELHOUSE
           else 'PyPI (needs Internet ON)')
     print('  backend:   ', BACKEND, '-> then '.join(BACKEND_ORDER[BACKEND]))
+    print('  cell revision:', SCRIPT_REVISION, '(must match the trainer log line)')
     if LOCAL_MODEL is None or WHEELHOUSE is None:
         print('    note: an L4 session (the only bf16 accelerator here) runs with Internet OFF,\n'
               '          so anything not staged above will fail. See the setup notes at the top.')

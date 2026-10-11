@@ -132,6 +132,12 @@ LADDER = [8192, 4096, 2048, 1024, 512]
 # transient, freed per chunk, so the loss peak stays flat in sequence length.
 LOSS_CHUNK = 256
 
+# Bumped on every behavior change and printed at startup: the Kaggle log is
+# the only window into which script revision a session actually ran (dataset
+# attachments pin a version, so a re-run can silently execute stale code -
+# exactly what happened when a v9 session re-ran after v10 was published).
+SCRIPT_REVISION = "v11-chunked-ce"
+
 # Projections present in Gemma-family decoder layers; all are inside the
 # served base, so an adapter on these names loads at inference.
 TARGET_MODULES = [
@@ -784,6 +790,7 @@ def main() -> None:
     if model_path:
         report_base_dir(model_path)
 
+    print(f"trainer script revision: {SCRIPT_REVISION}")
     order = {"auto": ("unsloth", "torch"), "unsloth": ("unsloth",), "torch": ("torch",)}[args.backend]
     # Imported here so --help and py_compile work without torch/unsloth. Unsloth
     # has to come first or it applies only part of its patches, so import it

@@ -37,6 +37,7 @@
 # command Cell F runs). It also resolves peft/bitsandbytes/accelerate, so the
 # script's `--backend torch` path (the only one pinned down for DDP here) gets
 # what it needs from the same install.
+import hashlib
 import os
 import shutil
 import subprocess
@@ -79,7 +80,7 @@ if not source.exists():
     if not hits:
         sys.exit('ERROR: train_lora_sft.py not found under /kaggle/input.\n'
                  '  Fix (the most likely cause): the attached SFT dataset is an\n'
-                 '  OLD version - this cell needs gemma4-devagent-sft-data v2 or\n'
+                 '  OLD version - this cell needs gemma4-devagent-sft-data v11 or\n'
                  '  newer, which bundles training/train_lora_sft.py alongside the\n'
                  '  data. Verify with: kaggle datasets files '
                  'bokhangnghunh/gemma4-devagent-sft-data.\n'
@@ -91,6 +92,10 @@ if target_root.exists():
     shutil.rmtree(target_root)
 shutil.copytree(source.parent, target_root)
 print(f'  copied {source.parent} -> {target_root}')
+raw = (target_root / 'train_lora_sft.py').read_bytes()
+print(f"  trainer script: {len(raw)} B sha256 {hashlib.sha256(raw).hexdigest()[:12]} "
+      "(compare with the revision line the workers print; a mismatch means "
+      "the attached dataset is older than the imported notebook)")
 
 print(f'\n[3/4] launch {NUM_GPUS} DDP workers')
 started = time.time()

@@ -204,6 +204,21 @@ def main() -> None:
         checks.append((f"{label}: Trainer built chunked",
                        any(len(node.args) == 1 and isinstance(node.args[0], ast.Name)
                            and node.args[0].id == "Trainer" for node in calls)))
+    # The revision marker is the only window into which script a Kaggle
+    # session ran (dataset attachments pin a version; a v9 session re-ran
+    # after v10 was published and burned GPU hours on stale code). It must
+    # exist in both copies, agree, and be printed at startup.
+    revs = []
+    for label, module, path in (
+        ("script", script, ROOT / "training" / "train_lora_sft.py"),
+        ("cell", cell, ROOT / "notebooks" / "cells" / "train_lora_sft.py"),
+    ):
+        rev = getattr(module, "SCRIPT_REVISION", "")
+        revs.append(rev)
+        checks.append((f"{label}: revision marker printed at startup",
+                       bool(rev) and "SCRIPT_REVISION" in path.read_text(encoding="utf-8")))
+    checks.append(("revision agrees across script and cell", len(set(revs)) == 1))
+
     # The stock-loss call must be gone from the probe path: model(**batch)
     # WITH labels is what materialized full fp32 logits inside the forward.
     for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
