@@ -64,11 +64,12 @@ allows; the count tells you whether it mattered.
 
 Two loaders, one script
 -----------------------
-`--backend auto` (the default) tries Unsloth and then checks it with a single
-real training forward *before* Trainer is built - in training mode, with
-gradients, bf16 autocast and the `mm_token_type_ids` Unsloth's Trainer patch
-injects, on one real batch. If that forward fails, the model is released and the
-same 4-bit weights are reloaded with plain transformers + peft + bitsandbytes, so
+`--backend auto` (the default) tries Unsloth and then checks it with a real
+training forward AND backward *before* Trainer is built - in training mode,
+with bf16 autocast and the `mm_token_type_ids` Unsloth's Trainer patch injects.
+The preflight tries rung lengths 8192 down to 512, rebuilding rows at each exact
+length, and DDP ranks agree before proceeding. If Unsloth fails, the model is
+released and the same 4-bit weights are reloaded with plain transformers + peft + bitsandbytes, so
 the run trains either way. Unsloth 2026.10.1 with transformers 5.16.1 fails that
 check with `ValueError: too many values to unpack (expected 4)` from
 `repeat_kv()` in transformers/integrations/sdpa_attention.py: the Gemma 4
@@ -563,68 +564,93 @@ def release_gpus() -> None:
         print('free per GPU now:', ' '.join(f'{f:.1f} GiB' for f in free))
 
 
-def preflight(backend: str, model, batch: dict):
-    """One real training forward, before Trainer exists. None means healthy.
+def init_distributed() -> None:
+    """Initialize torchrun's NCCL group before probes so ranks share each rung decision."""
+    import torch
+    import torch.distributed as dist
 
-    It must run in training mode: gradient checkpointing only engages then, and
-    the checkpointed path is exactly where the Unsloth breakage lives.
-    """
+    local_rank = os.environ.get("LOCAL_RANK")
+    if local_rank is not None:
+        torch.cuda.set_device(int(local_rank))
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size > 1 and not dist.is_initialized():
+        dist.init_process_group(backend="nccl", init_method="env://")
+
+
+def agree_on_success(problem: str | None) -> str | None:
+    """Return failure on every DDP rank if any peer failed the current stage."""
+    import torch
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_initialized() or dist.get_world_size() <= 1:
+        return problem
+    status = torch.tensor([int(problem is None)], dtype=torch.int32,
+                          device=torch.device("cuda", torch.cuda.current_device()))
+    dist.all_reduce(status, op=dist.ReduceOp.MIN)
+    if not int(status.item()) and problem is None:
+        return "another DDP rank failed this stage"
+    return problem
+
+
+def preflight(backend: str, model, batch: dict | None):
+    """Run one real forward+backward, then make every rank agree on the result."""
     import gc
 
     import torch
 
-    device = getattr(model, "device", None) or torch.device("cuda:0")
-    batch = {k: v.to(device) for k, v in batch.items()}
-    if backend == "unsloth":
-        # Unsloth's Trainer patch injects this for multimodal Gemma 4, so leaving
-        # it out could pass here and still die on the first real step.
-        batch["mm_token_type_ids"] = torch.zeros_like(batch["input_ids"])
-    model.train()
+    problem = None
     try:
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            outputs = model(**batch)
-        loss = getattr(outputs, "loss", None)
-        if loss is None:
-            return "the forward returned no loss, so labels were not honoured"
-        # detach: in training mode the loss carries a grad, and float() on it
-        # warns ("Converting a tensor with requires_grad=True to a scalar").
-        value = float(loss.detach())
-        if value != value or value in (float("inf"), float("-inf")):
-            return f"the first-batch loss is {value}, so this backend cannot train"
-        print(f"pre-flight ({backend}): one real batch, loss {value:.4f}")
-        del outputs
-        return None
-    except Exception as exc:  # noqa: BLE001 - the text is the payload
-        return f"{type(exc).__name__}: {exc}"
+        if batch is not None:
+            device = getattr(model, "device", None) or torch.device("cuda:0")
+            batch = {k: v.to(device) for k, v in batch.items()}
+            if backend == "unsloth":
+                batch["mm_token_type_ids"] = torch.zeros_like(batch["input_ids"])
+            model.train()
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                outputs = model(**batch)
+            loss = getattr(outputs, "loss", None)
+            if loss is None:
+                raise RuntimeError("the forward returned no loss")
+            value = float(loss.detach())
+            if not torch.isfinite(loss.detach()):
+                raise RuntimeError(f"the first-batch loss is {value}")
+            loss.backward()
+            torch.cuda.synchronize()
+            if not any(p.grad is not None for p in model.parameters() if p.requires_grad):
+                raise RuntimeError("backward produced no trainable gradients")
+            print(f"pre-flight ({backend}): forward+backward loss {value:.4f}")
+    except Exception as exc:  # OOM and model-specific failures both reject this rung
+        problem = f"{type(exc).__name__}: {exc}"
     finally:
-        model.train()
+        if model is not None:
+            model.zero_grad(set_to_none=True)
+        if "outputs" in locals():
+            del outputs
+        if "loss" in locals():
+            del loss
         gc.collect()
         torch.cuda.empty_cache()
+    return agree_on_success(problem)
 
 
-def descending_batches(rows: list[dict], pad_token_id: int,
-                       ladder: list[int]) -> tuple[dict | None, list[dict]]:
-    """Give preflight a batch whose input_ids length never exceeds each rung.
+def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
+               max_len: int) -> tuple[list[dict], list[str], int]:
+    """Build the rows at this exact rung; probe and Trainer use the same data."""
+    rows, skipped, truncated = [], [], 0
+    for example in examples:
+        try:
+            row = build_sequence(example, tokenizer, tools, max_len)
+            truncated += bool(row.pop("prompt_truncated", False))
+            rows.append(row)
+        except ValueError as exc:
+            skipped.append(str(exc))
+    return rows, skipped, truncated
 
-    build_sequence left-truncates the PROMPT to the rung, so changing the rung
-    changes what is tested -- for the OOM probe that is the point: the rung
-    under test IS the promised training length. Returns (first batch, the rows
-    that were left out at the smallest rung); the Trainer later gets whatever
-    fits the winning rung.
-    """
-    info = []
-    for rung in ladder:
-        info.append([r for r in rows if len(r["input_ids"]) <= rung])
-    first = None
-    for rung, subset in zip(ladder, info):
-        if not subset:
-            continue
-        longest = max(subset, key=lambda r: len(r["input_ids"]))
-        batch = make_collator(pad_token_id)([longest])
-        if first is None:
-            first = batch
-    longest_overall = max(rows, key=lambda r: len(r["input_ids"]))
-    return first or make_collator(pad_token_id)([longest_overall]), info
+
+def preflight_batch(rows: list[dict], pad_token_id: int) -> dict:
+    """Use the longest actual row so the tested forward has exactly rung length."""
+    longest = max(rows, key=lambda row: len(row["input_ids"]))
+    return make_collator(pad_token_id)([longest])
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +687,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--smoke", action="store_true", help="1 example, 1 short step (still needs a GPU)")
     ap.add_argument("--backend", choices=("auto", "unsloth", "torch"), default="auto",
-                    help="auto tries unsloth, verifies it with one real forward, else falls back "
+                    help="auto tries unsloth, verifies forward+backward at descending sequence lengths, else falls back "
                          "to transformers + peft + bitsandbytes")
     args = ap.parse_args()
 
@@ -670,10 +696,7 @@ def main() -> None:
         # path. This just makes the run a single short step on that GPU.
         args.limit = 1
         args.epochs = 1.0
-        # ... and the ladder starts at this one-rung length, so the whole
-        # probe goes through the same code as a real run.
-        global LADDER
-        LADDER = [1024]
+        args.max_seq_len = 1024  # the default ladder then probes 1024 and 512
 
     model_path = Path(args.model) if args.model else find_local_model()
     print(f"base: {model_path or DEFAULT_MODEL}")
@@ -688,6 +711,7 @@ def main() -> None:
         import unsloth  # noqa: F401
     from transformers import Trainer, TrainingArguments
 
+    init_distributed()
     examples = load_examples(args.data, args.limit)
     if not examples:
         sys.exit(f"no examples in {args.data}")
@@ -697,49 +721,52 @@ def main() -> None:
     rows = None
     for attempt, candidate in enumerate(order, start=1):
         print(f"---- loader {attempt}/{len(order)}: {candidate}")
+        load_problem = None
         try:
             if candidate == "unsloth":
                 model, tokenizer = load_unsloth_model(
                     str(model_path) if model_path else DEFAULT_MODEL, args.max_seq_len, args.rank)
             else:
                 model, tokenizer = load_torch_model(model_path, DEFAULT_MODEL, args.rank)
-        except Exception as exc:  # noqa: BLE001 - the other loader may still work
-            print(f"  could not load: {type(exc).__name__}: {exc}")
+        except Exception as exc:  # noqa: BLE001 - synchronize the failure before trying another loader
+            load_problem = f"{type(exc).__name__}: {exc}"
+            print(f"  could not load: {load_problem}")
+            model = tokenizer = None
             release_gpus()
+        load_problem = agree_on_success(load_problem)
+        if load_problem:
+            if model is not None:
+                model = tokenizer = None
+                release_gpus()
             continue
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
         model.config.use_cache = False  # required for gradient checkpointing training
 
-        rows, skipped, truncated = [], [], 0
-        for example in examples:
-            try:
-                row = build_sequence(example, tokenizer, tools, LADDER[0])
-                truncated += bool(row.pop("prompt_truncated", False))
-                rows.append(row)
-            except ValueError as exc:
-                skipped.append(str(exc))
-        print(f"sequences: {len(rows)} built, {len(skipped)} skipped, "
-              f"{truncated} prompt-left-truncated to fit max_seq_len={LADDER[0]}")
-        for reason in skipped:
-            print(f"  SKIP {reason}")
-        if not rows:
-            print("  no trainable sequences with this tokenizer")
-            continue
-
-        # Memory ladder: with this vocab size stock transformers materializes
-        # full fp32 logits for the loss (source: loss_utils.py, no chunking),
-        # ~20 GiB at seq 8192. Try the longest first; each OOM rung aborts
-        # inside the loss allocation (seconds), then the next rung is built to
-        # fit that length. The winning rung must fit on EVERY rank's GPU -
-        # DDP aborts the step if one member OOMs, so the rung must fit on
-        # EVERY rank; identical data + identical hardware means all ranks
-        # descend together to the first common fit.
-        batches_by_rung, _ = descending_batches(rows, tokenizer.pad_token_id, LADDER)
+        ladder = [rung for rung in LADDER if rung < args.max_seq_len]
+        ladder.insert(0, args.max_seq_len)
         chosen_rung = None
-        problem = None
-        for rung, batch in zip(LADDER, batches_by_rung):
-            if batch is None:
+        for rung in ladder:
+            build_problem = None
+            try:
+                rows, skipped, truncated = build_rows(examples, tokenizer, tools, rung)
+            except Exception as exc:
+                build_problem = f"{type(exc).__name__}: {exc}"
+                rows, skipped, truncated = [], [], 0
+            if build_problem is None and rows:
+                try:
+                    batch = preflight_batch(rows, tokenizer.pad_token_id)
+                except Exception as exc:
+                    build_problem = f"{type(exc).__name__}: {exc}"
+                    batch = None
+            else:
+                batch = None
+            build_problem = agree_on_success(
+                build_problem or (None if batch is not None else "no rows/batch at this rung"))
+            print(f"sequences at {rung}: {len(rows)} built, {len(skipped)} skipped, "
+                  f"{truncated} prompt-left-truncated")
+            if build_problem:
+                print(f"  cannot probe rung {rung}: {build_problem}")
                 continue
             problem = preflight(candidate, model, batch)
             if problem is None:
@@ -747,30 +774,16 @@ def main() -> None:
                 break
             print(f"  pre-flight FAILED at seq {rung}: {problem}")
         if chosen_rung is None:
-            print("  no rung in the ladder passed the real forward; dropping this loader")
-            print(f"    last failure: {problem}")
+            print("  no rung in the ladder passed forward+backward; dropping this loader")
             model = tokenizer = None
             release_gpus()
             continue
-        # Train on exactly the length the preflight proved fits: shorter rungs
-        # need rows rebuilt (left-truncation and the loss mask move), so re-derive
-        # every row through build_sequence at the winning rung.
-        if chosen_rung < LADDER[0]:
-            rows = []
-            for example in examples:
-                try:
-                    row = build_sequence(example, tokenizer, tools, chosen_rung)
-                    row.pop("prompt_truncated", None)
-                    rows.append(row)
-                except ValueError:
-                    pass
-            print(f"  rebuilt {len(rows)} sequences at the winning rung seq={chosen_rung}")
-        print(f"  pre-flight PASSED at seq {chosen_rung} (rank {os.environ.get('LOCAL_RANK', '0')}); "
-              f"training {len(rows)} sequences")
+        args.max_seq_len = chosen_rung
+        print(f"  pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences")
         backend_used = candidate
         break
     else:
-        sys.exit("no loader completed one training forward; see the module docstring")
+        sys.exit("no loader completed a training forward+backward at any rung; see the module docstring")
 
     out_dir = args.out_dir / backend_used
     out_dir.mkdir(parents=True, exist_ok=True)
