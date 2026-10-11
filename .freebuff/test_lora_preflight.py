@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import sys
+import tempfile
 import types
 from pathlib import Path
 from unittest.mock import patch
@@ -773,6 +775,95 @@ def main() -> None:
     # is the only place it can be caught.
     checks.extend(numeric_loss_checks(script))
     checks.extend(numeric_loss_checks(cell))
+
+    # A checkpoint from an earlier recipe must never reach Trainer.train(). The
+    # 2026-10-11 Cell F run resumed checkpoint-13 -- the pre-diet rank-16,
+    # 7-projection adapter a previous session left in /kaggle/working -- into
+    # the rank-8 q/v model, and died inside peft's load_state_dict with ~400
+    # "size mismatch for ... lora_A.default.weight" lines, after the ladder had
+    # already spent its probes and a full model load.
+    other_recipe = {
+        "r": 16,
+        "lora_alpha": 32,
+        "target_modules": sorted(["q_proj", "k_proj", "v_proj", "o_proj",
+                                  "gate_proj", "up_proj", "down_proj"]),
+    }
+    for label, module in (("script", script), ("cell", cell)):
+        rank = getattr(module, "RANK", 8)   # the script's equivalent is arg --rank, default 8
+        recipe = module.lora_recipe(rank)
+        checks.append((f"{label}: the recipe is what peft records for this run",
+                       recipe == {"r": rank, "lora_alpha": rank * 2,
+                                  "target_modules": ["q_proj", "v_proj"]}))
+        def stamp(checkpoint: Path, config: dict) -> None:
+            checkpoint.mkdir()
+            (checkpoint / "adapter_config.json").write_text(json.dumps(config), encoding="utf-8")
+
+        mine = {"r": rank, "lora_alpha": rank * 2,
+                "target_modules": sorted(module.TARGET_MODULES)}
+
+        # The session that died: the NEWEST checkpoint is from another recipe.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stale = root / "checkpoint-40"
+            stamp(stale, other_recipe)
+            better = root / "checkpoint-27"
+            stamp(better, mine)
+            picked, refused = module.resumable_checkpoint(root, recipe)
+            checks.append((f"{label}: a checkpoint from another recipe is refused",
+                           Path(picked or "") == better and len(refused) == 1
+                           and "r=16" in refused[0]))
+            checks.append((f"{label}: the refused checkpoint is moved, not deleted",
+                           not stale.exists()
+                           and (root / "stale_checkpoints" / "checkpoint-40"
+                                / "adapter_config.json").exists()))
+            again, nothing_refused = module.resumable_checkpoint(root, recipe)
+            checks.append((f"{label}: the newest usable checkpoint is the resume point",
+                           Path(again or "") == better and nothing_refused == []))
+
+        # A usable checkpoint older than a stale one: pick it and touch nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            newest = root / "checkpoint-40"
+            stamp(newest, mine)
+            older_stale = root / "checkpoint-13"
+            stamp(older_stale, other_recipe)
+            picked, refused = module.resumable_checkpoint(root, recipe)
+            checks.append((f"{label}: a stale checkpoint below the winner is left alone",
+                           Path(picked or "") == newest and refused == []
+                           and older_stale.exists()))
+
+        # Nothing usable: no config at all, a different alpha, an unparsable one.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "checkpoint-5").mkdir()          # no adapter_config.json at all
+            nine = root / "checkpoint-9"
+            stamp(nine, {"r": rank, "lora_alpha": rank * 4,
+                         "target_modules": sorted(module.TARGET_MODULES)})
+            reason = module.lora_config_mismatch(nine, recipe)
+            broken = root / "checkpoint-11"
+            broken.mkdir()
+            (broken / "adapter_config.json").write_text("not json", encoding="utf-8")
+            checks.append((f"{label}: a missing or unreadable config is refused, not raised",
+                           module.lora_config_mismatch(root / "checkpoint-99", recipe) is not None
+                           and module.lora_config_mismatch(broken, recipe) is not None))
+            picked, refused = module.resumable_checkpoint(root, recipe)
+            checks.append((f"{label}: another alpha is refused too",
+                           picked is None and len(refused) == 3
+                           and any("lora_alpha" in line for line in refused)
+                           and "lora_alpha" in (reason or "")))
+    # ...and both copies must actually route the resume through it, with the
+    # recipe printed so the log states which adapter a session trains.
+    for label, path, call, alpha in (
+        ("script", ROOT / "training" / "train_lora_sft.py",
+         "resumable_checkpoint(out_dir, recipe)", "lora_alpha=rank * 2"),
+        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py",
+         "resumable_checkpoint(checkpoint_dir, lora_recipe(RANK))", "lora_alpha=RANK * 2"),
+    ):
+        src = path.read_text(encoding="utf-8")
+        checks.append((f"{label}: the resume goes through the recipe check",
+                       call in src and "checkpoint = newest_checkpoint(" not in src))
+        checks.append((f"{label}: the recipe is printed and matches the loader",
+                       "lora recipe" in src and alpha in src))
 
     failures = []
     for name, passed in checks:

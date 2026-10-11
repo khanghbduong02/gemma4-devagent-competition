@@ -841,3 +841,63 @@ quality is structural, not prompt tuning.**
 
 Not touched: `submission/` content, HOLDOUT, the SFT export. Iteration 10 is
 otherwise unchanged from the prep entry above.
+
+## Training-side fix (v20): a checkpoint from another recipe can no longer take the run down
+
+The v19 Cell F session on Kaggle (log 2026-10-11) ran the right code - `cell
+revision: v19-same-loss-path` matches the trainer's own line - and the ladder
+worked: the unsloth loader dropped out with the documented `repeat_kv()` shape
+error, the torch loader walked 512 -> 8192 and PASSED at 8192 with a 12.32 GiB
+peak, and only 21 of the 102 prompts needed left-truncation there (the sharded
+single-process path has per-card room the DDP path does not: Cell D's guard caps
+at 1792, where all 102 prompts are cut).
+
+Then it died at `[5/6]`, inside `Trainer.train()`, before a single optimizer
+step, with ~400 lines of
+
+    size mismatch for base_model.model.model.language_model.layers.N.self_attn.q_proj
+    .lora_A.default.weight: copying a param with shape torch.Size([16, 5376]) from
+    checkpoint, the shape in current model is torch.Size([8, 5376])
+
+**The cause is a stale checkpoint, not the trainer.** `/kaggle/working` survives
+a session, `newest_checkpoint()` took whatever was newest under
+`lora_out/torch/`, and `checkpoint-13` there is from the pre-diet **rank-16,
+7-projection** recipe (commit `63172d7` moved the adapter to rank-8 q/v). peft's
+`set_peft_model_state_dict` then rejected every adapter tensor. The cost was
+purely ordering: the ladder, the model load and both loss-path probes had all
+succeeded before it raised.
+
+**The fix (v20, `SCRIPT_REVISION = 'v20-recipe-check'`)** is in both copies:
+
+- `lora_recipe(rank)` spells what peft records in `adapter_config.json`
+  (`r`, `lora_alpha`, `target_modules`), and `lora_config_mismatch()` reads the
+  checkpoint's own config and returns the sentence explaining the refusal.
+- `resumable_checkpoint()` returns the newest checkpoint this run can actually
+  load and **moves** the ones it cannot to `<out-dir>/stale_checkpoints/` - not
+  deleted, because that directory is usually the only copy of a trained
+  adapter, and not left in place because Trainer's `save_total_limit` rotation
+  globs `checkpoint-*` in the same directory. A stale checkpoint *below* a
+  usable one is left alone entirely.
+- Cell F resumes through it, prints the recipe it trains next to
+  `trainable parameters`, and prints `NOT resuming a checkpoint from another
+  recipe -- checkpoint-13: r=16 there, 8 here; moved to ...` when it fires.
+
+**Verified offline** (no torch/GPU on this machine): `notebooks/sync_cells.py
+--write` then a plain pass (5/5, notebook round-trips byte for byte),
+`py_compile` on both copies, `.freebuff/test_lora_preflight.py` **112/112** (18
+new checks: the refused/kept/resumed cases above, plus the AST/text check that
+the resume goes through the recipe check instead of the raw
+`newest_checkpoint()` and that the printed recipe matches the loader's
+`lora_alpha`), `.freebuff/test_truncation.py` 8/8,
+`.freebuff/test_declared_model_fallback.py`, `.freebuff/test_cell_r.py real`
+(REAL, 820 tensors). The rank-16/rank-8 shapes are the log's own numbers, so
+the mismatch class is pinned by a test that would have failed before this
+commit.
+
+Not touched: the ladder, the guard, the loss path, the submission bundle. One
+thing this session did NOT fix: `memory_allocated()`/`max_memory_allocated()`
+answer for the current device only, so on the sharded path every rung's peak is
+cuda:0's and the guard never looks at the card that holds the head. The probe is
+a real forward+backward and would have OOMed there, so the risk is a rung
+refused or accepted on the wrong card's numbers - worth measuring per device
+next.

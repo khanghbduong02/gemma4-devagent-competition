@@ -1318,9 +1318,12 @@ print('  -> run Cell Q on this folder next (verdict wanted: REAL)')
 # it into the submission layout.
 #
 # Run this in a GPU session (Accelerator: nvidiaL4 for this competition). It
-# loads the 4-bit Gemma 4 31B from the attached dataset, trains a rank-16 LoRA
+# loads the 4-bit Gemma 4 31B from the attached dataset, trains a rank-8 q/v LoRA
 # of sft_train.jsonl, checkpoints to /kaggle/working so a later session can
-# resume, and copies the finished adapter into
+# resume - but ONLY from a checkpoint this same recipe wrote (see
+# resumable_checkpoint: a leftover checkpoint from an earlier recipe used to
+# take the run down inside peft's load_state_dict, after the ladder had already
+# spent its probes) - and copies the finished adapter into
 # <submission>/adapters/main_lora/ with the `adapter:` line enabled.
 #
 # RUN THIS IN ITS OWN SESSION, NOT THE SCORED ONE. `pip install unsloth` can
@@ -1552,7 +1555,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v19-same-loss-path'
+SCRIPT_REVISION = 'v20-recipe-check'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2426,6 +2429,71 @@ def newest_checkpoint(out_dir: Path) -> str | None:
     return best
 
 
+def lora_recipe(rank: int) -> dict:
+    """The adapter this run trains, as peft records it in adapter_config.json."""
+    return {'r': rank, 'lora_alpha': rank * 2, 'target_modules': sorted(TARGET_MODULES)}
+
+
+def lora_config_mismatch(checkpoint, recipe: dict) -> str | None:
+    """Why this checkpoint cannot be resumed into this run, or None when it can.
+
+    /kaggle/working survives a restart, so a checkpoint an earlier revision left
+    in OUT_DIR is whatever newest_checkpoint() finds - and the 2026-10-11 run
+    died exactly there, inside peft's load_state_dict, with ~400 lines of
+    "size mismatch for ... lora_A.default.weight", AFTER the ladder had spent its
+    probes and a model load. It had resumed checkpoint-13, which holds the
+    pre-diet rank-16, 7-projection adapter, into the rank-8 q/v model. peft
+    writes its own config next to every checkpoint, so the verdict is readable
+    before Trainer is constructed instead of after it dies.
+
+    Only the shape-defining keys are compared. r and target_modules decide which
+    tensors have to match; lora_alpha decides the scale they were trained with,
+    and silently resuming across a changed alpha would keep the optimizer state
+    that belongs to the other one.
+    """
+    try:
+        saved = json.loads((Path(checkpoint) / 'adapter_config.json')
+                           .read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        return f'{type(exc).__name__} reading adapter_config.json'
+    for key, want in recipe.items():
+        got = saved.get(key)
+        if key == 'target_modules' and got is not None:
+            got = sorted(got)
+        if got != want:
+            return f'{key}={got!r} there, {want!r} here'
+    return None
+
+
+def resumable_checkpoint(out_dir: Path, recipe: dict) -> tuple:
+    """The newest checkpoint this run can load, plus the ones it cannot.
+
+    The incompatible ones are MOVED into <out_dir>/stale_checkpoints/ rather
+    than deleted: they are a trained adapter from an earlier recipe and this
+    directory is often the only copy. Leaving them in place would also keep
+    newest_checkpoint() - and Trainer's own save_total_limit rotation, which
+    globs `checkpoint-*` in the same directory - reporting a checkpoint that no
+    run can use.
+    """
+    refused: list[str] = []
+    while True:
+        candidate = newest_checkpoint(out_dir)
+        if candidate is None:
+            return None, refused
+        reason = lora_config_mismatch(candidate, recipe)
+        if reason is None:
+            return candidate, refused
+        stale = out_dir / 'stale_checkpoints'
+        stale.mkdir(parents=True, exist_ok=True)
+        moved = stale / Path(candidate).name
+        counter = 2
+        while moved.exists():
+            moved = stale / f'{Path(candidate).name}-{counter}'
+            counter += 1
+        Path(candidate).rename(moved)
+        refused.append(f'{Path(candidate).name}: {reason}; moved to {moved}')
+
+
 # ---------------------------------------------------------------------------
 # model backends
 # ---------------------------------------------------------------------------
@@ -2457,6 +2525,7 @@ def load_unsloth_model(local_model) -> tuple:
         use_gradient_checkpointing='unsloth',
         random_state=3407,
     )
+    print(f"  lora recipe (unsloth): r={RANK} alpha={RANK * 2} targets={sorted(TARGET_MODULES)}")
     return model, tokenizer
 
 
@@ -2629,6 +2698,8 @@ def load_torch_model(local_model) -> tuple:
     model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f'  trainable parameters: {trainable:,}')
+    print(f'  lora recipe: r={RANK} alpha={RANK * 2} targets={sorted(TARGET_MODULES)}'
+          '  -> a checkpoint-* is only resumable by this same recipe')
     # Table first (everything the loader installed), then the park (what is
     # actually left on the GPU), so the two lines cannot be read as agreeing.
     report_params(model, 'after load')
@@ -3145,7 +3216,12 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     checkpoint_dir = OUT_DIR / MODEL_BACKEND
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    checkpoint = newest_checkpoint(checkpoint_dir)
+    # Never resume a checkpoint another recipe wrote: the weights do not have
+    # the shapes this model does, and peft raises inside Trainer.train() once
+    # the ladder has already paid for the model load (2026-10-11).
+    checkpoint, refused = resumable_checkpoint(checkpoint_dir, lora_recipe(RANK))
+    for line in refused:
+        print(f'  NOT resuming a checkpoint from another recipe -- {line}')
     print(f'  backend:     {MODEL_BACKEND}')
     print(f'  checkpoints: {checkpoint_dir}')
     print(f'  resume point: {checkpoint or "none (fresh run)"}')
@@ -3235,7 +3311,8 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print('  next: start a FRESH session, start vLLM with this bundle, and A/B it')
     print('        against the base on training/data/sft_holdout.jsonl tasks.')
     print('  resume: re-run this cell; it picks up the newest checkpoint under')
-    print(f'          {checkpoint_dir}')
+    print(f'          {checkpoint_dir} that this same recipe wrote (anything else is')
+    print('           moved to stale_checkpoints/ and the run starts fresh)')
 ```
 
 

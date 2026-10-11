@@ -38,10 +38,17 @@ a new session starts from scratch, so progress must live on disk:
     --out-dir /kaggle/working/lora_out   # persists as notebook output (<=20 GB)
     --save-steps 25 --resume             # continue in a later session
 
-`--resume` picks the newest `checkpoint-*` directory under `--out-dir` and
-continues from the optimizer/scheduler state saved there. For a run this small
-(about 102 examples, one epoch) checkpointing is usually unnecessary - the whole
-job should finish well inside a single session.
+`--resume` continues from the newest `checkpoint-*` directory under `--out-dir`
+whose own `adapter_config.json` matches the recipe this run trains. A checkpoint
+from an earlier revision is not resumable at all - peft's load_state_dict raises
+on every mismatched lora_A/lora_B shape - which is how the 2026-10-11 Cell F run
+died AFTER the ladder had spent its probes and a model load: checkpoint-13 in
+that session's `/kaggle/working` held the pre-diet rank-16, 7-projection adapter
+while the run trained rank 8 over q/v. Such a checkpoint is moved to
+`<out-dir>/stale_checkpoints/` (the bytes are usually the only copy) and the run
+starts fresh, out loud. For a run this small (about 102 examples, one epoch)
+checkpointing is usually unnecessary - the whole job should finish well inside a
+single session.
 
 Usage
 -----
@@ -182,7 +189,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v19-same-loss-path"
+SCRIPT_REVISION = "v20-recipe-check"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -477,6 +484,7 @@ def load_unsloth_model(model_id: str, max_seq_len: int, rank: int):
         use_gradient_checkpointing="unsloth",
         random_state=3407,
     )
+    print(f"lora recipe (unsloth): r={rank} alpha={rank * 2} targets={sorted(TARGET_MODULES)}")
     return model, tokenizer
 
 
@@ -630,6 +638,8 @@ def load_torch_model(model_path: Path | None, model_id: str, rank: int):
     model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"trainable parameters: {trainable:,}")
+    print(f"lora recipe: r={rank} alpha={rank * 2} targets={sorted(TARGET_MODULES)}"
+          "  -> a checkpoint-* is only resumable by this same recipe")
     # Table first (everything the loader installed), then the park (what is
     # actually left on the GPU), so the two lines cannot be read as agreeing.
     report_params(model, "after load")
@@ -1301,6 +1311,71 @@ def newest_checkpoint(out_dir: Path) -> str | None:
     return best
 
 
+def lora_recipe(rank: int) -> dict:
+    """The adapter this run trains, as peft records it in adapter_config.json."""
+    return {"r": rank, "lora_alpha": rank * 2, "target_modules": sorted(TARGET_MODULES)}
+
+
+def lora_config_mismatch(checkpoint, recipe: dict) -> str | None:
+    """Why this checkpoint cannot be resumed into this run, or None when it can.
+
+    `/kaggle/working` survives a restart, so a checkpoint an earlier revision
+    left in OUT_DIR is whatever newest_checkpoint() finds -- and the 2026-10-11
+    Cell F run died exactly there, in peft's load_state_dict, with ~400 "size
+    mismatch for ... lora_A.default.weight" lines, after the ladder had already
+    spent its probes and a model load. It resumed checkpoint-13, which held the
+    pre-diet rank-16 7-projection adapter, into the rank-8 q/v model. peft
+    writes its own config next to every checkpoint, so the verdict is readable
+    before Trainer is constructed instead of after it dies.
+
+    Only the shape-defining keys are compared. r and target_modules decide which
+    tensors have to match; lora_alpha decides the scale they were trained with,
+    and silently resuming across a changed alpha would keep the optimizer state
+    that belongs to the other one.
+    """
+    try:
+        saved = json.loads((Path(checkpoint) / "adapter_config.json")
+                           .read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"{type(exc).__name__} reading adapter_config.json"
+    for key, want in recipe.items():
+        got = saved.get(key)
+        if key == "target_modules" and got is not None:
+            got = sorted(got)
+        if got != want:
+            return f"{key}={got!r} there, {want!r} here"
+    return None
+
+
+def resumable_checkpoint(out_dir: Path, recipe: dict) -> tuple[str | None, list[str]]:
+    """The newest checkpoint this run can load, plus the ones it cannot.
+
+    The incompatible ones are MOVED into `<out_dir>/stale_checkpoints/` rather
+    than deleted: they are a trained adapter from an earlier recipe and this
+    directory is often the only copy. Leaving them in place would also keep
+    newest_checkpoint() -- and Trainer's own save_total_limit rotation, which
+    globs `checkpoint-*` in the same directory -- reporting a checkpoint that no
+    run can use.
+    """
+    refused: list[str] = []
+    while True:
+        candidate = newest_checkpoint(out_dir)
+        if candidate is None:
+            return None, refused
+        reason = lora_config_mismatch(candidate, recipe)
+        if reason is None:
+            return candidate, refused
+        stale = out_dir / "stale_checkpoints"
+        stale.mkdir(parents=True, exist_ok=True)
+        moved = stale / Path(candidate).name
+        counter = 2
+        while moved.exists():
+            moved = stale / f"{Path(candidate).name}-{counter}"
+            counter += 1
+        Path(candidate).rename(moved)
+        refused.append(f"{Path(candidate).name}: {reason}; moved to {moved}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default=None,
@@ -1472,9 +1547,17 @@ def main() -> None:
             seed=3407,
         ),
     )
-    checkpoint = newest_checkpoint(out_dir) if args.resume else None
-    if args.resume and checkpoint is None:
-        print("--resume given but no checkpoint-* found; starting fresh")
+    recipe = lora_recipe(args.rank)
+    checkpoint = None
+    if args.resume:
+        checkpoint, refused = resumable_checkpoint(out_dir, recipe)
+        for line in refused:
+            print(f"  NOT resuming a checkpoint from another recipe -- {line}")
+        if checkpoint is None:
+            print("--resume given but no resumable checkpoint-* found; starting fresh")
+        else:
+            print(f"  resuming {checkpoint} (recipe r={recipe['r']} "
+                  f"targets={recipe['target_modules']})")
     # The ladder parked the tower before Trainer existed, and a wrapper is free
     # to have moved it back. Re-parking here is a no-op when it is still on CPU
     # and reclaims it when it is not (both cases are printed), so the footprint
