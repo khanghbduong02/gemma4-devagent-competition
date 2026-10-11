@@ -569,9 +569,55 @@ def main() -> None:
                      and node.args and isinstance(node.args[0], ast.JoinedStr)
                      and "pre-flight FAILED" in ast.dump(node.args[0])]
     breaks = [node.lineno for node in ast.walk(loop) if isinstance(node, ast.Break)]
-    checks.append(("a failing rung ends the walk",
-                   bool(failed_prints) and bool(breaks)
-                   and min(breaks) > min(failed_prints)))
+    checks.append(("a failing rung still ends the walk",
+                   bool(failed_prints)
+                   and any(line > min(failed_prints) for line in breaks)))
+    # ...and a rung the budget cannot afford must never be probed at all. v17
+    # walked INTO 4096 to learn it did not fit, which held 2.58 GiB and left the
+    # winner it had already measured (3584) unfit to confirm.
+    guard = [node for node in ast.walk(loop) if isinstance(node, ast.If)
+             and any(isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+                     and child.func.id == "affordable" for child in ast.walk(node.test))]
+    guard_calls = {child.func.id for node in guard for child in ast.walk(node)
+                   if isinstance(child, ast.Call) and isinstance(child.func, ast.Name)}
+    checks.append(("a rung the budget cannot afford is not probed",
+                   len(guard) == 1 and holds(guard[0], ast.Break)
+                   and {"predicted_need", "affordable"} <= guard_calls))
+
+    # The guard itself, against the 2026-10-11 log's clean runs: 0.94 GiB at
+    # 1024, 2.21 at 2048, 4.85 at 4096, on a card with 4.85 GiB to spend. The
+    # two-point line calls 4096 at 4.75 GiB -- 2% low, inside RUNG_SAFETY -- so
+    # the guard refuses it, accepts 3584, and after a failed probe shrinks the
+    # budget it steps the winner down instead of re-probing anything.
+    gib = 1024 ** 3
+    logged = [(1024, int(0.94 * gib)), (2048, int(2.21 * gib))]
+    budget = int(4.85 * gib)
+    checks.append(("the prediction waits for two measured rungs",
+                   script.predicted_need([], 4096) is None
+                   and script.predicted_need(logged[:1], 4096) is None))
+    predicted = script.predicted_need(logged, 4096)
+    checks.append(("the line calls 4096 within 5% of its measured 4.85 GiB",
+                   predicted is not None
+                   and abs(predicted - 4.85 * gib) <= 0.05 * 4.85 * gib))
+    checks.append(("4096 is refused: predicted need is outside the safety margin",
+                   not script.affordable(logged, 4096, budget)))
+    checks.append(("3584 and 3072 are probed: predicted inside the margin",
+                   script.affordable(logged, 3584, budget)
+                   and script.affordable(logged, 3072, budget)
+                   and script.RUNG_SAFETY < 1))
+    measured_all = logged + [(3584, int(4.19 * gib))]
+    checks.append(("the winner is the largest measured rung the budget still covers",
+                   script.pick_rung(measured_all, budget) == 3584))
+    checks.append(("a failed probe shrinks the budget and the winner steps down",
+                   script.pick_rung([(1024, int(0.94 * gib)), (3584, int(4.19 * gib))],
+                                    budget - int(2.58 * gib)) == 1024))
+    # Both copies must carry the guard: the cell is what the notebook runs, the
+    # script is what Cell D copies out of the dataset.
+    for label, module in (("script", script), ("cell", cell)):
+        checks.append((f"{label}: the guard helpers exist",
+                       all(callable(getattr(module, name, None)) for name in
+                           ("budget_bytes", "share_bytes", "predicted_need",
+                            "affordable", "pick_rung", "probe_and_measure"))))
 
     # The probe must be proportional, and far below the 1 GiB blanket that
     # rejected good rungs.

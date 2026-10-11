@@ -126,29 +126,41 @@ INPUT_DIR = Path(os.environ.get("SFT_INPUT_DIR", "/kaggle/input"))
 # bf16 logits themselves (~V*seq*2 bytes: 4.3 GiB at 8192), which is what the
 # ladder now probes. Each OOM rung aborts seconds in, so the ladder costs
 # seconds per rung -- not a 15-minute session per guess.
-# Rungs, walked SMALLEST FIRST (see rung_order). The spacing is the point: the
-# v16 log calibrated this exactly. Gradient checkpointing saves one bf16
-# [seq, hidden] per layer and those saved inputs are what fills the card, at
-# 660 KB per token -- the leaks measured +2.58 GiB after 4096, +1.29 after 2048,
-# +0.64 after 1024, which is 660 KB/token x 61 layers, and it matches the
-# predicted 61 x 5376 x 2 bytes to 0.6%.
+# Rungs, walked SMALLEST FIRST (see rung_order). The spacing is the point, and
+# the v16 log calibrated it exactly. Gradient checkpointing saves one bf16
+# [seq, hidden] per layer, and those saved inputs are what fills the card: the
+# leaks measured +2.58 GiB after 4096, +1.29 after 2048, +0.64 after 1024,
+# which is 661 KiB per token, i.e. 63 x 5376 x 2 bytes -- the same 63 layers the
+# load line prints (63 x 412,876,800 params at 0.5629 B per nf4 param = 13.64 GiB
+# of quantised layers, logged as 13.638).
 #
-# With 2.27 GiB of non-activation working set and ~4.85 GiB left after the
-# 16.75 GiB model, the whole budget is:
+# The rung's real peak is a LINE in seq, not `saved + constant`: the log's clean
+# runs measured 0.94 GiB at 1024, 2.21 at 2048 and 4.85 at 4096, i.e. ~1.29 MB
+# per token (the saved inputs plus a backward working set that also grows with
+# seq). The card has 22.03 GiB, 16.75 of it model and ~0.43 of CUDA/NCCL
+# context, which leaves 4.85 GiB:
 #
-#   rung   saved   need   slack
-#   2048   1.29G   3.56G  +1.29G   (cuts 326 tokens into the task)
-#   2560   1.61G   3.88G  +0.97G
-#   3072   1.93G   4.21G  +0.64G   <- task and answer both survive the cut
-#   3584   2.26G   4.53G  +0.32G
-#   4096   2.58G   4.85G  +0.00G   <- exactly the ceiling, hence the 10 MiB miss
-#   6144   3.87G   6.14G  -1.29G
-#   8192   5.16G   7.43G  -2.58G   <- cannot fit on this card, at any chunk size
+#   rung   need   against the 4.85 GiB budget
+#   1024   0.9G   fits
+#   2048   2.2G   fits
+#   2560   2.8G   fits
+#   3072   3.4G   fits
+#   3584   4.1G   fits   <- the largest rung that does (0.75 GiB spare)
+#   4096   4.9G   no     over the ceiling, hence the 19 MiB miss at 4096
+#   8192  10.1G   no     5.2 GiB of it is the saved inputs alone
 #
-# 4096 has zero slack, which is why the v15/v16 ladders died there by 10-60 MiB,
-# and 8192 is 2.58 GiB short, so no amount of leak-fixing was ever going to reach
-# it. 3072 is the highest rung with real room, and 2560/3584 bracket it.
+# So 4096 dies by its own arithmetic and 8192 can never fit on this card at any
+# chunk size -- but a probe that fails holds its graph (see rung_order), so the
+# ladder predicts each rung's peak from the rungs it has already measured and
+# stops BEFORE one it cannot afford. RUNG_SAFETY is that margin.
 LADDER = [512, 1024, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
+
+# Fraction of the free budget a rung's predicted peak may use. The prediction is
+# a two-point line through measured rungs, and it called 4096 at 4.75 GiB
+# against a real 4.85 (2% low). The cost of being wrong is asymmetric: a probe
+# that fails keeps its checkpointed inputs and shrinks the budget every later
+# rung is measured against, so 10% covers the line's error with room.
+RUNG_SAFETY = 0.90
 
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
 # and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
@@ -163,7 +175,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v17-ascending-rungs"
+SCRIPT_REVISION = "v18-budget-guard"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -688,9 +700,88 @@ def rung_order(max_len: int) -> list[int]:
     on the LARGEST rung, and a failure there happens inside the forward -- at
     8192 the v16 log leaked ~10 MiB, versus 2.58 GiB when the forward had
     completed -- so every rung that could actually be used is measured against a
-    clean baseline.
+    large rung it probes -- and the guard (affordable/pick_rung) is what decides
+    whether it probes at all. v17 walked into the 4096 rung to discover it did
+    not fit, held 2.58 GiB for it, and then re-probed the winner into a budget
+    that could no longer hold it, so a ladder that had already measured 3584
+    ended at "no rung passed". A failure is only cheap inside the forward (~10
+    MiB at 8192, versus the rung's whole saved set when the forward completed),
+    so the ladder must not spend one to find its ceiling.
     """
     return sorted({rung for rung in LADDER if rung <= max_len} | {max_len})
+
+
+def budget_bytes() -> int:
+    """Bytes this rank can still allocate on its GPU.
+
+    `mem_get_info` reports what the driver has free, which already excludes the
+    blocks torch is caching, so those are added back: they are reusable without
+    asking the driver for anything.
+    """
+    import torch
+
+    free, _ = torch.cuda.mem_get_info()
+    cached = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
+    return int(free) + int(max(0, cached))
+
+
+def share_bytes(value: int, highest: bool) -> int:
+    """Unify one per-rank number over DDP ranks: MAX for a need, MIN for a budget.
+
+    Every rank has to pick the same rung, and the rank with the least room is
+    the one that decides whether it fits, so a budget is the minimum across
+    ranks and a measured peak the maximum.
+    """
+    import torch
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_initialized() or dist.get_world_size() <= 1:
+        return int(value)
+    box = torch.tensor([int(value)], dtype=torch.int64,
+                       device=torch.device("cuda", torch.cuda.current_device()))
+    dist.all_reduce(box, op=dist.ReduceOp.MAX if highest else dist.ReduceOp.MIN)
+    return int(box.item())
+
+
+def predicted_need(measured: list[tuple[int, int]], seq: int) -> int | None:
+    """Extrapolate a rung's peak from the two largest rungs already measured.
+
+    The cost is a line, not a step. The 2026-10-11 log's clean runs measured
+    0.94 GiB at 1024, 2.21 at 2048 and 4.85 at 4096 -- ~1.29 MB per token -- so
+    `saved + constant` over-reports 2048 by 1.3 GiB and calls 4096 a dead heat
+    when it is 19 MiB short. The line predicts 4096 to within 2%, which is what
+    the guard needs. None until two rungs are in: below that there is nothing to
+    fit the line to.
+    """
+    if len(measured) < 2 or seq <= measured[-1][0]:
+        return None
+    (seq_a, need_a), (seq_b, need_b) = measured[-2], measured[-1]
+    slope = (need_b - need_a) / (seq_b - seq_a)
+    return int(need_b + slope * (seq - seq_b))
+
+
+def affordable(measured: list[tuple[int, int]], seq: int, budget: int) -> bool:
+    """Whether a forward+backward at `seq` can be attempted with `budget` bytes.
+
+    A probe that fails holds its graph, so the ladder pays for the mistake in
+    the memory it was trying to measure; RUNG_SAFETY is what keeps the decision
+    off the knife edge (4096 misses by 19 MiB, which no margin can distinguish
+    from fitting).
+    """
+    need = predicted_need(measured, seq)
+    return need is None or need <= RUNG_SAFETY * budget
+
+
+def pick_rung(measured: list[tuple[int, int]], budget: int) -> int | None:
+    """The largest rung a real forward+backward fit AND the budget still covers.
+
+    No re-probing: every entry is a measurement already paid for, and a probe
+    run now would change the memory it is being measured against.
+    """
+    for seq, need in reversed(measured):
+        if need <= RUNG_SAFETY * budget:
+            return seq
+    return None
 
 
 def staging_device(model):
@@ -812,6 +903,23 @@ def preflight(backend: str, model, batch: dict | None):
     gc.collect()
     torch.cuda.empty_cache()
     return agree_on_success(problem)
+
+
+def probe_and_measure(backend: str, model, batch: dict) -> tuple[str | None, int]:
+    """preflight(), plus the peak this rung really needed, in bytes.
+
+    That peak is what the guard predicts for every rung above this one, so it is
+    measured around the real forward+backward (optimizer headroom probe
+    included) and shared as a maximum across DDP ranks: the rank that needs the
+    most is the one the rung has to fit.
+    """
+    import torch
+
+    torch.cuda.reset_peak_memory_stats()
+    baseline = int(torch.cuda.memory_allocated())
+    problem = preflight(backend, model, batch)
+    need = int(torch.cuda.max_memory_allocated()) - baseline
+    return problem, share_bytes(max(0, need), highest=True)
 
 
 def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
@@ -1192,8 +1300,18 @@ def main() -> None:
         model.config.use_cache = False  # required for gradient checkpointing training
 
         ladder = rung_order(args.max_seq_len)
-        chosen_rung = None
+        measured: list[tuple[int, int]] = []  # rung -> real peak above the baseline
+        rows_rung = None
         for rung in ladder:
+            # Ask before spending. A rung that fails keeps its checkpointed
+            # inputs, so the cheapest way to learn that seq N does not fit is to
+            # never run it: predict the peak from the rungs already measured and
+            # stop here instead (see affordable).
+            budget = share_bytes(budget_bytes(), highest=False)
+            if not affordable(measured, rung, budget):
+                print(f"  rung {rung} needs ~{predicted_need(measured, rung) / 1024 ** 3:.2f} GiB "
+                      f"of the {budget / 1024 ** 3:.2f} GiB left; not probing it")
+                break
             build_problem = None
             try:
                 rows, skipped, truncated = build_rows(examples, tokenizer, tools, rung)
@@ -1215,38 +1333,27 @@ def main() -> None:
             if build_problem:
                 print(f"  cannot probe rung {rung}: {build_problem}")
                 continue
-            problem = preflight(candidate, model, batch)
+            problem, need = probe_and_measure(candidate, model, batch)
             if problem is None:
-                chosen_rung = rung
+                print(f"  rung {rung} peak {need / 1024 ** 3:.2f} GiB above baseline")
+                measured.append((rung, need))
+                rows_rung = rung
                 continue  # walk up: the best rung is the last one that fit
             print(f"  pre-flight FAILED at seq {rung}: {problem}")
             break  # nothing above this fits either, and a failure costs memory
-        # A failed rung above the winner can still be holding its graph (see
-        # reclaim_exception), and the winner was measured before that happened.
-        # "The ladder passed" has to mean "training will fit", so confirm the
-        # winner in the memory state we are actually in and step down until one
-        # confirms. The rows are rebuilt here either way: after a failed rung
-        # the loop above left the FAILED rung's rows behind, and training one
-        # rung's rows at another rung's length is how a passing ladder would
-        # still produce a wrong run.
-        while chosen_rung is not None:
-            rows, skipped, truncated = [], [], 0
-            build_problem = None
-            batch = None
-            try:
-                rows, skipped, truncated = build_rows(examples, tokenizer, tools, chosen_rung)
-                batch = preflight_batch(rows, tokenizer.pad_token_id)
-            except Exception as exc:
-                build_problem = f"{type(exc).__name__}: {exc}"
-            build_problem = agree_on_success(build_problem)
-            problem = build_problem or preflight(candidate, model, batch)
-            if problem is None:
-                break
-            print(f"  rung {chosen_rung} will not confirm here: {problem}")
-            index = ladder.index(chosen_rung)
-            chosen_rung = ladder[index - 1] if index else None
-            if chosen_rung is not None:
-                print(f"  stepping down to seq {chosen_rung}")
+        # Chosen from measurements, never by re-probing: the winner is the
+        # largest rung a real forward+backward already fit AND that the budget
+        # still covers. v16/v17 re-probed the winner here instead, which is how a
+        # measured winner became "no rung passed" -- a failed probe holds its
+        # graph, so every attempt shrank the budget it was checking against.
+        chosen_rung = pick_rung(measured, share_bytes(budget_bytes(), highest=False))
+        if chosen_rung is not None and rows_rung != chosen_rung:
+            # Only reachable after a higher rung failed, which leaves that rung's
+            # rows behind: training one rung's rows at another rung's length is
+            # how a working ladder would still produce a wrong run.
+            rows, skipped, truncated = build_rows(examples, tokenizer, tools, chosen_rung)
+            print(f"sequences at {chosen_rung}: {len(rows)} built, {len(skipped)} skipped, "
+                  f"{truncated} prompt-left-truncated")
         if chosen_rung is None:
             print("  no rung passed forward+backward; dropping this loader")
             model = tokenizer = None
