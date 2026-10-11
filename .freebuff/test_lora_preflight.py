@@ -104,6 +104,165 @@ def row(prompt_len=12000, answer="answer-" * 100):
     }
 
 
+class _FakeTensor:
+    """Just enough tensor for the path-A loss: nested lists plus its ops."""
+
+    def __init__(self, data):
+        self.data = data
+
+    @property
+    def shape(self):
+        shape, node = [], self.data
+        while isinstance(node, list):
+            shape.append(len(node))
+            node = node[0] if node else []
+        return tuple(shape)
+
+    def __getitem__(self, idx):
+        if not isinstance(idx, tuple):
+            return _FakeTensor(self.data[idx])
+        node = self.data[idx[0]]
+        for key in idx[1:]:
+            node = node[key]
+        return _FakeTensor(node)
+
+    def view(self, *shape):
+        flat = []
+
+        def walk(node):
+            if isinstance(node, list):
+                for child in node:
+                    walk(child)
+            else:
+                flat.append(node)
+
+        walk(self.data)
+        width = shape[-1]
+        return _FakeTensor([flat[i:i + width] for i in range(0, len(flat), width)])
+
+    def float(self):
+        return self
+
+    def __truediv__(self, other):
+        return self
+
+    def __mul__(self, other):
+        return self
+
+    def __ne__(self, other):
+        if self.data and isinstance(self.data[0], list):
+            return _FakeTensor([[value != other for value in row] for row in self.data])
+        return _FakeTensor([value != other for value in self.data])
+
+    def sum(self):
+        if self.data and isinstance(self.data[0], list):
+            return sum(sum(row) for row in self.data)
+        return sum(self.data)
+
+
+def _softmax_ce(scores, target):
+    top = max(scores)
+    exps = [pow(2.718281828459045, s - top) for s in scores]
+    return -(scores[target] - top - __import__("math").log(sum(exps)))
+
+
+def numeric_loss_checks(module):
+    """Compare module.chunked_causal_loss against hand-computed stock semantics."""
+
+    vocab, seq, hidden = 4, 6, 5
+    rows = [[[float(p) + 0.5 * h for h in range(hidden)] for p in range(seq)]]
+    labels = [[-100, -100, 1, 2, 3, -100]]
+
+    def head(hidden_slice):
+        return _FakeTensor([[sum(row) / 10.0 + float(v) for v in range(vocab)]
+                            for row in hidden_slice.data])
+
+    fake = types.ModuleType("torch")
+    fake.__path__ = []
+    fake.float32 = "float32"
+    fake.tanh = lambda x: x                      # softcap shrinks the check only
+    func = types.ModuleType("torch.nn.functional")
+
+    def cross_entropy(piece, part, reduction=None, ignore_index=None):
+        total = 0.0
+        for scores, target in zip(piece.data, part.data):
+            if target == ignore_index:
+                continue
+            total += _softmax_ce(scores, int(target))
+        return total
+
+    func.cross_entropy = cross_entropy
+    fake.nn = types.ModuleType("torch.nn")
+    fake.nn.functional = func
+    fake.nn.__path__ = []
+
+    class Head:
+        def __call__(self, hidden_slice):
+            return head(hidden_slice)
+
+    class Model:
+        def __init__(self, softcap):
+            self.config = {"text_config": {"final_logit_softcapping": softcap}}
+
+        def get_output_embeddings(self):
+            return Head()
+
+        def __call__(self, **kwargs):
+            raise AssertionError("the chunked head path must not call the full model")
+
+    class Backbone:
+        def __call__(self, **kwargs):
+            return types.SimpleNamespace(last_hidden_state=_FakeTensor(rows))
+
+    batch = {"input_ids": _FakeTensor([[0] * seq]), "labels": _FakeTensor(labels)}
+
+    # reference: stock semantics -- shift by one, mask, mean over targets
+    ref_total, ref_n = 0.0, 0
+    for p in range(seq - 1):
+        target = labels[0][p + 1]
+        if target != -100:
+            ref_total += _softmax_ce(head(_FakeTensor([rows[0][p]]))[0].data, target)
+            ref_n += 1
+    reference = ref_total / ref_n
+
+    # `import torch.nn.functional as F` inside the loss needs all three names
+    # registered, not just `torch`.
+    with patch.dict(sys.modules, {"torch": fake, "torch.nn": fake.nn,
+                                 "torch.nn.functional": func}), \
+         patch.object(module, "_logit_head", lambda m: (Backbone(), Head())):
+        got = float(module.chunked_causal_loss(Model(0.0), dict(batch)))
+
+    return [
+        (f"{module.__name__}: chunked head equals stock cross-entropy ("
+         f"{got:.6f} vs {reference:.6f}, {ref_n} targets)",
+         abs(got - reference) < 1e-9),
+        (f"{module.__name__}: softcap read from config",
+         module._final_logit_softcap(Model(30.0)) == 30.0
+         and module._final_logit_softcap(Model(None)) == 0.0),
+        (f"{module.__name__}: logit head found through the multimodal nesting",
+         _logit_head_descent(module)),
+    ]
+
+
+def _logit_head_descent(module):
+    """The text stack sits at .model.language_model on a multimodal wrapper."""
+
+    class Node:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+        def forward(self, *args, **kwargs):
+            pass
+
+    text_stack = Node(layers=[0, 1])
+    cond = Node(model=Node(language_model=text_stack))
+    wrapper = Node(base_model=Node(model=cond),
+                   get_output_embeddings=lambda: "HEAD")
+    found, head = module._logit_head(wrapper)
+    blind = Node(base_model=Node(model=Node(language_model=text_stack)))
+    return found is text_stack and head == "HEAD" and module._logit_head(blind) == (None, None)
+
+
 def main() -> None:
     script = load_module("preflight_script", ROOT / "training" / "train_lora_sft.py")
     cell = load_module("preflight_cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")
@@ -245,6 +404,42 @@ def main() -> None:
     checks.append(("rank default is 8",
                    getattr(cell, "RANK", None) == 8))
 
+    # v13: the logits tensor itself was still fatal (the 2.00 GiB alloc at
+    # 4096 IS 4096 x 262144 x 2), so the loss must project hidden states
+    # chunk by chunk through the output embedding, reapply Gemma 4's logit
+    # softcap, bank the unused vision tower on CPU, and print the resident
+    # breakdown. Pin every one of those, in both copies.
+    for label, module, path in (
+        ("script", script, ROOT / "training" / "train_lora_sft.py"),
+        ("cell", cell, ROOT / "notebooks" / "cells" / "train_lora_sft.py"),
+    ):
+        src = path.read_text(encoding="utf-8")
+        other = ast.parse(src)
+        defined = {node.name for node in other.body
+                   if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        helpers = {"_logit_head", "_backbone_hidden", "_final_logit_softcap",
+                   "report_memory", "report_params", "park_vision_tower"}
+        checks.append((f"{label}: chunked-head helpers defined", helpers <= defined))
+
+        loss_fn = next(node for node in other.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "chunked_causal_loss")
+        loss_src = ast.get_source_segment(src, loss_fn) or ""
+        loss_calls = {node.func.id for node in ast.walk(loss_fn)
+                      if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        checks.append((f"{label}: loss drives backbone + head directly",
+                       "_logit_head" in loss_calls and "_backbone_hidden" in loss_calls))
+        checks.append((f"{label}: loss reapplies the logit softcap",
+                       "_final_logit_softcap" in loss_calls and "tanh" in loss_src))
+        checks.append((f"{label}: loss keeps a correct full-forward fallback",
+                       "model(**inputs)" in loss_src))
+
+        loader = next(node for node in other.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "load_torch_model")
+        loader_calls = {node.func.id for node in ast.walk(loader)
+                        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        checks.append((f"{label}: loader parks the vision tower and reports memory",
+                       {"park_vision_tower", "report_params", "report_memory"} <= loader_calls))
+
     # The stock-loss call must be gone from the probe path: model(**batch)
     # WITH labels is what materialized full fp32 logits inside the forward.
     for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
@@ -255,6 +450,13 @@ def main() -> None:
         src = ast.get_source_segment(path.read_text(encoding="utf-8"), probe) or ""
         checks.append((f"{label}: preflight forwards without labels",
                        "model(**batch)" not in src))
+
+    # Numeric proof of the chunked head path: the loss must equal stock
+    # semantics (shift by one, ignore_index -100, mean over the masked
+    # tokens). A wrong shift still prints a plausible loss on Kaggle, so this
+    # is the only place it can be caught.
+    checks.extend(numeric_loss_checks(script))
+    checks.extend(numeric_loss_checks(cell))
 
     failures = []
     for name, passed in checks:

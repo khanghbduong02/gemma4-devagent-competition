@@ -190,7 +190,7 @@ LOSS_CHUNK = 256
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v12-lora-diet'
+SCRIPT_REVISION = 'v13-chunked-head'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -677,30 +677,196 @@ def chunked_causal_loss(model, batch: dict):
 
     labels = batch['labels']
     inputs = {k: v for k, v in batch.items() if k != 'labels'}
-    outputs = model(**inputs)
-    logits = getattr(outputs, 'logits', None)
-    if logits is None:
-        raise RuntimeError('the forward returned no logits, so no loss can be built')
-    vocab = logits.shape[-1]
-    shifted = logits[:, :-1, :]  # view, no copy; the per-chunk copy is below
-    total = logits.new_zeros((), dtype=torch.float32)
-    denom = 0
     rows = labels.shape[0]
     cols = labels.shape[1] - 1
-    for b in range(rows):
-        targets = labels[b, 1:]
-        for start in range(0, cols, LOSS_CHUNK):
-            stop = min(start + LOSS_CHUNK, cols)
-            # Slice the seq dim (a view), copy only this chunk to float.
-            piece = shifted[b, start:stop, :].contiguous().float()
-            part = targets[start:stop]
-            total = total + F.cross_entropy(piece.view(-1, vocab), part,
-                                            reduction='sum', ignore_index=-100)
-            denom += int((part != -100).sum())
-            del piece
-    if denom == 0:
+    total = None
+    denom = 0
+    backbone, head = _logit_head(model)
+    if backbone is not None:
+        # Path A: no [B, S, V] tensor is ever built. The full-model forward
+        # allocates ALL logits before any loss code runs -- 2.15 GiB at
+        # S=4096, 4.29 GiB at 8192 -- which is precisely the 2.00 GiB alloc
+        # the v12 ladder died on at 4096 (log 2026-10-11 02:19). Projecting
+        # LOSS_CHUNK positions at a time through the (tied) output embedding
+        # holds the peak at ~268 MB whatever the sequence length.
+        hidden = _backbone_hidden(backbone, inputs)
+        softcap = _final_logit_softcap(model)
+        for b in range(rows):
+            targets = labels[b, 1:]
+            for start in range(0, cols, LOSS_CHUNK):
+                stop = min(start + LOSS_CHUNK, cols)
+                piece = head(hidden[b, start:stop, :])
+                if softcap:
+                    # Gemma 4 caps logits at 30.0; dropping this would change
+                    # the loss and so the adapter that gets trained.
+                    piece = torch.tanh(piece / softcap) * softcap
+                piece = piece.float()
+                part = targets[start:stop]
+                term = F.cross_entropy(piece.view(-1, piece.shape[-1]), part,
+                                       reduction='sum', ignore_index=-100)
+                total = term if total is None else total + term
+                denom += int((part != -100).sum())
+                del piece
+    else:
+        # Path B: this wrapper does not expose a separable text backbone and
+        # output head, so fall back to the full forward. Correct, just bigger
+        # -- and the log says which path ran, so a passing rung is never
+        # mistaken for one that took the cheap route.
+        outputs = model(**inputs)
+        logits = getattr(outputs, 'logits', None)
+        if logits is None:
+            raise RuntimeError('the forward returned no logits, so no loss can be built')
+        vocab = logits.shape[-1]
+        shifted = logits[:, :-1, :]  # view, no copy; the per-chunk copy is below
+        for b in range(rows):
+            targets = labels[b, 1:]
+            for start in range(0, cols, LOSS_CHUNK):
+                stop = min(start + LOSS_CHUNK, cols)
+                piece = shifted[b, start:stop, :].contiguous().float()
+                part = targets[start:stop]
+                term = F.cross_entropy(piece.view(-1, vocab), part,
+                                       reduction='sum', ignore_index=-100)
+                total = term if total is None else total + term
+                denom += int((part != -100).sum())
+                del piece
+    if denom == 0 or total is None:
         raise RuntimeError('no unmasked label tokens in this batch')
     return total / denom
+
+
+def _logit_head(model):
+    """(text backbone, output embedding) when they can be driven separately.
+
+    Returning them lets the loss project a chunk of positions at a time
+    instead of accepting a fully materialized [B, S, V] logits tensor from the
+    wrapper's own head. (None, None) means this wrapper does not expose both;
+    the caller then uses the plain forward.
+    """
+    head = None
+    getter = getattr(model, 'get_output_embeddings', None)
+    if callable(getter):
+        try:
+            head = getter()
+        except Exception:  # noqa: BLE001 - an exotic wrapper: use the fallback
+            head = None
+    if head is None:
+        return None, None
+    # The text stack sits at a different depth on each wrapper: a plain
+    # CausalLM exposes it at `.model`, while a multimodal
+    # Gemma4ForConditionalGeneration hides it at `.model.language_model`
+    # (the checkpoint's own keys read model.language_model.layers.*). A
+    # one-level lookup would miss that and silently fall back to the
+    # memory-hungry full forward, so descend a few levels and take the
+    # first module that really has a `layers` stack.
+    base = getattr(model, 'base_model', model)
+    found = []
+
+    def collect(node, depth):
+        if node is None or depth > 3:
+            return
+        found.append(node)
+        for name in ('language_model', 'text_model', 'model'):
+            collect(getattr(node, name, None), depth + 1)
+
+    collect(getattr(base, 'model', base), 0)
+    for node in found:
+        if hasattr(node, 'layers') and callable(getattr(node, 'forward', None)):
+            return node, head
+    return None, None
+
+
+def _backbone_hidden(backbone, inputs: dict):
+    """Last hidden state from the text stack, ignoring vision-only inputs."""
+    taken = {k: v for k, v in inputs.items()
+             if k in ('input_ids', 'attention_mask', 'position_ids')}
+    out = backbone(**taken, use_cache=False, return_dict=True)
+    hidden = getattr(out, 'last_hidden_state', None)
+    if hidden is None:
+        states = getattr(out, 'hidden_states', None)
+        hidden = states[-1] if states else None
+    if hidden is None:
+        raise RuntimeError('the text backbone returned no hidden states')
+    return hidden
+
+
+def _final_logit_softcap(model) -> float:
+    """The checkpoint's final logit softcap (Gemma 4: 30.0), else 0.0.
+
+    Bypassing the ForCausalLM head would silently drop this, and softcapping
+    changes the loss -- so it has to be reapplied by hand. The config is the
+    source of truth; it may be an attribute or a nested mapping.
+    """
+    config = getattr(model, 'config', None)
+    inner = (config.get('text_config') if isinstance(config, dict)
+             else getattr(config, 'text_config', None))
+    for holder in (config, inner):
+        if holder is None:
+            continue
+        if isinstance(holder, dict):
+            value = holder.get('final_logit_softcapping')
+        else:
+            value = getattr(holder, 'final_logit_softcapping', None)
+        if value:
+            return float(value)
+    return 0.0
+
+
+def report_memory(tag: str) -> None:
+    """Print the resident GPU bytes so a log can be read without guessing."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return
+    gib = 1024 ** 3
+    print(f"memory [{tag}]: allocated {torch.cuda.memory_allocated() / gib:.2f} GiB, "
+          f"reserved {torch.cuda.memory_reserved() / gib:.2f} GiB")
+
+
+def report_params(model, tag: str) -> None:
+    """Parameter bytes by module area and dtype, largest first."""
+    import collections
+
+    gib = 1024 ** 3
+    totals = collections.Counter()
+    areas = ('vision_tower', 'audio_tower', 'embed_tokens', 'lm_head',
+             'multi_modal_projector', 'per_layer', 'layers')
+    for name, param in model.named_parameters():
+        low = name.lower()
+        area = next((a for a in areas if a in low), name.split('.')[0] if '.' in name else name)
+        dtype = str(param.dtype).replace('torch.', '')
+        totals[(area, dtype)] += param.numel() * param.element_size()
+    print(f"parameters [{tag}] by area/dtype:")
+    for (area, dtype), size in totals.most_common(8):
+        print(f"    {area:22} {dtype:8} {size / gib:7.3f} GiB")
+    print(f"    {'TOTAL':22} {'':8} {sum(totals.values()) / gib:7.3f} GiB")
+
+
+def park_vision_tower(model) -> None:
+    """Move the image tower to CPU: the SFT data is text-only, so it is dead weight.
+
+    Measured from the staged checkpoint's own safetensors headers (read with
+    HTTP range requests, 2026-10-11): 355 bf16 tensors = 1.06 GiB, sitting
+    resident on a 22.03 GiB L4 that is already ~96% full. Moving rather than
+    deleting keeps the module callable, so no wrapper can trip over a None.
+    """
+    import gc
+
+    import torch
+
+    base = getattr(model, 'base_model', model)
+    inner = getattr(base, 'model', base)
+    tower = getattr(inner, 'vision_tower', None)
+    if tower is None:
+        print('vision tower: none found; nothing parked')
+        return
+    gib = 1024 ** 3
+    before = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
+    tower.to('cpu')
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+        after = torch.cuda.memory_allocated()
+        print(f'vision tower parked on CPU: {before / gib:.2f} -> {after / gib:.2f} GiB allocated')
 
 
 def _prove_optimizer_headroom(device, gib: float = 1.0) -> None:
@@ -1011,6 +1177,13 @@ def load_torch_model(local_model) -> tuple:
     model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f'  trainable parameters: {trainable:,}')
+    park_vision_tower(model)
+    report_params(model, 'after load')
+    report_memory('after load')
+    backbone, _ = _logit_head(model)
+    print('chunked-head loss path: '
+          + ('available' if backbone is not None else
+             'UNAVAILABLE - the full forward will materialize all logits'))
     return model, load_tokenizer(local_model)
 
 
@@ -1072,6 +1245,7 @@ def preflight(backend: str, model, batch: dict | None) -> str | None:
     problem = None
     try:
         if batch is not None:
+            report_memory('before forward')
             device = getattr(model, 'device', None) or torch.device('cuda:0')
             batch = {k: v.to(device) for k, v in batch.items()}
             if backend == 'unsloth':
@@ -1088,6 +1262,7 @@ def preflight(backend: str, model, batch: dict | None) -> str | None:
                 raise RuntimeError('backward produced no trainable gradients')
             _prove_optimizer_headroom(device)
             print(f'  pre-flight ({backend}): forward+backward loss {value:.4f}')
+            report_memory('after backward + optimizer headroom')
     except Exception as exc:  # OOM and model-specific failures both reject this rung
         problem = f'{type(exc).__name__}: {exc}'
     finally:
@@ -1273,6 +1448,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             continue
         MAX_SEQ_LEN = chosen_rung
         print(f'    pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences')
+        report_memory(f'chosen rung {chosen_rung}')
         MODEL_BACKEND = candidate
         break
     else:
