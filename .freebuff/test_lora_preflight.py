@@ -497,6 +497,56 @@ def main() -> None:
         checks.append((f"{label}: preflight forwards without labels",
                        "model(**batch)" not in src))
 
+    # v14's ladder failed EVERY rung with "index is on cpu, different from
+    # other tensors on cuda:N": the parking step had put the vision tower on
+    # CPU, and model.device (peft reports a parameter's device -- the tower's,
+    # which is first) then staged the batch on CPU while embed_tokens sat on
+    # cuda. The batch device must come from the input embedding, so it cannot
+    # be reordered out from under us by an offload.
+    cuda3 = types.SimpleNamespace(type="cuda", index=3)
+
+    class TowerFirstModel:
+        """peft-shaped: `device` reports the parked tower, hence cpu."""
+
+        device = types.SimpleNamespace(type="cpu")
+
+        def __init__(self, embedding_device):
+            self.emb = types.SimpleNamespace(weight=types.SimpleNamespace(device=embedding_device))
+
+        def get_input_embeddings(self):
+            return self.emb
+
+        def parameters(self):
+            return iter([])
+
+    class NoEmbeddingGetter:
+        def __init__(self, devices):
+            self._devices = devices
+
+        def parameters(self):
+            return iter([types.SimpleNamespace(device=d) for d in self._devices])
+
+    fake, _ = fake_torch([])
+    fake.cuda.is_available = lambda: True
+    with patch.dict(sys.modules, {"torch": fake}):
+        checks.append(("staging device ignores the parked tower's cpu device",
+                       script.staging_device(TowerFirstModel(cuda3)) is cuda3))
+        checks.append(("staging device falls back to a cuda parameter",
+                       script.staging_device(NoEmbeddingGetter(
+                           [types.SimpleNamespace(type="cpu"), cuda3])) is cuda3))
+        # The old `or torch.device('cuda:0')` fallback would have pinned every
+        # rank but the first to GPU 0; it must follow the local rank instead.
+        checks.append(("staging device fallback follows the local rank",
+                       script.staging_device(NoEmbeddingGetter([]))
+                       == ("device", "cuda", 2)))
+
+    for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
+                        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
+        src = path.read_text(encoding="utf-8")
+        checks.append((f"{label}: preflight asks the embedding for the device",
+                       "staging_device(model)" in src and 'model, \"device\"' not in src
+                       and "model, 'device'" not in src))
+
     # Numeric proof of the chunked head path: the loss must equal stock
     # semantics (shift by one, ignore_index -100, mean over the masked
     # tokens). A wrong shift still prints a plausible loss on Kaggle, so this

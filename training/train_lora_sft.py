@@ -136,7 +136,7 @@ LOSS_CHUNK = 256
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v14-no-leak"
+SCRIPT_REVISION = "v15-staging-device"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -584,9 +584,12 @@ def load_torch_model(model_path: Path | None, model_id: str, rank: int):
     model = _ensure_checkpointing(model)
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"trainable parameters: {trainable:,}")
-    park_vision_tower(model)
+    # Table first (everything the loader installed), then the park (what is
+    # actually left on the GPU), so the two lines cannot be read as agreeing.
     report_params(model, "after load")
+    park_vision_tower(model)
     report_memory("after load")
+    print(f"batch staging device: {staging_device(model)}")
     backbone, _ = _logit_head(model)
     print("chunked-head loss path: "
           + ("available" if backbone is not None else
@@ -639,6 +642,37 @@ def agree_on_success(problem: str | None) -> str | None:
     return problem
 
 
+def staging_device(model):
+    """Where this batch must live: the text embedding's device, never model.device.
+
+    The v14 ladder died on EVERY rung with "Expected all tensors to be on the
+    same device, but got index is on cpu, different from other tensors on
+    cuda:N". park_vision_tower had just moved the tower to CPU, and peft's
+    `device` property reports a parameter's device -- the tower's, because it
+    is first in parameter order. So the batch was staged on CPU while
+    embed_tokens sat on cuda, and the embedding's index_select rejected it.
+    Ask the embedding instead: it is the module the failing op belongs to, and
+    it cannot be reordered out from under us. The old `or cuda:0` fallback was
+    wrong too -- it pinned every rank but the first to GPU 0.
+    """
+    import torch
+
+    getter = getattr(model, "get_input_embeddings", None)
+    if callable(getter):
+        try:
+            weight = getattr(getter(), "weight", None)
+        except Exception:  # noqa: BLE001 - an exotic wrapper: fall through
+            weight = None
+        if weight is not None and weight.device.type != "cpu":
+            return weight.device
+    for param in model.parameters():
+        if param.device.type == "cuda":
+            return param.device
+    if torch.cuda.is_available():
+        return torch.device("cuda", torch.cuda.current_device())
+    return torch.device("cpu")
+
+
 def preflight(backend: str, model, batch: dict | None):
     """Run one real forward+backward, then make every rank agree on the result."""
     import gc
@@ -650,7 +684,7 @@ def preflight(backend: str, model, batch: dict | None):
     try:
         if batch is not None:
             report_memory("before forward")
-            device = getattr(model, "device", None) or torch.device("cuda:0")
+            device = staging_device(model)
             batch = {k: v.to(device) for k, v in batch.items()}
             if backend == "unsloth":
                 batch["mm_token_type_ids"] = torch.zeros_like(batch["input_ids"])
@@ -1138,6 +1172,12 @@ def main() -> None:
     checkpoint = newest_checkpoint(out_dir) if args.resume else None
     if args.resume and checkpoint is None:
         print("--resume given but no checkpoint-* found; starting fresh")
+    # The ladder parked the tower before Trainer existed, and a wrapper is free
+    # to have moved it back. Re-parking here is a no-op when it is still on CPU
+    # and reclaims it when it is not (both cases are printed), so the footprint
+    # the ladder approved is the footprint training starts with.
+    park_vision_tower(model)
+    report_memory("before trainer.train")
     trainer.train(resume_from_checkpoint=checkpoint)
 
     final = args.out_dir / "final_adapter"
