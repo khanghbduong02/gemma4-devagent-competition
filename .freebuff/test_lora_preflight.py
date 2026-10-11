@@ -440,6 +440,52 @@ def main() -> None:
         checks.append((f"{label}: loader parks the vision tower and reports memory",
                        {"park_vision_tower", "report_params", "report_memory"} <= loader_calls))
 
+    # The v13 ladder's own memory lines proved the leak: the clean 17.31 GiB
+    # baseline became 17.31 / 17.31 / 19.90 / 21.18 / 21.18 GiB before the
+    # successive rungs, and the last rungs then had no headroom at all. A
+    # failed rung must therefore drop its traceback frames (which otherwise
+    # pin the autograd graph), the vision tower must be located by dotted
+    # name, and the optimizer probe must be sized from the adapter.
+    for label, module, path in (
+        ("script", script, ROOT / "training" / "train_lora_sft.py"),
+        ("cell", cell, ROOT / "notebooks" / "cells" / "train_lora_sft.py"),
+    ):
+        src = path.read_text(encoding="utf-8")
+        other = ast.parse(src)
+        probe = next(node for node in other.body
+                     if isinstance(node, ast.FunctionDef) and node.name == "preflight")
+        probe_src = ast.get_source_segment(src, probe) or ""
+        checks.append((f"{label}: failed rung clears traceback frames",
+                       "clear_frames" in probe_src))
+        park = next(node for node in other.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "park_vision_tower")
+        park_src = ast.get_source_segment(src, park) or ""
+        checks.append((f"{label}: vision tower found by dotted name",
+                       "named_modules" in park_src and "endswith" in park_src))
+        defined = {node.name for node in other.body
+                   if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        checks.append((f"{label}: optimizer probe sized from the adapter",
+                       "optimizer_headroom_bytes" in defined
+                       and "optimizer_headroom_bytes(model)" in probe_src))
+
+    # The probe must be proportional, and far below the 1 GiB blanket that
+    # rejected good rungs.
+    class Adapter:
+        def __init__(self, n):
+            self.p = types.SimpleNamespace(numel=lambda: n, requires_grad=True)
+
+        def parameters(self):
+            return [self.p]
+
+    # This adapter's real need is ~110 MB (10 bytes/param), so the 256 MiB
+    # floor is what applies -- 2.3x margin, versus the 1 GiB blanket that
+    # rejected good rungs. Above the floor it must scale with the adapter.
+    checks.append(("optimizer headroom floors at 256 MiB for this adapter",
+                   script.optimizer_headroom_bytes(Adapter(10_956_800)) == 256 * 1024 ** 2))
+    checks.append(("optimizer headroom scales above the floor",
+                   script.optimizer_headroom_bytes(Adapter(50_000_000)) == 500_000_000
+                   and script.optimizer_headroom_bytes(Adapter(50_000_000)) < 1024 ** 3))
+
     # The stock-loss call must be gone from the probe path: model(**batch)
     # WITH labels is what materialized full fp32 logits inside the forward.
     for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),

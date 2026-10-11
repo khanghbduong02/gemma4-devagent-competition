@@ -1506,7 +1506,7 @@ LOSS_CHUNK = 256
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v13-chunked-head'
+SCRIPT_REVISION = 'v14-no-leak'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2169,15 +2169,24 @@ def park_vision_tower(model) -> None:
 
     import torch
 
-    base = getattr(model, 'base_model', model)
-    inner = getattr(base, 'model', base)
-    tower = getattr(inner, 'vision_tower', None)
+    # Walk by dotted name: the tower sits at different depths per wrapper
+    # (the v13 run printed "none found" for a lookup that only checked one),
+    # and the checkpoint's own keys read model.vision_tower.encoder.*.
+    tower = None
+    for name, module in model.named_modules():
+        if name.endswith('vision_tower'):
+            tower = module
+            break
     if tower is None:
         print('vision tower: none found; nothing parked')
         return
     gib = 1024 ** 3
     before = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
-    tower.to('cpu')
+    try:
+        tower.to('cpu')
+    except Exception as exc:  # noqa: BLE001 - parking is an optimization, never fatal
+        print(f'vision tower: could not park ({type(exc).__name__}: {exc}); left in place')
+        return
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -2185,17 +2194,26 @@ def park_vision_tower(model) -> None:
         print(f'vision tower parked on CPU: {before / gib:.2f} -> {after / gib:.2f} GiB allocated')
 
 
-def _prove_optimizer_headroom(device, gib: float = 1.0) -> None:
-    """Allocate ~1 GiB of scratch so the rung also fits Trainer's optimizer.
+def optimizer_headroom_bytes(model) -> int:
+    """What the first optimizer step really needs, in bytes.
 
-    Preflight backward only builds grads; the first optimizer step additionally
-    needs 8-bit states (~0.25 GiB at this LoRA size) plus fp32 master weights
-    (~0.5 GiB). A rung that fits backward but not the step would pass the probe
-    and die minutes into training instead of seconds into the ladder.
+    paged_adamw_8bit keeps two 8-bit moment states (2 bytes/param), and the
+    Trainer holds fp32 master weights plus the fp32 grads already counted
+    (8 bytes/param). For this adapter (11.0M trainable) that is ~110 MB. The
+    old flat 1 GiB probe was ~10x too large and rejected rungs that would
+    have trained fine, so it is now derived from the adapter itself with a
+    safety factor.
     """
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    return max(256 * 1024 ** 2, trainable * 10)
+
+
+def _prove_optimizer_headroom(device, nbytes: int) -> None:
+    """Allocate the optimizer's real footprint so a rung that fits backward
+    also fits the first training step -- and no more than that."""
     import torch
 
-    probe = torch.empty(int(gib * 1024 ** 3), dtype=torch.uint8, device=device)
+    probe = torch.empty(int(nbytes), dtype=torch.uint8, device=device)
     probe.zero_()
     del probe
 
@@ -2556,6 +2574,7 @@ def agree_on_success(problem: str | None) -> str | None:
 def preflight(backend: str, model, batch: dict | None) -> str | None:
     """Run the actual training forward and backward before Trainer exists."""
     import gc  # noqa: E402
+    import traceback  # noqa: E402
     import torch  # noqa: E402
 
     problem = None
@@ -2576,11 +2595,21 @@ def preflight(backend: str, model, batch: dict | None) -> str | None:
             torch.cuda.synchronize()
             if not any(p.grad is not None for p in model.parameters() if p.requires_grad):
                 raise RuntimeError('backward produced no trainable gradients')
-            _prove_optimizer_headroom(device)
+            _prove_optimizer_headroom(device, optimizer_headroom_bytes(model))
             print(f'  pre-flight ({backend}): forward+backward loss {value:.4f}')
             report_memory('after backward + optimizer headroom')
     except Exception as exc:  # OOM and model-specific failures both reject this rung
         problem = f'{type(exc).__name__}: {exc}'
+        # A failed rung must not poison the next one. The traceback pins this
+        # frame's locals, and with them the live autograd graph, so nothing
+        # below (zero_grad, gc, empty_cache) can free it. Measured on the v13
+        # ladder: the clean baseline was 17.31 GiB, then 17.31 / 17.31 /
+        # 19.90 / 21.18 / 21.18 GiB before each successive rung -- +2.6 GiB
+        # leaked per failed attempt, which is why even a 22 MiB alloc failed
+        # at 512. clear_frames() drops those frame locals.
+        tb = getattr(exc, '__traceback__', None)
+        if tb is not None:
+            traceback.clear_frames(tb)
     finally:
         if model is not None:
             model.zero_grad(set_to_none=True)
