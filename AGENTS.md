@@ -23,6 +23,12 @@ Bump `SCRIPT_REVISION` on every trainer behavior change (printed at startup);
 Cell D prints the copied script's size + sha256. The log must show a
 dataset/notebook skew directly — never debug a log that can't prove its code.
 
+## Talk: every reply ends with numbered steps
+The user wants step-by-step guidance, not just a status report. Every
+substantive reply closes with what to do next as explicit numbered steps
+(click/import/attach/run, in order), each naming the exact file, version, or
+button. Never assume they know which version is latest or where to click.
+
 ## Verify before commit (all must pass, exit-status-checked)
 `sync_cells.py`, `py_compile` on touched files, `.freebuff/test_lora_preflight.py`,
 `.freebuff/test_truncation.py`, `.freebuff/test_declared_model_fallback.py`,
