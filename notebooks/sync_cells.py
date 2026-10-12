@@ -393,6 +393,13 @@ def build(check_only: bool) -> list[str]:
                 # with its newline (how the Kaggle editor saves a cell), or the
                 # final line without one (a source file before it was normalised).
                 old = nbcell['source']
+                if isinstance(old, str):
+                    # A notebook Kaggle hands back stores each cell as ONE string
+                    # instead of a list of lines (the same text, a different
+                    # representation). It is reported as drift - it is not the
+                    # serialisation this file writes - but it is normal input,
+                    # so accept it here rather than refusing to write.
+                    old = old.splitlines(keepends=True)
                 assert old and all(l.endswith('\n') for l in old[:-1]), \
                     f'{cell["cell_id"]}: unexpected source convention - refusing to write'
                 nbcell['source'] = lines

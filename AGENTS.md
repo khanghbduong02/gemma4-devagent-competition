@@ -21,6 +21,14 @@ must not exist: on 2026-10-11 Cell R was fixed only in the paste doc, the
 serving notebook kept the old cell, and the reply asked for a hand-paste.
 Register the cell to its notebook first, then change it.
 
+When the user hands a session's notebook back, it arrives with every cell's
+`source` as one string (Kaggle's own form) instead of the list of lines this
+repo writes, plus the run's outputs. Run `python notebooks/sync_cells.py
+--write` and then a plain pass before committing: that normalises the
+representation, keeps the outputs, and is how a run's evidence reaches the repo
+in the form the checks read. The write path accepts both forms; it used to
+refuse the string one.
+
 ## The imported file is the artifact: LF, no BOM, committed
 
 The user imports the working-tree `.ipynb`, not the git blob, so anything that

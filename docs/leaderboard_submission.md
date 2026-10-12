@@ -1,10 +1,10 @@
 # Submitting iteration 10 to the real leaderboard once
 
-**Status: dataset version created (2026-10-10) and verified; iteration 10 HAS
-been run locally - 1/10, trusted 1/7 (see [iteration_log.md](iteration_log.md)).
-The hidden submission is spent and scored: **0.10**, reported 2026-10-11,
-which fires the >0.05 branch of the calibration below - the hidden pipeline is
-materially easier than the local sandbox.**
+**Status: iteration 10 is spent and scored (0.10, reported 2026-10-11), so the
+>0.05 branch of the calibration below fired - the hidden pipeline is materially
+easier than the local sandbox. The next submission is the adapter swap, the
+last section of this file: the same tree with the adapter the 2026-10-11 DDP
+run trained, which the dataset already carries byte-verified.**
 
 Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
 the hidden score with the local run. The local result is now known; the
@@ -42,11 +42,12 @@ one submission at the right moment, not to be the score.
       `timeout_seconds: 120`, `max_time_minutes: 4.5`, `max_turns: 24`,
       `max_tool_calls: 20`. Nothing to run - this version is the one the
       eval session mounts.
-- [x] `adapters/main_lora/adapter_model.safetensors` in that dataset is the
-      **pruned** file: 820 tensors, 489,840,816 B, sha256
-      `96f8001c4b46e02acadcf0fa91de34b4b43ea43050d7c0d93ce71968fb72e7ab`
-      (verified, see above). This is what Cell R asserted again inside the
-      adapter-run session before the vLLM server started.
+- [x] That version was the **scored** one - the pruned rank-16 adapter, 820
+      tensors, 489,840,816 B, sha256 `96f8001c...7e7ab` - and it is *not* what
+      the dataset holds now. Since 2026-10-11 the latest version carries the
+      adapter the DDP run trained (220 tensors, 43,859,880 B, sha256
+      `b2e2f270...`), byte-verified against `submission/` on this machine. The
+      next submission swaps that file in and changes nothing else.
 - [x] The session opens by running **Cell R** (`notebooks/cells/bundle_setup.py`)
       with `ARM = 'adapter'`. In the 2026-10-10 adapter run it found the
       dataset mount (`datasets/bokhangnghunh/gemma4-devagent-submission`), built
@@ -134,3 +135,51 @@ training argument has been re-derived from the hidden rate - see
   becomes: the adapter is not a measurable lever at this budget; the next
   step is the SFT set regeneration + DDP training run on L4x4, and the
   one-per-day submission resumes only once that checkpoint lands.
+
+## Next submission: the adapter swap (2026-10-11)
+
+The steps above describe the **spent** iteration-10 submission. This is the one
+to run next, and it exists because 0.10 (see the calibration table) leaves the
+adapter as the only unmeasured lever: prompts, config and layout are held, so a
+hidden delta against 0.10 is attributable to the training run alone.
+
+**State, all verified on this machine**
+
+- `submission/adapters/main_lora/adapter_model.safetensors` is the trained rank-8
+  q/v adapter, 43,859,880 B, sha256 `b2e2f270...`, 110/110 lora_B non-zero - the
+  file the training session's Cell Q called `REAL`, and the same bytes the
+  dataset holds (downloaded and compared, see
+  [iteration_log.md](iteration_log.md)).
+- Everything else in `submission/` is the scored iteration-10 tree, unchanged:
+  `prompts/system.md`, `eval_config.yaml`, `agent.yaml` with `adapter: main_lora`
+  enabled, `configs/`, `sub_agents/`.
+- No dataset publish step is needed. If one is ever redone from `submission/`,
+  delete `adapters/main_lora/old/` first - it would otherwise ship a duplicate
+  41.8 MiB adapter inside the bundle.
+
+**Steps**
+
+1. Open `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` on Kaggle
+   (import the committed file if the Kaggle copy predates this commit).
+2. Attach, in this session: the competition data, the wheelhouse dataset, the SFT
+   data (`bokhangnghunh/gemma4-devagent-sft-data`, latest version), and the Gemma
+   model instance; `nvidiaL4`, internet off - the four inputs the notebook pins
+   in `metadata.kaggle`.
+3. Run Cell R with `ARM = 'adapter'`. Expect the mount
+   `datasets/bokhangnghunh/gemma4-devagent-submission` and an adapter line of
+   **220 tensors** (not 820) - the r=8 trained file. Record the sha256 it prints;
+   it has to be `b2e2f270...`.
+4. Run Cell A (bundle + harness versions - record `swegemma` / `adk_submission`),
+   then start vLLM, then the eval cell with `RUN_TAG` set to an adapter-swap tag.
+   The local number is a floor, not a gate, but record it.
+5. Save Version (a completed run), then Submissions -> Submit Prediction on that
+   notebook version. One submission; the limit is one per day.
+6. Send the log lines back: Cell R's adapter sha256, the local `Resolved x/10`
+   with its trusted subset, and the hidden score when it lands.
+
+**Reading the score.** The decision rule is written in
+[training_plan.md](training_plan.md), "Status update at iteration 10 hidden
+(0.10)" - ~0.017 per visible task, so a one-or-two-task swing is noise; >= ~0.13
+means keep training and scale the data, 0.083-0.117 is inconclusive at one
+submission, and below ~0.083 means check the package and the served revision
+before concluding anything about training.

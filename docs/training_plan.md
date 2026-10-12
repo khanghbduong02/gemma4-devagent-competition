@@ -1411,8 +1411,8 @@ sample predicted, while every local read said the adapter did nothing.
 
 **What the next submission should change.**
 
-1. `submission/adapters/main_lora/` -> the adapter the next SFT session
-   writes. This file, nothing else.
+1. `submission/adapters/main_lora/` -> the adapter the 2026-10-11 DDP run
+   wrote (trained, and byte-verified in the dataset). This file, nothing else.
 2. Held identical on purpose: `prompts/system.md`, `prompts/analyzer.md`,
    `eval_config.yaml`, `configs/`, the package layout, and the `adapter:`
    wiring in `agent.yaml` (the scored iteration-10 bundle was already the
@@ -1442,3 +1442,28 @@ smallest move worth a verdict is about +0.03 (~2 tasks).
 - Either way this becomes the new hidden baseline, recorded in
   [leaderboard_submission.md](leaderboard_submission.md) - one submission per
   day, spent only on a completed run.
+
+### Stage 1 has run: the adapter exists (2026-10-11)
+
+The bullet above is an artifact now, not a plan. The DDP session trained the
+rank-8 q/v adapter on the regenerated 102-example set, Cell Q read it `REAL`
+(110/110 non-zero lora_B), and the file the run wrote is the one in
+`submission/adapters/main_lora/` and in the Kaggle dataset - byte-verified,
+sha256 `b2e2f270...` (see [iteration_log.md](iteration_log.md)). v20's recipe
+guard behaved too: the rank-16 `checkpoint-13` that killed the v19 session comes
+back as a `stale_checkpoints/` directory instead of a shape mismatch.
+
+What that changes here, and what it does not:
+
+- **The next-submission spec is satisfiable today** - the adapter changes and
+  nothing else does, with the dataset already holding the bytes, so no publish
+  step stands between the run and the submission.
+- **What is still unmeasured is behaviour.** Nothing yet shows the retrained
+  adapter resolves more tasks: the local A/B could not see the *previous*
+  adapter's effect at all (1/10 vs 1/10), and the hold-out A/B in a serving
+  session - the gate this plan names - has not been run for this one either. The
+  training is an input to the hidden comparison, not a result on its own; the
+  submission and the decision rule below are how it gets read.
+- **The data side keeps its priority.** `rich_4077`'s real 17-call trajectory is
+  still the highest-value missing example, and RFT's prerequisite is still a
+  local reward that resolves more than one of ten.

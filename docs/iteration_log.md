@@ -992,3 +992,83 @@ The >0.05 re-derivation the calibration demands is written in
 [training_plan.md](training_plan.md), "Status update at iteration 10 hidden
 (0.10): what training has to change", together with the next submission's
 spec and the decision rule for reading its hidden delta.
+
+## v20 trained on Kaggle: the first real adapter, and what proves it (2026-10-11)
+
+The DDP session ran and the notebook came back with its outputs, so stage 1 has
+a run behind it, not a recipe. Everything below is those outputs (in the
+notebook now committed) plus local byte checks.
+
+- **The right code and the right data were mounted.** Cell D printed `trainer
+  script: 74272 B sha256 5459f179ab30` - the size and hash of the v20 trainer
+  verified against the dataset version earlier the same day - and all four
+  workers printed `trainer script revision: v20-recipe-check`. The data came
+  from `/kaggle/input/datasets/bokhangnghunh/gemma4-devagent-sft-data/`
+  (`sft_train.jsonl -> 102 examples`), and the chat template
+  (`94899c0f...`, 16,934 B) matches the served checkpoint.
+- **The run finished.** Four ranks, `pinning the whole model to cuda:N (no
+  sharding)`, `DDP finished in 672s`; four logging steps, losses 2.115 -> 1.891
+  -> 1.883 -> 1.938, `train_loss 1.957`, `train_runtime 355.6` s, `102
+  sequences` built with 0 skipped and every prompt left-truncated at the chosen
+  1,792-token rung, then `wrote adapter to /kaggle/working/lora_out/final_adapter`.
+- **v20's recipe guard fired, which is the v19 failure staying dead.** Cell F
+  (the single-process fallback cell) found `resume point:
+  /kaggle/working/lora_out/torch/checkpoint-13` and resumed it, while the
+  rank-16 `checkpoint-13` from the pre-diet recipe sits in
+  `lora_out/torch/stale_checkpoints/` - Cell Q reports that one as 599 lora_B
+  tensors / 509.4 MiB / r=16 / regex targets against the resumed r=8 q/v
+  checkpoint. The v19 session died on exactly that mix with a 400-line shape
+  mismatch; here it is a moved directory.
+- **The adapter is a real update, judged by value and not by dtype.** Cell F's
+  [6/6] block and Cell Q both read `110 lora_B tensors, 6,225,920 values, 41.8
+  MiB`, `language_model: 110/110 non-zero, |value| 0.0008606 .. 0.002883`,
+  `VERDICT: REAL`. The competition's own `sample_submission` adapters read 2
+  lora_B tensors, r=4, all-zero, `VERDICT: NO-OP` in the same cell - so the cell
+  distinguishes a trained adapter from the no-op it replaced.
+
+### The artifact that was swapped in, verified
+
+`submission/adapters/main_lora/` now holds the adapter the run wrote:
+
+| file | bytes | tensors | sha256 |
+|---|---|---|---|
+| adapter_model.safetensors | 43,859,880 | 220 (110 A + 110 B) | `b2e2f270e37cce323b170de65c67e974894e1a9ad4ec44c27a6f426e0dcceaf7` |
+| adapter_config.json | 1,195 | - | `8c8d170712d9d7deb7123d92a7bb334aa6698157f6cfe4dc2bd1f0e4320c67c6` |
+
+Read here by parsing the safetensors header and the values: 60 layers, `q_proj`
++ `v_proj`, r=8, alpha=16, base
+`/kaggle/input/datasets/mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit/...`,
+**110/110 lora_B non-zero, |B| 0.0008606 .. 0.0028828** - the same tensor count,
+value count, file size and magnitude range Cell Q printed for
+`/kaggle/working/lora_out/final_adapter`. Every digit the log printed agrees;
+byte-identity with the *session's* file is not provable from this machine (that
+session is gone, and Cell Q hashes nothing), so it is recorded as the strongest
+consistency available rather than as a hash.
+
+**The Kaggle submission dataset already carries exactly these bytes.**
+Downloaded `bokhangnghunh/gemma4-devagent-submission` (38.7 MB, 2026-10-11) and
+compared it file by file with `submission/`:
+`adapters/main_lora/adapter_model.safetensors` is sha256 `b2e2f270...` -
+identical - and every other bundle file matches too (`agent.yaml`
+fbef294ae5dc1d0c, `configs/sampling.yaml` 1e43c84a3fd0c358, `eval_config.yaml`
+629d8c8e957e8ef8, `prompts/analyzer.md` d34f1b373a89b6d9, `prompts/system.md`
+e2f754650925fc9b, `sub_agents/code_analyzer.yaml` c26c3daed10cf481,
+`skills/repo_navigation/SKILL.md` empty in both). The only local extras are
+`dataset-metadata.json` and the `adapters/main_lora/old/` backup, neither of
+which is in the bundle - so keep `old/` out of any re-upload, or it ships a
+second 41.8 MiB copy of the same adapter inside the bundle.
+
+So the adapter swap needs no new dataset version. It also means the dataset no
+longer holds the pruned 820-tensor file that 0.10 was measured on, which is what
+makes the next submission a controlled adapter-only change against it.
+
+### Tool fix this session forced
+
+`notebooks/sync_cells.py --write` refused the notebook Kaggle handed back
+(`AssertionError ... unexpected source convention - refusing to write`): a
+Kaggle download stores each cell's `source` as **one string**, not the list of
+lines this repo writes, so the old assert saw a string of characters instead of
+lines. The write path now normalises either form (the check still reports the
+string form as drift, because it is not the serialisation that round-trips).
+After `--write` the plain pass is 10/10 and the notebook's run outputs are
+intact - only the representation of the cell sources and the JSON layout change.
