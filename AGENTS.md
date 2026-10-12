@@ -27,7 +27,13 @@ repo writes, plus the run's outputs. Run `python notebooks/sync_cells.py
 --write` and then a plain pass before committing: that normalises the
 representation, keeps the outputs, and is how a run's evidence reaches the repo
 in the form the checks read. The write path accepts both forms; it used to
-refuse the string one.
+refuse the string one. A return can also arrive with **every cell id freshly
+assigned** by the editor, which no longer matches the `CELLS` registry: since
+2026-10-12 `--write` adopts the cell whose whole source is already that source
+file (renaming it to the registered id and keeping its outputs) instead of
+appending a blank duplicate and orphaning the run's evidence. Check the write's
+output for `adopted` lines, and diff the outputs against the raw return - a
+normalisation that drops them is a failed delivery, not a tidy-up.
 
 ## The imported file is the artifact: LF, no BOM, committed
 

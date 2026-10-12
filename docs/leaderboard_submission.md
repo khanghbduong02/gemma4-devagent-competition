@@ -202,3 +202,29 @@ hidden delta against 0.10 is attributable to the training run alone.
 means keep training and scale the data, 0.083-0.117 is inconclusive at one
 submission, and below ~0.083 means check the package and the served revision
 before concluding anything about training.
+**Observed in the local run of 2026-10-12, before the submission is spent**
+
+- The re-point happened. The returned notebook carries `datasetVersion`
+  `20612894` in place of `20529783` (the wheelhouse `20507977`, the competition
+  and the model instance are unchanged), and Cell R then printed **220 tensors**,
+  `payload 43,827,200 bytes`, `r=8 on ['q_proj', 'v_proj']`, sha256
+  `b2e2f270...` - the trained adapter, not version 15's 820-tensor file. Step 4's
+  fingerprint is satisfied, so vLLM served the swapped adapter.
+- Cell A (cell 5) read `swegemma 0.2.11`, `adk_submission 0.2.13`,
+  `google-adk 1.36.1`, `vllm 0.19.1`, and reported the iteration-10 prompts and
+  configs in place with every `!include` resolved - the scored tree, not a
+  rebuilt one.
+- The eval cell ended `Resolved 1/10 tasks in this run (iter10)` and `Locally
+  trustworthy subset (7 tasks, wheels/snapshot confounds excluded): resolved
+  1/7`, resolving the same single task as iteration 10 (`rich_4077`). Timeouts
+  fell 8/10 -> 6/10, `[src-fix]` still did not patch (read-only mount), so the
+  three src-layout tasks stay confounded and outside the trusted subset.
+- That is the local floor moving nowhere, which is what this file already says
+  the local number cannot decide. **The submission is not spent yet**, and the
+  hidden delta against 0.10 is still the whole measurement - see the decision
+  rule in [training_plan.md](training_plan.md).
+- One tag to change on the next run: `RUN_TAG` was left at `iter10`, so the
+  eval cell's own detail output came out as `eval_details_iter10` and the
+  diagnose cell's section header read `Outcome per task (eval_details_iter10)` -
+  the same name iteration 10's details had. A fresh tag (`adapter-swap`) keeps
+  the two runs' per-task tables apart in one session.

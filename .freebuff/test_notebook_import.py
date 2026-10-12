@@ -27,14 +27,26 @@ from pathlib import Path
 
 NOTEBOOKS_DIR = Path('notebooks')
 
-# The session settings the SERVING notebook must carry: competition data, the
-# wheelhouse dataset, the SFT dataset and the Gemma model instance, on an L4,
-# with internet off (the 2026-10-10 adapter session this file came from).
+# The session settings the SERVING notebook must carry: the competition, the
+# wheelhouse dataset, the submission bundle and the Gemma model instance, on an
+# L4, with internet off. Never strip this list to "fix" an import - the four
+# inputs are a decision, and a session imported without them starts with nothing
+# attached.
 SERVING = Path('notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb')
+# The submission pin is the entry that moves, by hand, in the session's Data
+# panel: no endpoint exposes a dataset version id (`datasets/view` lists versions
+# with dates and notes but no ids), so re-pointing cannot be done from the repo.
+# It was 20529783 - version 15, the 820-tensor rank-16 adapter that scored 0.10 -
+# until the adapter swap, and is now 20612894: the run that came back with this id
+# served 220 tensors / sha256 `b2e2f270...`, the trained rank-8 file that versions
+# 16 and 17 both carry. 20507977 is identical in this return and in the archived
+# 2026-10-10 one, which is how the wheelhouse is identified; the value asserted
+# here is the pin a scoring session was last observed to run with, so a silent
+# change to it fails this check instead of a submission.
 EXPECTED_SOURCES = [
     {'sourceType': 'competition', 'sourceId': 149921},
     {'sourceType': 'datasetVersion', 'sourceId': 20507977},
-    {'sourceType': 'datasetVersion', 'sourceId': 20529783},
+    {'sourceType': 'datasetVersion', 'sourceId': 20612894},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

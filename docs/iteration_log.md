@@ -1159,3 +1159,73 @@ bundle that scored 0.10.
   download attempts returned `404 ... DownloadDataset` and succeeded a few
   minutes later. Same for `datasets status`, which said `ready` while the
   download endpoint still 404ed.
+## The adapter swap ran: pin re-pointed, the trained adapter served, the local read unchanged (2026-10-12)
+
+The serving notebook came back with a completed run against the trained adapter.
+It answers the two questions the swap runbook left open: which dataset version
+the session mounted, and what the retrained adapter reads locally.
+
+**The pin moved, and the artifact proves which content it served.** The returned
+`metadata.kaggle.dataSources` carries datasetVersion `20612894` where the
+archived 2026-10-10 return had `20529783`; `20507977`, the competition id and the
+model instance id are identical in both files. The submission pin is the one
+entry the runbook asked to be re-pointed by hand, and the change is visible in
+the run itself: the older return's Cell R read **820 tensors, sha256
+`96f8001c...`** - version 15, the rank-16 file that scored 0.10 - while this one
+reads **220 tensors, payload 43,827,200 bytes, `r=8 on ['q_proj', 'v_proj']`,
+sha256 `b2e2f270...`**, the trained rank-8 adapter that versions 16 and 17 both
+carry byte for byte. So `20529783` is version 15 and `20612894` is version 16 or
+17. Which of the two cannot be decided from this machine - the API exposes
+versions with dates and notes but no ids, and the by-number and by-id paths 404 -
+but the served adapter identifies the content, and the content is what the swap
+was for. It happened.
+
+**The local read did not move, which is exactly what the plan predicts.** The
+eval cell ended `Resolved 1/10 tasks in this run (iter10)` and `Locally
+trustworthy subset (7 tasks, wheels/snapshot confounds excluded): resolved 1/7`,
+with the same single task resolved, `rich_4077` (353-character patch, 152 s).
+Iteration 10's local run read the same 1/10 / trusted 1/7 against the 820-tensor
+adapter: two different adapters, one local number. The differences are in the
+failure shape - clock timeouts 8/10 -> 6/10, `projected full run ~10.1 h for 120
+tasks (limit 12 h)`, mean 13.5 s per model call, `patches deleting imports: 16`,
+`patches touching tests: 0`. [training_plan.md](training_plan.md) already says
+the local sample stops being a go/no-go once the hidden rate is known; this run
+is that prediction confirmed rather than a new result, and it leaves the hidden
+score as the only measurement of the swap.
+
+**Two things the run shows that are worth their own line.**
+
+- `analyzer prompt loaded ([analyzer v5] seen in trace): False` for all ten
+  tasks, and the same was true of the previous return - so the analyzer
+  sub-agent's prompt is not reaching the traces in either run. Unchanged by
+  this session, therefore not a regression it introduced, but a prompt that
+  never loads cannot be doing anything.
+- `[src-fix]` still could not patch: `sandbox/setup.py` sits on the read-only
+  competition mount (`[Errno 30]`), so `httpx_3672`, `requests_7315` and
+  `requests_7427` remain wheel-confounded and stay outside the trusted subset,
+  and 26 env-blocked tasks were skipped when filling the sample, as before.
+
+### Tool fix this session forced
+
+A returned notebook can also arrive with **every cell id freshly assigned**: the
+editor replaces ids like `8ee5c828` wholesale. `--write` then found no cell for
+Cell R, A, C, D or E and appended five empty duplicates, which would have left
+this run's 44 outputs - Cell R's fingerprint, Cell E's per-task table - on
+orphaned cells and handed the next import a half-blank notebook.
+`notebooks/sync_cells.py --write` now **adopts** the cell whose whole source is
+already that source file, renames it to the registered id and keeps its outputs,
+and refuses to guess when more than one cell matches. That is the second
+representation problem a returned notebook has forced (the first was the
+one-string `source`); after the write the plain pass is 10/10, and the notebook
+is LF-only with no BOM, 19 cells, 44 outputs and its four inputs intact.
+
+### Provenance
+
+The raw return is archived unmodified at
+`.freebuff/backup/serving-notebook-returned-2026-10-12-adapter-swap.ipynb`
+(580,683 bytes, the editor's own serialisation); the committed notebook is
+617,821 bytes after normalisation. Comparing the two: every cell's source is
+byte-identical, and only the cell ids and the outputs differ, so nothing about
+the session's code changed and the outputs this entry quotes are the ones the
+notebook now carries. The raw archive is a reference copy, not the file to
+import.

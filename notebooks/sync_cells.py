@@ -252,6 +252,17 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding='utf-8', newline='')
 
 
+def source_text(cell: dict) -> str:
+    """A cell's `source` as one string.
+
+    nbformat allows both a list of lines and a single string; Kaggle's own
+    exports use the string and this tool writes the list, and every reader here
+    wants the same text either way.
+    """
+    src = cell.get('source') or ''
+    return src if isinstance(src, str) else ''.join(src)
+
+
 def nb_dumps(nb: dict) -> bytes:
     """The notebook as Kaggle sees it: UTF-8, LF only, one final newline."""
     return (json.dumps(nb, indent=1, sort_keys=False, ensure_ascii=False)
@@ -357,6 +368,33 @@ def build(check_only: bool) -> list[str]:
         if want.endswith('\n'):
             lines.append('')
         nbcell = cells_by_id.get(cell['cell_id'])
+        if nbcell is None and not check_only:
+            # A notebook Kaggle hands back can arrive with EVERY cell id fresh:
+            # the editor reassigns them, so the id this tool writes is gone while
+            # the cell - and this run's outputs on it - is still there. Adding a
+            # blank cell under the right id would leave the run's evidence on an
+            # orphan (and put an empty duplicate in the file the next import
+            # carries), so adopt the cell whose source already IS this source
+            # file, keeping its outputs, and rename it to the registered id.
+            # Matched on the whole source, so a same-named helper elsewhere does
+            # not qualify; only an unambiguous single match is adopted.
+            want_lf = want.replace('\r\n', '\n')
+            matches = [c for c in nb['cells']
+                       if c.get('cell_type') == 'code'
+                       and source_text(c).replace('\r\n', '\n') == want_lf]
+            if len(matches) == 1:
+                nbcell = matches[0]
+                was = nbcell.get('id')
+                cells_by_id.pop(was, None)
+                nbcell['id'] = cell['cell_id']
+                cells_by_id[cell['cell_id']] = nbcell
+                note(True, f'{name}: adopted {book.name} cell {was!r} as'
+                          f' {cell["cell_id"]} ({len(nbcell.get("outputs") or [])}'
+                          ' outputs kept)')
+            elif len(matches) > 1:
+                note(False, f'{name}: {len(matches)} {book.name} cells have this'
+                            ' source - refusing to guess which one to adopt')
+                continue
         if nbcell is None:
             if check_only:
                 note(False, f'{name}: no {book.name} cell {cell["cell_id"]!r} - run --write')
@@ -392,14 +430,12 @@ def build(check_only: bool) -> list[str]:
                 # The last element is '' (what --write writes), the final line
                 # with its newline (how the Kaggle editor saves a cell), or the
                 # final line without one (a source file before it was normalised).
-                old = nbcell['source']
-                if isinstance(old, str):
-                    # A notebook Kaggle hands back stores each cell as ONE string
-                    # instead of a list of lines (the same text, a different
-                    # representation). It is reported as drift - it is not the
-                    # serialisation this file writes - but it is normal input,
-                    # so accept it here rather than refusing to write.
-                    old = old.splitlines(keepends=True)
+                # A notebook Kaggle hands back stores each cell as ONE string
+                # instead of a list of lines (the same text, a different
+                # representation). It is reported as drift - it is not the
+                # serialisation this file writes - but it is normal input,
+                # so accept it here rather than refusing to write.
+                old = source_text(nbcell).splitlines(keepends=True)
                 assert old and all(l.endswith('\n') for l in old[:-1]), \
                     f'{cell["cell_id"]}: unexpected source convention - refusing to write'
                 nbcell['source'] = lines
