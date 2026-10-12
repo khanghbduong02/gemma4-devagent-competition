@@ -153,9 +153,14 @@ hidden delta against 0.10 is attributable to the training run alone.
 - Everything else in `submission/` is the scored iteration-10 tree, unchanged:
   `prompts/system.md`, `eval_config.yaml`, `agent.yaml` with `adapter: main_lora`
   enabled, `configs/`, `sub_agents/`.
-- No dataset publish step is needed. If one is ever redone from `submission/`,
-  delete `adapters/main_lora/old/` first - it would otherwise ship a duplicate
-  41.8 MiB adapter inside the bundle.
+- The dataset was re-published from `submission/` on 2026-10-12 as **version
+  17** so the newest version is unambiguous; its version note carries the
+  fingerprint. The staged copy excluded `adapters/main_lora/old/` (a backup that
+  would otherwise ship a duplicate 41.8 MiB adapter) and `dataset-metadata.json`
+  (Kaggle keeps the dataset's own metadata out of the file tree). v17 is `Ready`,
+  downloads cleanly, and is byte-identical to both `submission/` and v16, file
+  for file. The **weights are unchanged by this publish** - the real change in
+  this swap is v15's 820-tensor rank-16 file becoming the 220-tensor rank-8 one.
 
 **Steps**
 
@@ -168,14 +173,15 @@ hidden delta against 0.10 is attributable to the training run alone.
    internet off. **The SFT dataset is training-side only and is not attached
    here**: `gemma4-devagent-sft-data` carries the trainer and the 102 examples,
    which the scored bundle never reads.
-3. **Set the submission dataset to its newest version - 16, notes "Update new
-   lora", created 2026-10-11T10:13:23Z.** An imported notebook pins dataset
-   *version* ids, and the ids in `metadata.kaggle` were captured before version
-   16 existed (from the 2026-10-10 session), when the newest version was 15: the
-   *scored* 820-tensor bundle. Kaggle honours
-   the pin, so an import that is not re-pointed serves iteration 10's adapter
-   again and the swap is lost without an error. No public API exposes a version
-   id, so this click cannot be made from the repo.
+3. **Set the submission dataset to its newest version - 17, created
+   2026-10-12T03:21:23Z, whose note names the fingerprint.** An imported notebook
+   pins dataset *version* ids, and the ids in `metadata.kaggle` were captured
+   before version 16 existed (from the 2026-10-10 session), when the newest
+   version was 15: the *scored* 820-tensor bundle. Kaggle honours the pin, so an
+   import that is not re-pointed serves iteration 10's adapter again and the swap
+   is lost without an error. No public API exposes a version id, so this click
+   cannot be made from the repo. Versions 16 and 17 hold the same trained bytes;
+   anything numbered 15 or lower does not.
 4. Run Cell R with `ARM = 'adapter'`. Expect the mount
    `datasets/bokhangnghunh/gemma4-devagent-submission` and the trained file:
    **220 tensors**, `payload 43,827,200 bytes`, `r=8 on ['q_proj', 'v_proj']`,

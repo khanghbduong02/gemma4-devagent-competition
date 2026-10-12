@@ -70,6 +70,15 @@ proves which version arrived: 220 tensors / `r=8` / sha256 `b2e2f270...` is
 version 16, 820 tensors / `r=16` is version 15.
 
 ## Verify a published dataset's bytes, not its sizes
+Two CLI traps. Give `datasets version -p` a Windows path with **backslashes**:
+the uploader's resumable-upload bookkeeping flattens only `os.path.sep`, so a
+forward-slash path survives as nested directories under `%TEMP%/.kaggle/uploads`
+that were never created, and every small file dies with `[Errno 2]` *after* the
+adapter has uploaded (the version is still not created - the rebuild is atomic -
+but each attempt re-uploads 39 MB). And a version that reports `Ready` is not
+immediately downloadable: `404 ... DownloadDataset` for a few minutes is
+expected, not a broken publish.
+
 `kaggle` is not installed system-wide; a project-local copy lives at
 `.freebuff/tools/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
 .freebuff/tools/kaggle-venv`, then `.../Scripts/python.exe -m pip install

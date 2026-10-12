@@ -1118,3 +1118,44 @@ and the click stays manual.
 `.freebuff/sandbox/kaggle-venv` is deleted by the repo's own verification suite -
 which is where it went twice today. It now lives at `.freebuff/tools/kaggle-venv`
 and the standing rule says so.
+
+## Version 17 published: the trained adapter, and the fingerprint in the version note (2026-10-12)
+
+The dataset page showed its newest version as 17 hours old, which reads like a
+stale lora. It was not: version 16 already carried exactly the trained file, and
+a fresh download before publishing proved it again (adapter sha256 `b2e2f270...`,
+and every other bundle file equal to `submission/`, file for file). Age is the
+upload time of that version, not a property of the weights.
+
+What the re-publish adds is the one thing a human picking a version can see:
+**version notes**. v16's note was "Update new lora", which says nothing about
+which lora; v17's names it - rank-8 `q_proj`+`v_proj`, 220 tensors, 110/110
+non-zero lora_B, sha256 `b2e2f270...`, and that v15 (820 tensors, r=16) is the
+bundle that scored 0.10.
+
+- **Published** 2026-10-12T03:21:23Z from `submission/`, staged without
+  `adapters/main_lora/old/` and without `dataset-metadata.json`; the CLI
+  uploaded the directories as zips and Kaggle ingested them back into the same
+  nested tree (`adapters/main_lora/adapter_model.safetensors`, `prompts/`,
+  `configs/`, ...), 43,883,853 bytes total, identical to v16's.
+- **Verified**: status `Ready`; a download compares file for file with
+  `submission/` (diff exit 0); the adapter in it is 220 tensors, 110/110
+  non-zero lora_B, |B| 0.0008606 .. 0.0028828, config r=8 alpha=16 on
+  `['q_proj', 'v_proj']`; no `old/` directory and no metadata file in the tree.
+- **Nothing about the experiment changed.** The hidden comparison this prepares
+  is still v15's adapter (which scored 0.10) against the 220-tensor rank-8
+  adapter; v17 is that same file with a better label.
+
+### Two CLI traps worth keeping
+
+- `kaggle datasets version -p <dir>` on this checkout **must be given a Windows
+  path with backslashes**. `ResumableUploadContext.get_upload_info_file_path`
+  flattens only `os.path.sep`, so a forward-slash path (`D:/x/y`) survives as
+  nested directories under `%TEMP%\.kaggle\uploads\` that were never created
+  and every small file dies with `[Errno 2] No such file or directory` *after*
+  the big adapter has uploaded. Both failed attempts exited 1 and created no
+  version - a rebuild is atomic - but the 39 MB was uploaded each time.
+- A version that reports `Ready` is not immediately downloadable: the first
+  download attempts returned `404 ... DownloadDataset` and succeeded a few
+  minutes later. Same for `datasets status`, which said `ready` while the
+  download endpoint still 404ed.
