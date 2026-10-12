@@ -161,21 +161,34 @@ hidden delta against 0.10 is attributable to the training run alone.
 
 1. Open `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` on Kaggle
    (import the committed file if the Kaggle copy predates this commit).
-2. Attach, in this session: the competition data, the wheelhouse dataset, the SFT
-   data (`bokhangnghunh/gemma4-devagent-sft-data`, latest version), and the Gemma
-   model instance; `nvidiaL4`, internet off - the four inputs the notebook pins
-   in `metadata.kaggle`.
-3. Run Cell R with `ARM = 'adapter'`. Expect the mount
-   `datasets/bokhangnghunh/gemma4-devagent-submission` and an adapter line of
-   **220 tensors** (not 820) - the r=8 trained file. Record the sha256 it prints;
-   it has to be `b2e2f270...`.
-4. Run Cell A (bundle + harness versions - record `swegemma` / `adk_submission`),
+2. Attach the four inputs this file's earlier sessions used - the competition,
+   `metric/gemma-4-developer-agent-wheelhouse`,
+   `bokhangnghunh/gemma4-devagent-submission`, and
+   `google/gemma-4/Other/gemma-4-31b-it-qat-w4a16-ct/2` - with `nvidiaL4` and
+   internet off. **The SFT dataset is training-side only and is not attached
+   here**: `gemma4-devagent-sft-data` carries the trainer and the 102 examples,
+   which the scored bundle never reads.
+3. **Set the submission dataset to its newest version - 16, notes "Update new
+   lora", created 2026-10-11T10:13:23Z.** An imported notebook pins dataset
+   *version* ids, and the ids in `metadata.kaggle` were captured before version
+   16 existed (from the 2026-10-10 session), when the newest version was 15: the
+   *scored* 820-tensor bundle. Kaggle honours
+   the pin, so an import that is not re-pointed serves iteration 10's adapter
+   again and the swap is lost without an error. No public API exposes a version
+   id, so this click cannot be made from the repo.
+4. Run Cell R with `ARM = 'adapter'`. Expect the mount
+   `datasets/bokhangnghunh/gemma4-devagent-submission` and the trained file:
+   **220 tensors**, `payload 43,827,200 bytes`, `r=8 on ['q_proj', 'v_proj']`,
+   sha256 `b2e2f270...`. If it prints **820 tensors** / `r=16` / an 842-character
+   target pattern, the session is holding version 15: switch the version in the
+   sidebar and re-run Cell R - do not start vLLM until the line says 220.
+5. Run Cell A (bundle + harness versions - record `swegemma` / `adk_submission`),
    then start vLLM, then the eval cell with `RUN_TAG` set to an adapter-swap tag.
    The local number is a floor, not a gate, but record it.
-5. Save Version (a completed run), then Submissions -> Submit Prediction on that
+6. Save Version (a completed run), then Submissions -> Submit Prediction on that
    notebook version. One submission; the limit is one per day.
-6. Send the log lines back: Cell R's adapter sha256, the local `Resolved x/10`
-   with its trusted subset, and the hidden score when it lands.
+7. Send the log lines back: Cell R's tensor count and sha256, the local
+   `Resolved x/10` with its trusted subset, and the hidden score when it lands.
 
 **Reading the score.** The decision rule is written in
 [training_plan.md](training_plan.md), "Status update at iteration 10 hidden

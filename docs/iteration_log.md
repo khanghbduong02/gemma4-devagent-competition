@@ -1072,3 +1072,49 @@ lines. The write path now normalises either form (the check still reports the
 string form as drift, because it is not the serialisation that round-trips).
 After `--write` the plain pass is 10/10 and the notebook's run outputs are
 intact - only the representation of the cell sources and the JSON layout change.
+
+## Which dataset a session attaches, and the pinned version that nearly ate the swap (2026-10-11)
+
+Two datasets, two sessions, and they are not interchangeable:
+
+| dataset | holds | attached by |
+|---|---|---|
+| `bokhangnghunh/gemma4-devagent-sft-data` | the trainer script + 102 train + 24 hold-out examples + `manifest.json` | the training notebook only (Cell D copies the trainer out of it) |
+| `bokhangnghunh/gemma4-devagent-submission` | the scored bundle: prompts, configs, `agent.yaml`, `adapters/main_lora` | the serving notebook only |
+
+The SFT set is never attached to a scoring session and the submission bundle is
+never attached to a training one. The adapter-swap runbook's step 2 previously
+listed the SFT dataset among the serving session's inputs; it is corrected, and
+the answer to "why do I need another dataset" is: only the training session does,
+and only for the trainer and the examples.
+
+**The submission dataset's version history matters more than its existence.** The
+API reports 16 versions; the two that matter are v15 (2026-10-10T05:39:04Z,
+"Iteration 10 v2: pruned adapter, enabled in agent.yaml") - the 820-tensor
+rank-16 bundle that scored 0.10 - and v16 (2026-10-11T10:13:23Z, "Update new
+lora"), which is the trained rank-8 adapter, downloaded and byte-verified against
+`submission/` earlier today. The trained adapter is therefore published; nothing
+is pending on the dataset side.
+
+**What is pending is the pin.** `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb`
+carries four `metadata.kaggle.dataSources`, among them `datasetVersion` ids
+20507977 and 20529783, captured in the 2026-10-10 session - before v16 existed.
+Kaggle honours those ids on import, so a session imported from the committed file
+mounts **v15**, the adapter that already scored 0.10, and the swap is lost with
+no error: Cell R would rebuild the working copy from v15 and report `r=16` /
+820 tensors as a perfectly valid adapter, because its checks are recipe-derived
+rather than pinned to a byte count (deliberately, see its header - a hard-coded
+payload made it lie the last time the recipe moved). The controls are therefore:
+re-point the dataset to its newest version in the session's Data panel, and read
+the fingerprint Cell R prints - 220 tensors / `r=8 on ['q_proj', 'v_proj']` /
+sha256 `b2e2f270...` is v16, 820 tensors / `r=16` is v15. I found no endpoint
+that exposes a dataset version id: `datasets/view` returns all 16 versions with
+dates and notes but no ids, and the version-by-number and version-by-id paths I
+probed 404. Re-pinning the notebook from this machine is therefore not possible,
+and the click stays manual.
+
+**Tooling note.** `.freebuff/test_cell_r.py` starts with
+`shutil.rmtree(.freebuff/sandbox)`, so the kaggle CLI environment documented at
+`.freebuff/sandbox/kaggle-venv` is deleted by the repo's own verification suite -
+which is where it went twice today. It now lives at `.freebuff/tools/kaggle-venv`
+and the standing rule says so.

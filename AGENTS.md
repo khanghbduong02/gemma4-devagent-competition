@@ -54,11 +54,28 @@ publish a new dataset version (`kaggle datasets version -p training/data
 file size, and tell the user to attach the latest version — Kaggle pins
 dataset versions, and a stale re-run burns a whole session silently.
 
+Two datasets, two sessions, never mixed up. `gemma4-devagent-sft-data` is
+training input (trainer + 102 examples + hold-out + manifest) and goes in the
+training notebook only; the scored session attaches the competition, the
+wheelhouse, `gemma4-devagent-submission` and the Gemma model instance, and never
+the SFT set. A pinned id is not the dataset's current version: the serving
+notebook's `metadata.kaggle.dataSources` was captured on 2026-10-10, when the
+newest submission version was 15 (the scored 820-tensor bundle), while the
+trained adapter landed as version 16 — so an import that is not re-pointed
+serves the old adapter and burns a submission with no error anywhere. No endpoint
+found so far exposes a dataset version id (`datasets/view` lists versions with
+dates and notes but no ids; the by-number and by-id paths 404), so re-pointing is
+a manual click in the session's Data panel. The fingerprint Cell R prints is what
+proves which version arrived: 220 tensors / `r=8` / sha256 `b2e2f270...` is
+version 16, 820 tensors / `r=16` is version 15.
+
 ## Verify a published dataset's bytes, not its sizes
 `kaggle` is not installed system-wide; a project-local copy lives at
-`.freebuff/sandbox/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
-.freebuff/sandbox/kaggle-venv`, then `.../Scripts/python.exe -m pip install
-kaggle`). Auth is the `KAGGLE_API_TOKEN` environment variable.
+`.freebuff/tools/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
+.freebuff/tools/kaggle-venv`, then `.../Scripts/python.exe -m pip install
+kaggle`). Not under `.freebuff/sandbox/`: `.freebuff/test_cell_r.py` opens with
+`shutil.rmtree(.freebuff/sandbox)`, so the suite deletes that directory every
+time it runs — which is where the environment kept disappearing to. Auth is the `KAGGLE_API_TOKEN` environment variable.
 `kaggle datasets files <owner>/<slug>` lists the latest version; download it
 (`kaggle datasets download -p <dir> --unzip`) and sha256-compare against
 `training/data/` - matching sizes are not proof, matching bytes are.
