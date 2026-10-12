@@ -951,3 +951,44 @@ match the tracked notebook's, `Resolved 1/10 (iter10)`, trusted `1/7`. The
 working-tree notebook was restored to commit `0528335`, so the file on disk
 equals the committed artifact; the archive is a reference copy, not the file
 to import.
+
+## SFT dataset freshness, verified against Kaggle (2026-10-11)
+
+The iteration-10 prep entry left one warning: the attached SFT dataset embeds
+the old `system.md` and the old budget block, so regenerate the export before
+the next training run. That is now done and proven end to end.
+
+- **A fresh export is byte-identical.** `python training/export_sft.py
+  --out-dir .freebuff/sandbox/export_check` (2026-10-11, exit 0) wrote
+  sft_train.jsonl / sft_holdout.jsonl / manifest.json, all three equal to
+  `training/data/` byte for byte (sha256 61e327dc65d5817c / d1defbead0e5d736
+  / 944dd05c85e3ec0c). The manifest's input hashes match the current
+  `submission/prompts/system.md`, `submission/eval_config.yaml` and
+  `training/holdout_tasks.json` under the script's own LF-text hashing, and
+  the first training example carries the iteration-10 pace block verbatim
+  (`Pace: spend the clock like this`, `20 tool calls`, `by call 4`,
+  `budget_warning`).
+- **The attached trainer is v20 and carries the truncation fix.**
+  `training/data/training/train_lora_sft.py` equals `training/train_lora_sft.py`
+  (74,272 B, sha256 5459f179ab30c684), prints `SCRIPT_REVISION =
+  "v20-recipe-check"`, contains the left-truncation and recipe-check code, and
+  py_compiles; its Kaggle-cell twin (`notebooks/cells/train_lora_sft.py`) also
+  compiles.
+- **Kaggle serves exactly these bytes.** `kaggle datasets files
+  bokhangnghunh/gemma4-devagent-sft-data` lists the latest version created
+  2026-10-11 04:59 UTC (= 23:59 local on 2026-10-10, seconds after the v20
+  payload refresh); a full download is byte-identical to `training/data/` for
+  all four files: train_lora_sft.py 74,272 B sha256 5459f179ab30c684,
+  sft_train.jsonl 3,951,094 B sha256 61e327dc65d5817c, sft_holdout.jsonl
+  954,159 B sha256 d1defbead0e5d736, manifest.json 2,523 B sha256
+  944dd05c85e3ec0c. Nothing to republish.
+
+So the next training session only has to attach the latest version of
+`bokhangnghunh/gemma4-devagent-sft-data`; Cell D prints the copied trainer's
+size + sha256 and both trainer copies print their revisions, so the session
+log proves on the spot which trainer and which SFT data were mounted.
+
+The >0.05 re-derivation the calibration demands is written in
+[training_plan.md](training_plan.md), "Status update at iteration 10 hidden
+(0.10): what training has to change", together with the next submission's
+spec and the decision rule for reading its hidden delta.

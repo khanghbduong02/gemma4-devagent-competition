@@ -46,6 +46,15 @@ publish a new dataset version (`kaggle datasets version -p training/data
 file size, and tell the user to attach the latest version — Kaggle pins
 dataset versions, and a stale re-run burns a whole session silently.
 
+## Verify a published dataset's bytes, not its sizes
+`kaggle` is not installed system-wide; a project-local copy lives at
+`.freebuff/sandbox/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
+.freebuff/sandbox/kaggle-venv`, then `.../Scripts/python.exe -m pip install
+kaggle`). Auth is the `KAGGLE_API_TOKEN` environment variable.
+`kaggle datasets files <owner>/<slug>` lists the latest version; download it
+(`kaggle datasets download -p <dir> --unzip`) and sha256-compare against
+`training/data/` - matching sizes are not proof, matching bytes are.
+
 ## Prove which code ran
 Bump `SCRIPT_REVISION` on every trainer behavior change (printed at startup);
 Cell D prints the copied script's size + sha256. The log must show a

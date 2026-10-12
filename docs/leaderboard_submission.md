@@ -114,8 +114,9 @@ Rules of thumb, updated now that the local number is real:
 Filled 2026-10-11: the score came back **0.10**, so the >0.05 case is the one
 that fired - the hidden pipeline is materially easier than the local sandbox.
 The local 1/10 is now a pessimistic floor rather than a rate estimate, and the
-training argument has to be re-derived from the hidden rate (see
-[iteration_log.md](iteration_log.md)).
+training argument has been re-derived from the hidden rate - see
+[training_plan.md](training_plan.md), "Status update at iteration 10 hidden
+(0.10)", for the next submission's spec and its decision rule.
 
 ## After the submission
 

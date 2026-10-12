@@ -1355,3 +1355,90 @@ Combined with resolution 1/7 vs 1/7, there is no dimension on which the LoRA ear
 ~490 MB and its deployment complexity. The next experiment's zero-arm is the base arm;
 an adapter re-earns its place only if a future iteration's retrained LoRA beats arm B
 on a batch big enough to clear this example's noise.
+
+## Status update at iteration 10 hidden (0.10): what training has to change
+
+The calibration in [leaderboard_submission.md](leaderboard_submission.md) was
+written before the score and says the >0.05 case has to re-derive its training
+argument from the hidden rate alone, because the local sample is now known to
+be pessimistic. This is that re-derivation, and the spec for the next
+submission.
+
+**The number.** Iteration 10 hidden = 0.10, about 6 of ~60 visible tasks. The
+scored bundle served the adapter the submission dataset carried (the pruned
+820-tensor file), with the iteration-10 prompts and config. Locally the same
+bundle read 1/10, trusted 1/7, and the adapter-vs-base A/B read 1/10 vs 1/10 -
+so the hidden pipeline resolved about six times the task count the local
+sample predicted, while every local read said the adapter did nothing.
+
+**What the hidden rate alone supports.**
+
+- Resolution is real and headroom is large: ~90% of the visible set is
+  unresolved behind the same prompts, config and deployment that just
+  produced six resolutions. Nothing in the 0.10 says *why* the other ~54
+  failed - the hidden pipeline exposes no traces - so the specific targets
+  this plan has been naming (pacing, import discipline, one-shot patch shape)
+  remain local-trace hypotheses, not hidden evidence.
+- The prediction error has a direction: the local sandbox under-resolves, so
+  local numbers can no longer serve as go/no-go. The A/B's "1/7 vs 1/7" is
+  exactly the read this invalidates; local results stay useful as a floor and
+  as per-task failure descriptions.
+- The ladder's stage-1 trigger ("a trainable base + one hidden score read")
+  is now fully satisfied: the base is the unsloth 4-bit Gemma-4 31B and 0.10
+  is the read. Stages 2-5 are *not* unblocked by it: RFT/DPO/GRPO learn from
+  your own rollouts and the hidden pipeline exports none, so their gates stay
+  the local reward (RFT's formal trigger - one resolved rollout, >= 1/10 -
+  was already met by rich_4077, but one trajectory is not a dataset; GRPO
+  still parked below the repeatable 2/10).
+- The only bundle-side levers are prompts/config and the adapter. Prompts and
+  config are held for now, which leaves one controlled experiment: change the
+  adapter, keep everything else identical, and the hidden delta against 0.10
+  is attributable to the training change alone.
+
+**Why the adapter is the change, and the only one.**
+
+- The current adapter's hidden effect has never been isolated: 0.10 is the
+  first hidden number and it already carries the adapter, so a retrained
+  adapter submitted against it is the first A/B the hidden pipeline can
+  actually score.
+- The training side is refreshed and verified: the SFT export re-runs
+  byte-identical to `training/data/`, and the v20 trainer with the
+  left-truncation fix is attached and byte-verified against Kaggle's latest
+  dataset version (see [iteration_log.md](iteration_log.md), 2026-10-11).
+- Cost is bounded and known: one L4x4 session (the DDP cell, Cell F single-GPU
+  as the fallback), one adapter in an existing slot (Gate 1 measured the KV
+  cost as deployable), one submission.
+
+**What the next submission should change.**
+
+1. `submission/adapters/main_lora/` -> the adapter the next SFT session
+   writes. This file, nothing else.
+2. Held identical on purpose: `prompts/system.md`, `prompts/analyzer.md`,
+   `eval_config.yaml`, `configs/`, the package layout, and the `adapter:`
+   wiring in `agent.yaml` (the scored iteration-10 bundle was already the
+   adapter arm). A prompt edit made before this submission destroys the
+   attribution.
+3. Training side (not scored, but part of the change): attach the latest
+   `gemma4-devagent-sft-data` version - the one created 2026-10-11 04:59 UTC -
+   so the session trains on the iteration-10 system prompt with the
+   truncated-tail fix active.
+4. Read the local numbers first (the standing gate), then spend the one
+   submission on the completed run; record the result against 0.10.
+
+**Decision rule for the result.** One visible task is ~0.017 and ~60 visible
+tasks carry the score, so a one-or-two-task swing is sampling noise; the
+smallest move worth a verdict is about +0.03 (~2 tasks).
+
+- **>= ~0.13 (~8+ tasks)**: the trained adapter moved the hidden score. Keep
+  training and scale the data side first (the ranked list above, starting
+  with the self-distillation pass); RL stays gated on the local reward.
+- **0.083-0.117 (5-7 tasks)**: inconclusive at one submission - not a loss.
+  The adapter-by-weights hypothesis is unconfirmed; the next change is the
+  dataset/trajectory work, and the self-distillation item is also what RFT
+  needs, so it is the next data-side move whatever this delta.
+- **< ~0.083**: a regression; check the package and the served revision
+  before concluding anything about training - a broken or stale adapter also
+  scores low.
+- Either way this becomes the new hidden baseline, recorded in
+  [leaderboard_submission.md](leaderboard_submission.md) - one submission per
+  day, spent only on a completed run.
