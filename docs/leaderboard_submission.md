@@ -2,7 +2,9 @@
 
 **Status: dataset version created (2026-10-10) and verified; iteration 10 HAS
 been run locally - 1/10, trusted 1/7 (see [iteration_log.md](iteration_log.md)).
-The hidden submission is still unspent.**
+The hidden submission is spent and scored: **0.10**, reported 2026-10-11,
+which fires the >0.05 branch of the calibration below - the hidden pipeline is
+materially easier than the local sandbox.**
 
 Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
 the hidden score with the local run. The local result is now known; the
@@ -90,7 +92,7 @@ Fill this row when the score appears:
 | Run | Sample | Resolved | Notes |
 |---|---|---|---|
 | iteration 10 local | 10 public | **1/10, trusted 1/7** | rich_4077 resolved in 124 s; src-fix NOT applied; 8/10 clock timeouts at 17.5 s/call |
-| iteration 10 hidden | ~60 visible / ~120 | score ___ (tasks = score / 0.017) | vs iteration-10 local 1/10 |
+| iteration 10 hidden | ~60 visible / ~120 | **0.10** = ~6 visible tasks (score / 0.017), ~12 of ~120 if the rate holds | vs iteration-10 local 1/10; fired the >0.05 branch - hidden pipeline materially easier, local sample now a pessimistic floor |
 
 Rules of thumb, updated now that the local number is real:
 
@@ -109,12 +111,19 @@ Rules of thumb, updated now that the local number is real:
   a 0.05 hidden rate is ~3 of 60 visible tasks, and roughly twice that many
   across the full split.
 
+Filled 2026-10-11: the score came back **0.10**, so the >0.05 case is the one
+that fired - the hidden pipeline is materially easier than the local sandbox.
+The local 1/10 is now a pessimistic floor rather than a rate estimate, and the
+training argument has to be re-derived from the hidden rate (see
+[iteration_log.md](iteration_log.md)).
+
 ## After the submission
 
 - Record in [iteration_log.md](iteration_log.md): date, score, the local
   numbers from the same notebook version (already there), and whether
   `[src-fix] PATCHED` appeared (it did not - wheel confounds explain part of
-  the local rate on all three requests/httpx tasks).
+  the local rate on all three requests/httpx tasks). (Recorded 2026-10-11:
+  hidden 0.10, ~6 visible tasks.)
 - Do not spend a second submission until a local change moves the trusted
   subset, or the src-fix changes the source of the local number.
 - If the score is above zero, the hidden grading has demonstrated resolution;

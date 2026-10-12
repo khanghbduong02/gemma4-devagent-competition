@@ -901,3 +901,53 @@ cuda:0's and the guard never looks at the card that holds the head. The probe is
 a real forward+backward and would have OOMed there, so the risk is a rung
 refused or accepted on the wrong card's numbers - worth measuring per device
 next.
+
+## Iteration 10 hidden result: 0.10 - the >0.05 branch fired
+
+Reported 2026-10-11. The hidden (leaderboard) score of the iteration-10
+submission - the bundle the leaderboard checklist records as spent on this
+exact tree - is **0.10**: about **6 of ~60 visible tasks** at the written
+0.017-per-task conversion, or ~12 of ~120 if the rate holds across the full
+split.
+
+Against the calibration written down before the score
+([leaderboard_submission.md](leaderboard_submission.md)), the **>0.05 branch
+fired**: the hidden pipeline is materially easier than the local sandbox, as
+that branch anticipated (no wheel shadowing there; `inline_snapshot`/`httpbin`
+present). Consequences, straight from that document:
+
+- Resolution is demonstrated, so the condition for collecting a reward signal
+  is met: RFT/GRPO is worth doing.
+- The local 1/10 / trusted 1/7 is from now on a pessimistic floor, not a rate
+  estimate, and the "what would training change" argument has to stand on the
+  hidden rate instead of the local one. On the hidden rate alone the headroom
+  is ~90% of the visible set, and a next submission with unchanged prompts
+  and config but a post-training adapter becomes a controlled comparison the
+  local A/B could never give.
+- The second-submission gate is unchanged: no resubmission until a local
+  change moves the trusted subset (next: the SFT regeneration + the DDP
+  training run) or the src-fix changes the source of the local number.
+- src-fix status unchanged: it did not patch locally (read-only mount), and
+  the hidden pipeline runs the hosts' environment, not this notebook's patch,
+  so no visible resolution is attributable to it.
+
+What the number cannot do is attribute failures: the hidden pipeline exposes
+no traces, so which of the ~54 unresolved visible tasks failed and why is
+unknown. The behavior-shaped modes in the local traces (deleted import lines,
+no-edit clocks, empty patches) remain the candidates the training set targets;
+this score neither confirms nor contradicts that attribution.
+
+### Provenance of this number
+
+The scored Kaggle notebook version was retrieved on 2026-10-11 and archived
+unmodified at `.freebuff/backup/adapter-notebook-scored-iter10-download.ipynb`
+(sha256 `adcf6b84a965cf1530e1efa94fa212a35d8645593afcd2c0893fad6430024acf`,
+517,235 bytes, single-line JSON, 0 CR / no BOM, inputs intact: competition
+149921, datasetVersions 20507977 / 20529783, modelInstanceVersion 897258,
+`nvidiaL4`, internet off). Its cells are the scored set - Cell R as of
+`b17c5db` (the pre-`036190f` check) plus the four cells whose only difference
+from HEAD is a trailing newline added by the `43428f0` sync - and its outputs
+match the tracked notebook's, `Resolved 1/10 (iter10)`, trusted `1/7`. The
+working-tree notebook was restored to commit `0528335`, so the file on disk
+equals the committed artifact; the archive is a reference copy, not the file
+to import.
