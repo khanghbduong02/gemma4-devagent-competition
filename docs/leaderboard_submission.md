@@ -286,6 +286,24 @@ and the swap can still go in today.
    kernels (a ~800-byte nbconvert log, no output files). Neither says anything
    about the run.
 
+**Which version can be submitted (2026-10-13).** Any saved version: the UI is a
+version dropdown and the CLI flag is `-v`, and the *number* changes nothing
+about the failure - both attempts came back with 0 bytes received, before any
+content ran. What does differ per version is the pin. A version saved before
+the re-point carries `datasetVersion` 20529783 (the 820-tensor rank-16 adapter
+that scored 0.10), so its rerun serves the old adapter and the swap is lost
+with no error; a save made from the imported or returned notebook carries
+20612894. The kernel is at **version 28**, so the failed attempts were version
+26, two saves back; the latest version was read here and carries 20612894, and
+its sources differ from the committed notebook only in
+`RUN_TAG = 'adapter-swap'`. Version-qualified reads are not possible from this
+machine - `kernels pull <ref>/<version>` returns 403 on the new gateway and 404
+on the legacy one, and no endpoint lists a version's pins - so any single older
+version (24-27) has to be checked in the UI: switch to it and read the Data
+panel, or its saved Cell R output, which prints `220 tensors` + sha256
+`b2e2f270...` for the trained adapter and `820 tensors` / `r=16` for the old
+one.
+
 **Leaderboard context (2026-10-12).** The top scores are 0.24/0.24/0.22 while
 our one scored entry is 0.10, and discussion #748051 ("The top of the
 leaderboard is dominated by those who trained LoRA's", 2026-10-10) - plus the
