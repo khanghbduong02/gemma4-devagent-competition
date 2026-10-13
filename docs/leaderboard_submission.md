@@ -228,3 +228,68 @@ before concluding anything about training.
   diagnose cell's section header read `Outcome per task (eval_details_iter10)` -
   the same name iteration 10's details had. A fresh tag (`adapter-swap`) keeps
   the two runs' per-task tables apart in one session.
+
+**Status 2026-10-13: step 6 was executed and the submission errored twice** -
+not in the notebook and not in the bundle. The section below has the refs, the
+evidence and the rules that came out of it; the run itself was made on Kaggle
+with `RUN_TAG = 'adapter-swap'` (the only source diff between the submitted
+version and the committed notebook).
+
+## The adapter-swap submission errored twice: the "Kaggle Error" class (2026-10-13)
+
+Both attempts are `SubmissionStatus.ERROR`, `totalBytes: 0`, with Kaggle's
+generic text - "A system error. Please try resubmitting to resolve the error and
+contact Kaggle Support if it persists.":
+
+| ref | created (UTC) | source | status | bytes |
+|---|---|---|---|---|
+| 57097020 | 2026-10-12 05:40:47 | Notebook Gemma 4 Developer Agent - Khang Duong \| Version 26 | ERROR | 0 |
+| 57101501 | 2026-10-12 08:37:12 | Notebook Gemma 4 Developer Agent - Khang Duong \| Version 26 | ERROR | 0 |
+| 57035315 | 2026-10-10 07:34:35 | (no description) | COMPLETE | 43,208 |
+
+**This is not the bundle.** The same error text is the competition's dominant
+failure, and the hosts pinned the explanation: discussion #747519 ("Update on
+'Kaggle Error' Submissions & Queue Delays", 2026-10-08) - L4 queue overloading
+marked submissions "Kaggle Error" after >15 h of waiting *even when they
+eventually ran*; the queue allowance was extended, affected runs are being
+reprocessed automatically, and a pending-submission limit was added (one
+scoring submission at a time, separate from the 1/day limit). The threads still
+open on 2026-10-12/13 (#743683, #746480, #748500) show the backlog is not gone:
+scoring takes 22-46 h, runs sit at "Notebook Running" for one to two days, and
+further submissions are blocked while one is pending. Both refs above fit the
+pattern - created 05:40 and 08:37 UTC, ERROR later the same day, 0 bytes.
+
+**What it did not cost.** `kaggle competitions submission-limits
+gemma-4-developer-agent` reports `Submissions today: 0`, `Lifetime submissions:
+1`, `Remaining today: 1`: errored submissions do not consume the one-per-day
+quota, and the only counted submission is the 0.10. Nothing was lost but time,
+and the swap can still go in today.
+
+**Rules this produced**
+
+1. Read the failure before believing it: `kaggle competitions submissions` is a
+   table and hides the reason; the text is on the SDK object -
+   `api.competition_submissions('gemma-4-developer-agent')[i].to_dict()['errorDescription']`.
+2. Check the quota before planning: `kaggle competitions submission-limits
+   <comp>`. A "system error" submission costs nothing; a scored one costs a day.
+3. Resubmit **once** and leave it. While a submission is pending a second is
+   refused; a score can take up to two days.
+4. Do not re-run the notebook first to "produce" the artifact: submissions
+   queue for an L4 and sit at "Notebook Running" because the pipeline runs the
+   submitted notebook version itself, so the scored artifact is not the
+   session's outputs.
+5. Two CLI traps cost this investigation real time. `kaggle kernels pull`
+   returns the notebook **without outputs and with every `execution_count`
+   null**, even for a version that certainly ran - it cannot be used to conclude
+   that a submitted version failed to run. And `kaggle kernels files` /
+   `kaggle kernels output` return nothing useful for these private notebook
+   kernels (a ~800-byte nbconvert log, no output files). Neither says anything
+   about the run.
+
+**Leaderboard context (2026-10-12).** The top scores are 0.24/0.24/0.22 while
+our one scored entry is 0.10, and discussion #748051 ("The top of the
+leaderboard is dominated by those who trained LoRA's", 2026-10-10) - plus the
+community answer on #748500 that nobody gets there by tweaking prompts - is the
+same conclusion this file reached: the adapter is the lever. The hidden delta
+for the trained adapter is still unmeasured; a "Kaggle Error" is not evidence
+about it either way.

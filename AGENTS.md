@@ -100,6 +100,19 @@ Bump `SCRIPT_REVISION` on every trainer behavior change (printed at startup);
 Cell D prints the copied script's size + sha256. The log must show a
 dataset/notebook skew directly — never debug a log that can't prove its code.
 
+## A failed submission is not a spent submission
+`kaggle competitions submission-limits <comp>` is the source of truth: a
+"system error" submission costs no quota, a scored one costs a day, and only
+one submission may be pending at a time. Kaggle scores a notebook by rerunning
+the submitted *version* (it queues for an L4 and sits at "Notebook Running" for
+hours), so the scored artifact is not the session's outputs and a re-run is not
+a precondition for resubmitting - never spend a GPU session to "produce" the
+zip again. `kaggle competitions submissions` shows only the status; the reason
+is `errorDescription` on the SDK object. `kaggle kernels pull` strips notebook
+outputs and nulls every `execution_count`, so it can never prove a submitted
+version did not run. Host post on this class: discussion #747519; the swap
+submission's own history: `docs/leaderboard_submission.md`.
+
 ## Talk: every reply ends with numbered steps
 The user wants step-by-step guidance, not just a status report. Every
 substantive reply closes with what to do next as explicit numbered steps
