@@ -1226,9 +1226,120 @@ The raw return is archived unmodified at
 (580,683 bytes, the editor's own serialisation); the committed notebook is
 617,821 bytes after normalisation. Comparing the two: every cell's source is
 byte-identical, and only the cell ids and the outputs differ, so nothing about
-the session's code changed and the outputs this entry quotes are the ones the
-notebook now carries. The raw archive is a reference copy, not the file to
-import.
+the session's code changed and the outputs this entry quotes are the ones thenotebook now carries. The raw archive is a reference copy, not the file to import.
+
+## The harness prompts, read off the swap run's own traces (2026-10-14)
+
+The previous entry asked for two things the notebook never handed back:
+`eval_details_adapter-swap/` and `results/traces/`. They arrived, unmodified, in
+`D:\Downloads\results` - ten ATIF-v1.7 traces (65-101 KB each, 13-27 steps), the
+ten per-task checkpoint JSONs, ten **0-byte** `results/logs/*.log`, and the
+`submission/` bundle the session actually served. Everything below is read off
+those files, not reconstructed.
+
+### What the harness really sends: three fixes to `export_sft.py`
+
+**1. The system turn is `prompts/system.md` verbatim.** All ten traces carry the
+same 16,692-character system message, byte-equal to `submission/prompts/system.md`
+(sha256 `a53c8e31c37de132...`) - **the literal `{problem_description}`
+placeholder still in it**, across four different repos. `render_system()` had been
+substituting the problem statement into it, so every one of the 102 training
+examples carried a system turn the model is never sent: mean 17,445 chars instead
+of 16,692, and 102 distinct system prompts where the harness has exactly one.
+That also explains the placeholder's own section title - "The issue, repeated so
+it stays in view" - which was written expecting a substitution the harness does
+not perform. The export now passes the file through untouched.
+
+**2. Section 5 is `## Instructions:`, and it is constant.** Ten of ten traces
+carry the same 747-char block (sha256
+`4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41`), which is
+what the diagnose cell was trying to capture from `results/logs/*.log` and never
+could - the logs came back empty this time too. The reconstructed text it
+replaces was invented: item 0 is a `/workspace`-confinement rule ("Do NOT search
+outside `/workspace` ... If imports fail, the issue is in the source code"), and
+items 1 and 4 name different actions than the reconstruction did.
+
+**3. The statement is verbatim and the layout is framed.** The harness prints
+`task["problem_statement"]` unmodified, trailing newline included: the three
+fastapi tasks whose statement ends in `\n` show a doubled blank line before the
+budget section, and ours had one. The layout section is preceded by *no* blank
+line after item 5, is introduced by "The repository is located at `/workspace`.
+Here is the directory tree (up to 3 levels):", and sits in a fenced block; the
+entries are ordered case-insensitively and no root-level dot entry appears in any
+of the ten listings. All three are now reproduced.
+
+Re-exported (`TEMPLATE_VERSION` `iter10-sft-v1` -> `iter11-sft-v2`): 102 train /
+24 hold-out / 3 skipped, unchanged; all 102 system turns and all 102 user turns
+differ, **0 of 102 assistant turns do** - the gold-patch targets are untouched.
+Payload sha256 `7b97e7ebeb8dcd7d` / `3273f6ea47457332` / `a1e7d0460caec436`.
+
+### What the traces do *not* pin
+
+Recorded so the next session does not mistake an approximation for a proof:
+
+- **The layout entry set.** Our listing is a superset: the harness lists `./tests`,
+  `./docs`, `./examples`, `./assets` and `./benchmarks` as bare names - it recurses
+  into a subset of directories that looks index-driven - and its largest listing
+  has 156 entries, above `LAYOUT_MAX_ENTRIES = 150`, so ours truncates. Only the
+  framing and the order were derivable.
+- **`## Code Intelligence Tools`.** `has_code_graph()` returns True for eight of
+  the ten tasks (the graph files exist in `D:\gemma4-workspace\data\...\graphs`),
+  yet the section appears in **none** of the ten prompts. It is not necessarily
+  wrong to emit it - `submission/prompts/system.md` has a "Code-graph tools"
+  paragraph that exists precisely to defuse the mention ("You do not have them;
+  use `grep` and `read_file`"), so a run where the harness does attach graphs is
+  plausible and the export keeps the section. Flagging it, not changing it.
+- **`## Hints:`.** No task in the run had `hints_text`, so that section's exact
+  wording is still unverified.
+
+### The analyzer question is closed, and the earlier reading was wrong
+
+The 2026-10-12 entry called the absent `[analyzer v5]` marker "a prompt that never
+loads". It is not a bug: `submission/agent.yaml` removed the `code_analyzer`
+AgentTool in iteration 7 (0/10 traces called it in iterations 5 and 6), and its
+own comment says so. The analyzer prompt is dead **by decision**, so its marker
+appearing zero times in the traces (`analyzer`, `code_analyzer`, `[analyzer v5]`:
+0 occurrences in all ten files) is the expected reading. The diagnostic line that
+prints `False` is written as if the prompt should load; it is the wording that is
+stale, not the configuration.
+
+### The ten trajectories, as pacing evidence
+
+Per task, first edit = the call index of the first `edit_file`/`write_file`;
+`dupSym` counts grep calls that re-search a symbol already grepped in the same
+task; `heredoc` counts `cat <<'EOF' > /tmp/...` scratch writes.
+
+| task | calls | greps | dupSym | heredoc | first edit | submit_patch | resolved | patch | s |
+|---|---|---|---|---|---|---|---|---|---|
+| fastapi_15280 | 22 | 10 | 8 | 1 | 19 | yes | no | 622 | 278 |
+| fastapi_15023 | 23 | 6 | 3 | 7 | 22 | yes | no | 0 | 262 |
+| httpx_3672 | 21 | 8 | 3 | 1 | 18 | no | no | 2137 | 273 |
+| fastapi_15661 | 18 | 6 | 2 | 0 | 13 | no | no | 2320 | 278 |
+| requests_7427 | 15 | 5 | 2 | 5 | 13 | no | no | 960 | 273 |
+| rich_4077 | 20 | 3 | 1 | 4 | 9 | yes | **yes** | 396 | 213 |
+| fastapi_15588 | 16 | 2 | 0 | 3 | 4 | yes | no | 1049 | 202 |
+| fastapi_15589 | 15 | 3 | 0 | 3 | 5 | no | no | 1478 | 278 |
+| requests_7315 | 13 | 3 | 0 | 1 | 4 | yes | no | 522 | 185 |
+| rich_4070 | 16 | 3 | 0 | 0 | 3 | no | no | 3268 | 277 |
+
+Totals: 179 tool calls, 49 of them greps, 19 of those re-searching a symbol the
+task had already grepped, 25 heredoc commands. **Read this as a failure-shape
+description, not as a result.** n = 10 with one success cannot separate cause
+from correlation: the five tasks whose first edit came at call 13-22 all failed,
+but so did all four that edited by call 5, and the one that resolved edited at
+call 9, in the middle. What is mechanical is the arithmetic - 179 calls over ten
+tasks, each call costing ~11-13 s and the cap stopping the session at 270 s, so
+the late-editing tasks are the ones the clock cut, and 4 of the 10 never called
+`submit_patch` at all. The prompt's own "first edit by call 4" milestone fired in
+4 of 10 tasks.
+
+The one success is worth reading in full: `rich_4077` ("proxy isatty", a 3-line
+fix to `rich/file_proxy.py`) greps once, reads one file, writes four scratch
+reproductions through heredocs, edits at call 9, then spends calls 10-19 on four
+verification rounds - `python3 /tmp/repro.py`, an import smoke test, another
+repro, `git diff` - and submits at call 20. That is the shape the SFT set has no
+example of, and it is the material the plan's self-distillation item asks for.
+
 
 ## The adapter swap scored 0.13: the first hidden A/B on the adapter (2026-10-13)
 

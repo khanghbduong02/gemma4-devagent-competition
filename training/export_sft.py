@@ -3,8 +3,9 @@
 
 One example per task:
 
-- system  : submission/prompts/system.md with {problem_description} rendered,
-            exactly as the harness passes it to the model.
+- system  : submission/prompts/system.md VERBATIM, {problem_description}
+            placeholder unsubstituted, exactly as the harness passes it (see
+            render_system()).
 - user    : the harness's initial task prompt (HARNESS_README section 5.2):
             repository + problem statement, hints (when present), the task
             budget from submission/eval_config.yaml, the execution rules, the
@@ -21,10 +22,13 @@ One example per task:
             target is known to be applicable to the agent's real start state.
 
 The prompt template is exact where HARNESS_README quotes it (sections 1-4,
-6-7 of build_agent_prompt). Section 5 (the "0-5" standard instructions) is
-described there but not quoted, so it is marked RECONSTRUCTED below; when the
-real wording is captured from a trace log (the diagnose cell prints it), it
-belongs in build_user_prompt(). The manifest records this assumption.
+6-7 of build_agent_prompt). Section 5 (the "0-5" instructions) was described
+there but not quoted, so it used to be marked RECONSTRUCTED; since 2026-10-14 it
+is the captured wording (HARNESS_INSTRUCTIONS below), byte-identical across all
+10 traces of the adapter-swap run. Provenance: ATIF-v1.7 step 2 (`source: user`)
+of the returned serving notebook's traces, sha256 of the block
+4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41. The manifest
+records the same hash, so a future capture that disagrees is detectable.
 
 Hold-out: tasks listed in training/holdout_tasks.json are emitted to
 sft_holdout.jsonl and never to sft_train.jsonl. The list is frozen at
@@ -58,8 +62,15 @@ DEFAULT_OUT_DIR = REPO_ROOT / "training" / "data"
 
 # Bump when the template or the assistant-turn encoding changes; recorded in
 # every example and in the manifest so mixed datasets are detectable.
-TEMPLATE_VERSION = "iter10-sft-v1"
+TEMPLATE_VERSION = "iter11-sft-v2"
 LAYOUT_MAX_ENTRIES = 150  # HARNESS_README 5.2 section 7
+# The captured prompts frame the tree with this line and a fenced block; the
+# entry list the harness uses is index-driven and not derivable (see
+# Snapshot.workspace_layout).
+LAYOUT_INTRO = (
+    "The repository is located at `/workspace`. "
+    "Here is the directory tree (up to 3 levels):"
+)
 ENV_BLOCKED_MARKERS = ("inline_snapshot", "httpbin")
 CONTEXT_LINES = 3
 
@@ -130,12 +141,20 @@ class Snapshot:
         return f"./{repo_path}" in self._names or repo_path in self._names
 
     def workspace_layout(self) -> str:
-        """Approximate `find . -maxdepth 3` over the snapshot.
+        """Approximate the harness's directory tree over the snapshot.
 
-        Entries are sorted (root entries first, then lexicographic) instead of
-        raw readdir order, and .git/__pycache__/*.pyc are dropped like the
-        harness does. pytest.ini and conftest.py are added because the harness
-        writes them into the baseline workspace (HARNESS_README 10.2).
+        Order is case-insensitive alphabetical, which is what the ten captured
+        prompts show (rich: ./AI_POLICY.md, ./assets, ./asv.conf.json, ...), and
+        root-level dot entries are dropped because none of the ten captured
+        listings has one. .git/__pycache__/*.pyc are dropped like the harness
+        does. pytest.ini and conftest.py are added because the harness writes
+        them into the baseline workspace (HARNESS_README 10.2).
+
+        Still an approximation, and the captured prompts say where: the harness
+        also recurses into only some directories (it lists ./tests, ./docs and
+        ./examples as bare names in every repo), and its largest listing has 156
+        entries - above LAYOUT_MAX_ENTRIES - so ours is a superset that the cap
+        truncates. The entry set is not derivable from a trace; the framing is.
         """
         entries: list[str] = []
         for name in self._names:
@@ -145,11 +164,13 @@ class Snapshot:
             parts = rel.split("/")
             if parts[0] == ".git" or "__pycache__" in parts or rel.endswith(".pyc"):
                 continue
+            if parts[0].startswith("."):
+                continue
             if len(parts) > 3:
                 continue
             entries.append(rel)
         entries.extend(["pytest.ini", "conftest.py"])
-        entries = sorted(set(entries), key=lambda p: (p.count("/"), p))[:LAYOUT_MAX_ENTRIES]
+        entries = sorted(set(entries), key=str.lower)[:LAYOUT_MAX_ENTRIES]
         return "\n".join("." if p == "." else f"./{p}" for p in entries)
 
 
@@ -372,25 +393,57 @@ def tool_call(name: str, **args) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def render_system(system_md: str, statement: str) -> str:
-    return system_md.replace("{problem_description}", statement)
+def render_system(system_md: str) -> str:
+    """The harness passes prompts/system.md through UNSUBSTITUTED.
+
+    Captured evidence (2026-10-14): the system turn of all ten traces in the
+    adapter-swap run is byte-identical to `submission/prompts/system.md`
+    (16692 chars, sha256 a53c8e31c37de132...), the literal
+    `{problem_description}` placeholder included, across repos and tasks. So the
+    statement is NOT injected here - the harness puts it in the user turn, which
+    is what system.md says ("The harness has already given you the problem
+    statement ... in the initial message").
+    """
+    return system_md
+
+
+# Section 5 of build_agent_prompt, captured from the harness itself: the user
+# turn of every trace in the adapter-swap run carries this block verbatim and
+# all ten are byte-identical (sha256
+# 4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41). It
+# replaces the previous reconstruction from HARNESS_README's prose, which had
+# invented wording where the model was actually prompted with this text.
+HARNESS_INSTRUCTIONS = [
+    "## Instructions:",
+    "0. All source code is under `/workspace`. Do NOT search outside `/workspace` "
+    "(e.g. `/usr/`, `/wheels/`, system site-packages). If imports fail, the issue is "
+    "in the source code under `/workspace`, not in missing system packages.",
+    "1. Analyze the problem statement and any provided hints carefully to identify all "
+    "requested script paths, CLI subcommands, or Python modules.",
+    "2. Inspect existing codebase conventions and test files before making edits.",
+    "3. Verify your implementation using targeted tests or inline assertions before submitting.",
+    "4. Call submit_patch only after your implementation is complete and verified.",
+    "5. As your final action, you must return a text-only response reporting your "
+    "completion to terminate the session.",
+]
 
 
 def build_user_prompt(task: dict, budget: dict, layout: str | None, with_graph: bool) -> str:
-    """Reconstruct build_agent_prompt (HARNESS_README 5.2).
+    """Rebuild build_agent_prompt (HARNESS_README 5.2).
 
-    Sections 1-4, 6 and 7 follow the README's quoted layout. Section 5's
-    standard instructions are RECONSTRUCTED from the README's description
-    ("work strictly under /workspace", "inspect existing conventions",
-    instruction 3 quoted verbatim, "call submit_patch() once complete",
-    "return a final text completion response") until the real wording is
-    captured from a trace log.
+    Sections 1-4, 6 and 7 follow the README's quoted layout. Section 5 is the
+    captured text in HARNESS_INSTRUCTIONS (see its comment), not a
+    reconstruction.
     """
     parts: list[str] = [
         f"You are evaluating a software engineering task for repository {task['repo']}.",
         "",
         "Problem Statement:",
-        task["problem_statement"].rstrip("\n"),
+        # Verbatim, trailing newline included: the harness does not strip it,
+        # and three fastapi tasks in the captured run have a statement that ends
+        # with "\n", which is visible as a doubled blank line before the budget
+        # section in their prompts.
+        task["problem_statement"],
     ]
 
     hints = (task.get("hints_text") or "").strip()
@@ -414,14 +467,8 @@ def build_user_prompt(task: dict, budget: dict, layout: str | None, with_graph: 
         "- File character limit: 10000 characters per read_file call",
         "- Environment is offline (no network/PyPI access). All repository and test dependencies are ALREADY pre-installed. Do NOT attempt to run pip install or download packages.",
         "",
-        "## Standard Instructions   [RECONSTRUCTED - see export_sft.py docstring]",
-        "0. Work strictly under /workspace.",
-        "1. Inspect the existing conventions in the repository before changing code.",
-        "2. Implement the change described in the Problem Statement.",
-        "3. Verify your implementation using targeted tests or inline assertions before submitting.",
-        "4. Call submit_patch() once the change is complete and verified.",
-        "5. Return a final text response summarizing what you changed.",
     ]
+    parts += HARNESS_INSTRUCTIONS
 
     if with_graph:
         parts += [
@@ -434,7 +481,9 @@ def build_user_prompt(task: dict, budget: dict, layout: str | None, with_graph: 
         ]
 
     if layout:
-        parts += ["", "## Workspace Layout", layout]
+        # No blank line before the header: item 5 of the captured instructions
+        # runs straight into `## Workspace Layout` in all ten traces.
+        parts += ["## Workspace Layout", LAYOUT_INTRO, "```", layout, "```"]
 
     return "\n".join(parts).rstrip("\n") + "\n"
 
@@ -498,7 +547,7 @@ def export_task(
             raise PatchMismatch("gold patch produced no tool calls")
         calls.append(tool_call("submit_patch"))
 
-        system_msg = {"role": "system", "content": render_system(system_md, task["problem_statement"])}
+        system_msg = {"role": "system", "content": render_system(system_md)}
         user_msg = {
             "role": "user",
             "content": build_user_prompt(task, budget, snapshot.workspace_layout() if include_layout else None, graph_ok),
@@ -640,9 +689,11 @@ def main() -> None:
         "counts": counts | {"tasks_total": len(tasks)},
         "skipped": skipped,
         "template_notes": (
-            "System turn: submission/prompts/system.md with {problem_description} rendered. "
+            "System turn: submission/prompts/system.md VERBATIM (placeholder unsubstituted; verified against all 10 traces, sha256 a53c8e31...). "
             "User turn: HARNESS_README 5.2 build_agent_prompt; sections 1-4/6/7 quoted from the README, "
-            "section 5 standard instructions RECONSTRUCTED (README describes but does not quote them), "
+            "statement verbatim, "
+            "section 5 instructions captured from the adapter-swap run's traces "
+            "(sha256 4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41, 10/10 byte-identical), "
             "workspace layout approximated from the snapshot tar (sorted, first 150 entries). "
             "Assistant turn: one message, tool_calls = gold patch as edit_file/write_file calls + submit_patch(), "
             "content empty, no tool results (gold patch, not a recorded trajectory). "

@@ -1255,12 +1255,14 @@ as designed.
 
 ### What the SFT set is, where it came from, and what a weakness-free upgrade looks like
 
-`training/data/` holds the current training set (re-generated 2026-10-05, not touched
-since): 102 train + 24 hold-out examples, one per task, from
+`training/data/` holds the current training set (re-generated 2026-10-14, template
+`iter11-sft-v2`): 102 train + 24 hold-out examples, one per task, from
 `training/export_sft.py` over the competition's own `tasks.jsonl` (tasks with
 replayable gold patches only). The pipeline: the system turn is this iteration's
-prompts, the user turn reconstructs HARNESS_README 5.2's exact `build_agent_prompt`,
-and the assistant turn is one message carrying 2-53 `edit_file`/`write_file` calls that
+prompts, the user turn is HARNESS_README 5.2's `build_agent_prompt` - since
+2026-10-14 with its instructions block, statement handling and layout framing
+taken from the swap run's own traces instead of reconstructed, see
+[iteration_log.md](iteration_log.md) - and the assistant turn is one message carrying 2-53 `edit_file`/`write_file` calls that
 apply the gold patch, replayed against the task snapshot so every target is known
 correct. Three tasks were skipped for oversized patches (>40k chars), 24 of the train
 set are env-blocked (kept on purpose - the gold patch is still valid supervision), and
@@ -1284,22 +1286,35 @@ What the A/B now says about it, and the honest reading:
   resolving 1/10 means 9 of 10 local trajectories are lessons in what not to do.
 - **What would actually improve the dataset, ranked by payoff per unit of work:**
 
-  1. **Self-distillation on the one solved task, scaled.** Take `rich_4077` - the
-     single task arm B resolved on its own, exit_code=0, 423 patch chars - and turn
-     its real 17-call trace into a training example, exactly as it happened. This is
-     the only trajectory in hand where the actual agent succeeded with its actual
-     prompt set, and it is not in the SFT set at all. Repeat the run on other
-     unresolved tasks with the weaker-arm trick (sample multiple completions, keep
-     the ones that resolve, grade against the gold test) to mint more real
-     trajectories cheaply, or with STaR-style restarting on failures if the batch
-     stays this small. Every example added this way teaches pacing, not just the fix.
+  1. **Self-distillation on the one solved task, scaled.** Take `rich_4077` -
+     resolved by the shipped agent itself in the adapter-swap run, exit_code=0,
+     396 patch chars, 20 calls, first edit at call 9 - and turn its real trace into
+     a training example, exactly as it happened. This is the only trajectory in
+     hand where the actual agent succeeded with its actual prompt set, and it is
+     not in the SFT set at all. **The trace is now on disk** (2026-10-14):
+     `D:\Downloads\results\results\traces\trace_rich_4077.json`, ATIF-v1.7, 24
+     steps with the tool calls and their observations, plus nine more (all
+     failures) in the same folder. What is missing is the plumbing: the export
+     emits one assistant message with no tool results, and the trainer renders
+     `messages[:-1]` as the prompt, so a 20-step trajectory needs its `tool` role
+     turns to survive `apply_chat_template` (and to fit `max_seq_len` after
+     left-truncation). Repeat the run on other unresolved tasks with the
+     weaker-arm trick (sample multiple completions, keep the ones that resolve,
+     grade against the gold test) to mint more real trajectories cheaply, or with
+     STaR-style restarting on failures if the batch stays this small. Every
+     example added this way teaches pacing, not just the fix.
   2. **Negative examples from cap-hitters.** The 8-9 tasks that burn their call budget
      per arm without resolving are free supervision of a different kind - not for SFT
      (which only learns from successes) but for the next iteration's prompt rules: each
      cap-hitter's trace is a worked example of exactly which rule didn't fire
      (third read-only call, first edit by call 4, never edit tests). Mining them for
      rule violations is how iteration 10's pace block was written, and the traces
-     still exist.
+     are now on disk: 179 calls across the ten tasks, 49 greps of which 19 re-search
+     a symbol the task had already grepped, 25 heredoc scratch writes, 4 tasks that
+     never called `submit_patch`, and the prompt's own "first edit by call 4"
+     milestone firing in 4 of 10 - the per-task table is in
+     [iteration_log.md](iteration_log.md). Treat it as a failure-shape description,
+     not a result: one success in ten cannot separate cause from correlation.
   3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
   3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
      patches are excluded today; a curriculum that emits partial, plausible targets

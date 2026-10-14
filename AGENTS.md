@@ -100,6 +100,25 @@ Bump `SCRIPT_REVISION` on every trainer behavior change (printed at startup);
 Cell D prints the copied script's size + sha256. The log must show a
 dataset/notebook skew directly — never debug a log that can't prove its code.
 
+## The prompt is captured from a trace, never reconstructed
+`training/export_sft.py` reproduces what the harness sends. Until 2026-10-14 its
+system turn, instructions block and layout framing were rebuilt from
+HARNESS_README prose and a README description, and all three were wrong on
+102/102 examples: the harness passes `submission/prompts/system.md` **verbatim**
+(`{problem_description}` placeholder included — it does not substitute), section 5
+is `## Instructions:` with different text, and the problem statement is printed
+unmodified. The only thing that caught it was diffing the rebuilt prompt against
+the `source: user` / `source: system` steps of a returned trace. So: any change to
+the export template or the prompts gets diffed against the newest trace before it
+is trusted, and the captured blocks carry their sha256 in the code and the
+manifest (`4e17c536...` instructions, `a53c8e31...` system) so a later capture
+that disagrees fails loudly. `has_code_graph()` proving a graph exists locally is
+not proof the harness mentions the code-graph tools: it mentioned them in 0 of the
+10 captured prompts. A returned notebook's Output panel also carries
+`eval_details_<tag>/` (per-task checkpoints) and `results/traces/*.json` (ATIF-v1.7,
+the trajectories) — ask for both; `results/logs/*.log` came back 0 bytes, so a
+capture path that depends on them captures nothing.
+
 ## A failed submission is not a spent submission
 `kaggle competitions submission-limits <comp>` is the source of truth: a
 "system error" submission costs no quota, a scored one costs a day, and only
