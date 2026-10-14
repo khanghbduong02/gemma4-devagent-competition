@@ -1,10 +1,15 @@
 # Submitting iteration 10 to the real leaderboard once
 
-**Status: iteration 10 is spent and scored (0.10, reported 2026-10-11), so the
->0.05 branch of the calibration below fired - the hidden pipeline is materially
-easier than the local sandbox. The next submission is the adapter swap, the
-last section of this file: the same tree with the adapter the 2026-10-11 DDP
-run trained, which the dataset already carries byte-verified.**
+**Status 2026-10-13: the adapter swap is spent and scored - ref 57125085,
+`COMPLETE`, public **0.13**, up from iteration 10's 0.10. This is the current
+hidden baseline. The pre-registered decision rule in
+[training_plan.md](training_plan.md) put `>= ~0.13` as "the trained adapter
+moved the hidden score", so that branch fired; the next change is data scale,
+not a prompt edit. Details in "The adapter swap scored 0.13" below.**
+
+**History: iteration 10 was spent and scored (0.10, reported 2026-10-11), so
+the >0.05 branch of the calibration below fired - the hidden pipeline is
+materially easier than the local sandbox.**
 
 Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
 the hidden score with the local run. The local result is now known; the
@@ -94,6 +99,8 @@ Fill this row when the score appears:
 |---|---|---|---|
 | iteration 10 local | 10 public | **1/10, trusted 1/7** | rich_4077 resolved in 124 s; src-fix NOT applied; 8/10 clock timeouts at 17.5 s/call |
 | iteration 10 hidden | ~60 visible / ~120 | **0.10** = ~6 visible tasks (score / 0.017), ~12 of ~120 if the rate holds | vs iteration-10 local 1/10; fired the >0.05 branch - hidden pipeline materially easier, local sample now a pessimistic floor |
+| adapter swap local (2026-10-12) | 10 public | **1/10, trusted 1/7** | same single task (`rich_4077`) as iteration 10, against a different adapter; timeouts 8/10 -> 6/10 |
+| adapter swap hidden (2026-10-13) | ~60 visible / ~120 | **0.13** = ~8 visible tasks | ref 57125085, `COMPLETE`; only the adapter changed vs the 0.10 bundle, so +~2 visible tasks is attributable to the training change |
 
 Rules of thumb, updated now that the local number is real:
 
@@ -311,3 +318,56 @@ community answer on #748500 that nobody gets there by tweaking prompts - is the
 same conclusion this file reached: the adapter is the lever. The hidden delta
 for the trained adapter is still unmeasured; a "Kaggle Error" is not evidence
 about it either way.
+
+## The adapter swap scored 0.13 (2026-10-13)
+
+`kaggle competitions submissions gemma-4-developer-agent`:
+
+| ref | created (UTC) | source | status | public |
+|---|---|---|---|---|
+| 57125085 | 2026-10-13 00:51:11 | `submission.zip` | COMPLETE | **0.13** |
+| 57101501 | 2026-10-12 08:37:12 | Version 26 | ERROR | - |
+| 57097020 | 2026-10-12 05:40:47 | Version 26 | ERROR | - |
+| 57035315 | 2026-10-10 07:34:35 | (no description) | COMPLETE | 0.10 |
+
+`submission-limits` reads `Lifetime submissions: 2` (the two COMPLETE rows) and
+`Remaining today: 1`: the two ERROR attempts cost no quota, as the section above
+predicted.
+
+**The verdict, read off the rule that was written before the score.** ~0.017 per
+visible task over ~60 visible tasks puts 0.10 at ~6 tasks and 0.13 at ~8: a move
+of about +2 visible tasks, which the rule named as the smallest move worth a
+verdict. Its bands were `>= ~0.13` = the trained adapter moved the hidden score,
+`0.083-0.117` = inconclusive, `< ~0.083` = regression. 0.13 is the first band at
+its lower edge, so this is a real move at the smallest margin the rule resolves -
+not a large one, and not evidence of a large one.
+
+**Why the delta is the adapter's.** The scored 0.10 bundle and the scored 0.13
+bundle are the same tree - `prompts/system.md`, `prompts/analyzer.md`,
+`eval_config.yaml`, `configs/`, the package layout and `agent.yaml`'s
+`adapter: main_lora` wiring all held - and the submitted version's sources differ
+from the committed notebook only in `RUN_TAG = 'adapter-swap'`. Only the served
+weights changed: version 15's 820-tensor rank-16 pruned file became versions
+16/17's 220-tensor rank-8 trained file, `b2e2f270...`, and Cell R's fingerprint
+in that run's own outputs proves the trained file is what vLLM mounted.
+
+**What it does not prove.**
+
+- Not a dose-response: the swap changed the adapter's *provenance and shape*
+  together (pruned rank-16 -> trained rank-8 q/v), so it measures "trained beats
+  pruned", not "more data beats less".
+- Not that the local read means anything: this swap's local number was 1/10,
+  trusted 1/7 - identical to iteration 10's, same single task `rich_4077` - while
+  the hidden score moved. The local A/B's earlier "the adapter is neutral" read
+  is now known to be a floor artifact.
+- Not a prompt or config result: neither changed, so both numbers carry the same
+  prompts, cutoffs and `Pace` block.
+
+**Next.** The fired branch is "keep training and scale the data side first" - the
+ranked list in [training_plan.md](training_plan.md), starting with the
+self-distillation pass; RL stays gated on the local reward. The next submission
+is the same swap shape: retrain on the scaled data, replace
+`submission/adapters/main_lora/`, hold prompts and config, and read the delta
+against 0.13. Top scores are still 0.24/0.24/0.22, so the remaining gap is data
+and training rather than packaging - which is what discussion #748051 claimed
+before we had a score of our own on the vector.

@@ -1443,6 +1443,29 @@ smallest move worth a verdict is about +0.03 (~2 tasks).
   [leaderboard_submission.md](leaderboard_submission.md) - one submission per
   day, spent only on a completed run.
 
+**Fired 2026-10-13: the top band.** The swap scored **0.13** (ref 57125085,
+`COMPLETE`), against iteration 10's 0.10 - a move of ~+2 visible tasks on
+~0.017/task, which is the smallest move this rule resolves and the first band's
+lower edge. So the reading is "the trained adapter moved the hidden score", at
+the smallest margin that counts, and the branch that fired is: **keep training
+and scale the data side first** - the ranked list above, starting with the
+self-distillation pass - with RL still gated on the local reward.
+
+What is now settled, and what is not:
+
+- Settled: the adapter is a real hidden lever (0.10 -> 0.13 with prompts,
+  config, layout and wiring held identical), so the training side deserves the
+  next GPU days; and the local read cannot see it (the swap run read 1/10,
+  trusted 1/7, the same as iteration 10). Local stays a floor and a per-task
+  failure description, never a go/no-go.
+- Not settled: whether *more* data helps. The swap changed provenance and shape
+  together (pruned rank-16 -> trained rank-8 q/v), so this is "trained beats
+  pruned", not a dose-response; the data-scale bet still has to earn its own
+  hidden read.
+- The 1/day limit and the pending-submission limit both stand, so the next
+  submission goes in only after the next adapter is trained, byte-verified in a
+  published dataset version and fingerprinted by Cell R in its own run.
+
 ### Stage 1 has run: the adapter exists (2026-10-11)
 
 The bullet above is an artifact now, not a plan. The DDP session trained the

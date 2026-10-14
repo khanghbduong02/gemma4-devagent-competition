@@ -113,6 +113,21 @@ outputs and nulls every `execution_count`, so it can never prove a submitted
 version did not run. Host post on this class: discussion #747519; the swap
 submission's own history: `docs/leaderboard_submission.md`.
 
+## The hidden score is the only A/B; a local read is a floor
+Two adapters - iteration 10's pruned 820-tensor rank-16 file and the trained
+220-tensor rank-8 swap - both read `1/10`, trusted `1/7`, locally, resolving the
+same single task, while the hidden score moved 0.10 -> 0.13 (~6 -> ~8 of ~60
+visible tasks, ~0.017 per task). So a local A/B cannot resolve an adapter
+change and must never gate a submission; the hidden delta is the measurement,
+and a local number is a floor plus per-task failure descriptions. Before a
+score lands, read the decision rule that was written down for it
+([training_plan.md](docs/training_plan.md), "Decision rule for the result") and
+report which band fired - at 0.13 that is "moved, by the smallest margin the
+rule resolves", not a win of unknown size. Record every score with its
+platform ref (`kaggle competitions submissions <comp>`, which also gives the
+`publicScore`/status and, with `submission-limits`, whether the day's quota
+was spent) - never a score from memory or a screenshot alone.
+
 ## Talk: every reply ends with numbered steps
 The user wants step-by-step guidance, not just a status report. Every
 substantive reply closes with what to do next as explicit numbered steps

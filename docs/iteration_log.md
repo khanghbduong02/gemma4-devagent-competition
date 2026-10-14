@@ -1229,3 +1229,64 @@ byte-identical, and only the cell ids and the outputs differ, so nothing about
 the session's code changed and the outputs this entry quotes are the ones the
 notebook now carries. The raw archive is a reference copy, not the file to
 import.
+
+## The adapter swap scored 0.13: the first hidden A/B on the adapter (2026-10-13)
+
+The swap's submission landed. Scored against the decision rule written in
+[training_plan.md](training_plan.md) *before* the score arrived, it fires the
+top band: **the trained adapter moved the hidden score**.
+
+**The record.** From `kaggle competitions submissions gemma-4-developer-agent`:
+
+| ref | created (UTC) | status | public |
+|---|---|---|---|
+| 57125085 | 2026-10-13 00:51:11 | COMPLETE | **0.13** |
+| 57101501 | 2026-10-12 08:37:12 | ERROR ("Kaggle Error", 0 bytes) | - |
+| 57097020 | 2026-10-12 05:40:47 | ERROR ("Kaggle Error", 0 bytes) | - |
+| 57035315 | 2026-10-10 07:34:35 | COMPLETE | 0.10 |
+
+`submission-limits` now reads `Submissions today: 0`, `Lifetime submissions: 2`,
+`Remaining today: 1` - the two ERROR refs cost nothing, exactly as the earlier
+entry said they would, and the only two counted submissions are the 0.10 and
+this one.
+
+**Reading it against the rule.** One visible task is ~0.017 and ~60 visible
+tasks carry the score, so 0.10 is ~6 tasks and 0.13 is ~8: about **+2 visible
+tasks**. The rule named +0.03 (~2 tasks) as the smallest move worth a verdict
+and set `>= ~0.13` as "the trained adapter moved the hidden score", with
+0.083-0.117 inconclusive and below ~0.083 a regression. So the verdict is a real
+move **at the smallest margin the rule resolves** - worth acting on, not worth
+calling a large win.
+
+**Why it is attributable to the adapter.** The two scored bundles are the same
+tree: `prompts/system.md`, `prompts/analyzer.md`, `eval_config.yaml`, `configs/`,
+the package layout and `agent.yaml`'s `adapter: main_lora` wiring were held on
+purpose, and the submitted version's sources differ from the committed notebook
+only in `RUN_TAG = 'adapter-swap'`. The one changed artifact is the served
+adapter - version 15's 820-tensor rank-16 pruned file became the 220-tensor
+rank-8 trained file (`b2e2f270...`) - and the run's own Cell R output proves
+which of them vLLM mounted. This is the first hidden number pair the swap
+sequence has produced, and it is the first one that isolates anything: 0.10
+already carried an adapter, so before this there was no hidden A/B at all.
+
+**What the pair does not settle.**
+
+- It is not a dose-response reading. The swap changed provenance and shape
+  together (pruned rank-16 -> trained rank-8 q/v), so "trained beats pruned" is
+  what this measures; "more data beats less" is still unmeasured.
+- It does not validate any local signal. The swap run read 1/10 locally, trusted
+  1/7, resolving the same task (`rich_4077`) iteration 10 resolved against a
+  different adapter - the identical local number that the earlier entry read as
+  "the adapter does nothing". The hidden pipeline sees a two-task move where the
+  local sample sees nothing, which is the local-floor lesson with a second
+  direction of evidence behind it.
+- It says nothing about prompts or config: both were held, so both numbers carry
+  the same iteration-10 prompts and cutoffs.
+
+**What it changes in the plan.** The rule's fired branch is "keep training and
+scale the data side first", led by the self-distillation pass, with RL still
+gated on the local reward. The local sample keeps its role as a floor and a
+per-task failure description, never as a gate. The next submission is the same
+swap shape against 0.13 as the new baseline, and the remaining gap to the
+0.24/0.24/0.22 leaders is a data-and-training gap - which is what discussion
+#748051 said before this repo had a score of its own on the vector.
