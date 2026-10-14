@@ -112,7 +112,11 @@ the `source: user` / `source: system` steps of a returned trace. So: any change 
 the export template or the prompts gets diffed against the newest trace before it
 is trusted, and the captured blocks carry their sha256 in the code and the
 manifest (`4e17c536...` instructions, `a53c8e31...` system) so a later capture
-that disagrees fails loudly. `has_code_graph()` proving a graph exists locally is
+that disagrees fails loudly — `export_sft.py` enforces both pins in
+`check_captured_blocks()` before it reads a task, and the section-5 pin covers the
+newline-joined block *with* its trailing newline (the `rstrip()` spelling hashes
+differently), so an intentional prompt edit means re-capturing and updating the
+pin, not deleting the check. `has_code_graph()` proving a graph exists locally is
 not proof the harness mentions the code-graph tools: it mentioned them in 0 of the
 10 captured prompts. A returned notebook's Output panel also carries
 `eval_details_<tag>/` (per-task checkpoints) and `results/traces/*.json` (ATIF-v1.7,

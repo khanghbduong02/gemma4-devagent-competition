@@ -28,7 +28,9 @@ is the captured wording (HARNESS_INSTRUCTIONS below), byte-identical across all
 10 traces of the adapter-swap run. Provenance: ATIF-v1.7 step 2 (`source: user`)
 of the returned serving notebook's traces, sha256 of the block
 4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41. The manifest
-records the same hash, so a future capture that disagrees is detectable.
+records the same hash, and main() recomputes both captured blocks against the pins
+below, so a future capture that disagrees stops the export instead of quietly
+producing a dataset for a prompt the harness never sends.
 
 Hold-out: tasks listed in training/holdout_tasks.json are emitted to
 sft_holdout.jsonl and never to sft_train.jsonl. The list is frozen at
@@ -427,6 +429,42 @@ HARNESS_INSTRUCTIONS = [
     "completion to terminate the session.",
 ]
 
+# Pins for the two captured blocks. Both are verified against all ten traces of
+# the adapter-swap run (2026-10-13); recomputing them on every export is what
+# makes the pin a check instead of a comment.
+HARNESS_SYSTEM_SHA256 = "a53c8e31c37de132ba52efcb938f053233ed8d3e8c3e365153658ef7a12bbf5e"
+HARNESS_INSTRUCTIONS_SHA256 = "4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41"
+
+
+def captured_instructions_block() -> str:
+    """Section 5 as it lands in the user turn: newline-joined, trailing newline.
+
+    The trailing newline is what makes it byte-identical to the captured block
+    (747 chars); the 746-char rstrip() spelling hashes as 52b7cc36... instead.
+    """
+    return "\n".join(HARNESS_INSTRUCTIONS) + "\n"
+
+
+def check_captured_blocks(system_md: str) -> None:
+    """Refuse to export a prompt that no longer matches the captured traces."""
+    pairs = {
+        "system turn (submission/prompts/system.md)": (sha256_text(system_md), HARNESS_SYSTEM_SHA256),
+        "section 5 (## Instructions: block)": (sha256_text(captured_instructions_block()), HARNESS_INSTRUCTIONS_SHA256),
+    }
+    bad = {k: v for k, v in pairs.items() if v[0] != v[1]}
+    if not bad:
+        return
+    lines = ["ERROR: the prompt no longer matches the captured harness traces:"]
+    for name, (have, want) in bad.items():
+        lines.append(f"  {name}\n    have   {have}\n    pinned {want}")
+    lines += [
+        "Re-capture from a returned run's results/traces/*.json (the system step is",
+        "prompts/system.md verbatim; the user step's `## Instructions:` block through its",
+        "trailing newline is section 5), diff it against the block above, and only then",
+        "update the pin - the pin is the claim that this text was diffed against a real run.",
+    ]
+    sys.exit("\n".join(lines))
+
 
 def build_user_prompt(task: dict, budget: dict, layout: str | None, with_graph: bool) -> str:
     """Rebuild build_agent_prompt (HARNESS_README 5.2).
@@ -612,6 +650,7 @@ def main() -> None:
     system_md = args.system.read_text(encoding="utf-8")
     if "{problem_description}" not in system_md:
         sys.exit(f"ERROR: {args.system} has no {{problem_description}} placeholder")
+    check_captured_blocks(system_md)
     budget = parse_budget(args.eval_config.read_text(encoding="utf-8"))
 
     all_tasks = load_tasks(args.tasks)
@@ -681,6 +720,7 @@ def main() -> None:
             "tasks_sha256": sha256_text(args.tasks.read_text(encoding="utf-8")),
             "system": str(args.system),
             "system_sha256": sha256_text(system_md),
+            "instructions_sha256": sha256_text(captured_instructions_block()),
             "eval_config_sha256": sha256_text(args.eval_config.read_text(encoding="utf-8")),
             "holdout": str(args.holdout),
             "holdout_sha256": sha256_text(args.holdout.read_text(encoding="utf-8")) if args.holdout.exists() else None,

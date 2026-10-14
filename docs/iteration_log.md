@@ -1343,6 +1343,29 @@ verification rounds - `python3 /tmp/repro.py`, an import smoke test, another
 repro, `git diff` - and submits at call 20. That is the shape the SFT set has no
 example of, and it is the material the plan's self-distillation item asks for.
 
+### The captured blocks are now pins the export enforces (2026-10-14)
+
+The rule this change came from says any later capture that disagrees must fail
+loudly. Until now the two sha256s were prose - one in a code comment, one in
+`template_notes` - and nothing recomputed them, so a single edit to
+`submission/prompts/system.md` (or to section 5) would have quietly re-exported
+all 102 examples for a prompt the harness never sends: the failure this entry
+documents, one edit away from recurring. `export_sft.py` now carries
+`HARNESS_SYSTEM_SHA256` and `HARNESS_INSTRUCTIONS_SHA256` and calls
+`check_captured_blocks()` before it reads a single task.
+
+The block it hashes is the *joined* one, trailing newline included - 747 chars,
+`4e17c536...`; the 746-char `rstrip()` spelling of the same text hashes as
+`52b7cc36...`, so that newline is part of the pin rather than formatting. Both
+negative cases were run: appending one line to `system.md` exits 1, and a
+one-character drift in section 5 raises with both hashes printed next to the
+re-capture instructions.
+
+The pins also reach the manifest as `inputs.instructions_sha256`, so the dataset
+states which capture it was built from (manifest 2,670 -> 2,766 bytes). The
+re-run in place leaves both jsonl files byte-identical - `7b97e7ebeb8dcd7d` /
+`3273f6ea47457332` - with the new manifest key as the only change.
+
 
 ## The adapter swap scored 0.13: the first hidden A/B on the adapter (2026-10-13)
 
