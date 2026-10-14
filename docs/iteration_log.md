@@ -1235,7 +1235,10 @@ The previous entry asked for two things the notebook never handed back:
 `D:\Downloads\results` - ten ATIF-v1.7 traces (65-101 KB each, 13-27 steps), the
 ten per-task checkpoint JSONs, ten **0-byte** `results/logs/*.log`, and the
 `submission/` bundle the session actually served. Everything below is read off
-those files, not reconstructed.
+those files, not reconstructed. A reference copy is archived at
+`.freebuff/backup/traces-2026-10-13-adapter-swap/` (30 files, 904 KB; the ten
+traces together hash to `36c67a4f2413d1b0`), because the download folder is the
+only other place they exist.
 
 ### What the harness really sends: three fixes to `export_sft.py`
 
