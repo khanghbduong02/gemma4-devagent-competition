@@ -1,6 +1,6 @@
 """Check the patched `## 4. Start vLLM Server` cell.
 
-Run from the repo root:  python .freebuff/test_declared_model_fallback.py
+Run from the repo root:  python tests/test_declared_model_fallback.py
 
 What it proves, without a GPU, torch or vLLM:
   1. the notebook file is still valid nbformat and only that one cell changed

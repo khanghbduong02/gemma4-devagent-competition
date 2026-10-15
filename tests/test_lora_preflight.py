@@ -1,6 +1,6 @@
 """No-GPU regression checks for the SFT preflight ladder.
 
-Run: python .freebuff/test_lora_preflight.py
+Run: python tests/test_lora_preflight.py
 """
 from __future__ import annotations
 

@@ -7,8 +7,7 @@ submission.zip
 *.zip
 .env
 training/data/
-# local scratch under .freebuff; the standing test_*.py files there stay tracked
-.freebuff/*
-!.freebuff/test_*.py
+# Freebuff is personal tooling; nothing under it is ever tracked
+.freebuff/
 # byte-identical backup pair beside the shipped adapter; local only
 submission/adapters/main_lora/old/

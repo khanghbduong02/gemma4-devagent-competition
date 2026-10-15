@@ -7,7 +7,7 @@ safetensors container, so the locate -> rebuild -> prune -> verify path runs for
 real. Only the tensor library is faked, which is the one thing this machine does
 not have.
 
-    python .freebuff/test_cell_r.py <case>
+    python tests/test_cell_r.py <case>
 
 cases: real | pruned | zip | zip-nested | empty | no-adapter | base | base-zip |
        two-folders | only-sample

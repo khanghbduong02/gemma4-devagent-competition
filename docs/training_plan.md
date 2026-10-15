@@ -462,7 +462,7 @@ prompt alone is about two thirds of the window, so a large share of the assistan
 turn - the only part carrying loss - was truncated. That part is now fixed:
 `build_sequence` left-truncates the prompt instead (BOS kept, the whole assistant
 turn survives, the run log counts `N prompt-left-truncated`), pinned offline by
-`.freebuff/test_truncation.py` with a Gemma-shaped stub tokenizer (8/8 checks on
+`tests/test_truncation.py` with a Gemma-shaped stub tokenizer (8/8 checks on
 both copies of Cell F). The other half of the tokenizer-processor divergence is
 also closed: both loaders now render through the same parts-based apply_chat
 template path, so the torch backend builds 102, not 100.
@@ -904,7 +904,7 @@ Still open, in order:
    (`_render` retries on the text tokenizer behind the processor, which is
    what a skip was), and right-truncation is gone (`build_sequence`
    left-truncates the prompt), so the skip no longer fires at all - the same
-   102 sequences on either backend, pinned by `.freebuff/test_truncation.py`.
+   102 sequences on either backend, pinned by `tests/test_truncation.py`.
    A future run trains on the full set on both backends.
 3. Cell P still has not been run. It is the only thing that decides whether the
    >4-dim key comes from a mis-generated attention body or from a 4-D
@@ -1005,7 +1005,7 @@ Fixing the Dataset instead is not possible from this machine: with
 and `download` all answer 403 from `api.kaggle.com/v1/...`, so no version can be
 uploaded or inspected from here. That upload has to happen in the Kaggle web UI.
 
-`.freebuff/test_cell_r.py` runs the cell in a sandbox with a numpy-backed
+`tests/test_cell_r.py` runs the cell in a sandbox with a numpy-backed
 safetensors stand-in. On the real pre-prune file it loaded 1,198 tensors, proved the
 378 vision `lora_B` are zero, kept 820, and reported every kept tensor identical with
 payload 489,717,760.
@@ -1034,7 +1034,7 @@ that holds it exists. When the adapter genuinely is missing in arm A the cell sa
 and now also names the other reading: "if you meant arm B, set ARM = 'base' at the
 top".
 
-`.freebuff/test_cell_r.py` covers eight cases: `real`, `pruned`, `zip`, `zip-nested`,
+`tests/test_cell_r.py` covers eight cases: `real`, `pruned`, `zip`, `zip-nested`,
 `empty`, `no-adapter`, `base`, `base-zip`. The base cases assert `adapters/` is gone
 and the adapter line is commented out; `real` and `pruned` assert the end state above
 (820 tensors, 489,717,760 payload bytes, no vision key). All eight exit 0.
@@ -1062,7 +1062,7 @@ Two things came out of that output.
 folder by `agent.yaml` mtime alone, which is a coin flip between the two. It now ranks
 any folder under a `sample_submission` path last, prints which one it rejected and why,
 and - if the sample is all that is mounted - copies it with a `WARNING` that this would
-score the base model. `.freebuff/test_cell_r.py` pins both: `two-folders` (the sample
+score the base model. `tests/test_cell_r.py` pins both: `two-folders` (the sample
 newer by an hour, the Dataset still chosen) and `only-sample` (the warning fires).
 
 **The sha256 differs and that is not a problem.** The notebook's file is 489,840,816
@@ -1179,7 +1179,7 @@ If a future session still cannot see the module, the one-line probe is
 pkgutil.walk_packages(swegemma.__path__, 'swegemma.')))"`, which lists what the
 installed build actually exports.
 
-`.freebuff/test_declared_model_fallback.py` pins all of it without a GPU: the
+`tests/test_declared_model_fallback.py` pins all of it without a GPU: the
 fallback returns `gemma-4-31b-it-qat-w4a16-ct` from the real `submission/agent.yaml`,
 the harness helper is still called when the module imports, an `agent.yaml` with two
 `model:` lines or none aborts, the patched cell compiles, and only cell 11 of the

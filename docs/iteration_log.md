@@ -767,7 +767,7 @@ Gemma-shaped stub tokenizer, and documented against the plan:
   skip. Changed in both `training/train_lora_sft.py` and
   `notebooks/cells/train_lora_sft.py` (synced into the notebook and
   `CELLS_TO_PASTE.md` by `notebooks/sync_cells.py`).
-- **Verified, not just written:** `.freebuff/test_truncation.py` pins the math
+- **Verified, not just written:** `tests/test_truncation.py` pins the math
   with a stub whose `apply_chat_template` emits `<bos>` first and appends the
   `<start_of_turn>model` token only in the generation render (the shape the
   real template has). Eight checks - fits unchanged, over-long keeps the
@@ -884,12 +884,12 @@ succeeded before it raised.
 
 **Verified offline** (no torch/GPU on this machine): `notebooks/sync_cells.py
 --write` then a plain pass (5/5, notebook round-trips byte for byte),
-`py_compile` on both copies, `.freebuff/test_lora_preflight.py` **112/112** (18
+`py_compile` on both copies, `tests/test_lora_preflight.py` **112/112** (18
 new checks: the refused/kept/resumed cases above, plus the AST/text check that
 the resume goes through the recipe check instead of the raw
 `newest_checkpoint()` and that the printed recipe matches the loader's
-`lora_alpha`), `.freebuff/test_truncation.py` 8/8,
-`.freebuff/test_declared_model_fallback.py`, `.freebuff/test_cell_r.py real`
+`lora_alpha`), `tests/test_truncation.py` 8/8,
+`tests/test_declared_model_fallback.py`, `tests/test_cell_r.py real`
 (REAL, 820 tensors). The rank-16/rank-8 shapes are the log's own numbers, so
 the mismatch class is pinned by a test that would have failed before this
 commit.
@@ -1113,7 +1113,7 @@ dates and notes but no ids, and the version-by-number and version-by-id paths I
 probed 404. Re-pinning the notebook from this machine is therefore not possible,
 and the click stays manual.
 
-**Tooling note.** `.freebuff/test_cell_r.py` starts with
+**Tooling note.** `tests/test_cell_r.py` starts with
 `shutil.rmtree(.freebuff/sandbox)`, so the kaggle CLI environment documented at
 `.freebuff/sandbox/kaggle-venv` is deleted by the repo's own verification suite -
 which is where it went twice today. It now lives at `.freebuff/tools/kaggle-venv`

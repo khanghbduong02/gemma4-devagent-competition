@@ -44,7 +44,7 @@ while the commits held LF; on 2026-10-11 the serving notebook went to Kaggle
 that way and the import came back with a dead session and no inputs. Whether
 CRLF caused that is unproven - that the imported bytes were not the tested
 bytes is not. `.gitattributes` pins `*.ipynb text eol=lf`, `sync_cells.py`
-writes LF JSON only, and `.freebuff/test_notebook_import.py` proves the file on
+writes LF JSON only, and `tests/test_notebook_import.py` proves the file on
 disk equals the bytes staged to commit and that the serving notebook still
 carries its four `metadata.kaggle.dataSources`. Never strip the inputs to
 "fix" an import: that list is a decision, and a session that loses it starts
@@ -88,7 +88,7 @@ expected, not a broken publish.
 `kaggle` is not installed system-wide; a project-local copy lives at
 `.freebuff/tools/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
 .freebuff/tools/kaggle-venv`, then `.../Scripts/python.exe -m pip install
-kaggle`). Not under `.freebuff/sandbox/`: `.freebuff/test_cell_r.py` opens with
+kaggle`). Not under `.freebuff/sandbox/`: `tests/test_cell_r.py` opens with
 `shutil.rmtree(.freebuff/sandbox)`, so the suite deletes that directory every
 time it runs — which is where the environment kept disappearing to. Auth is the `KAGGLE_API_TOKEN` environment variable.
 `kaggle datasets files <owner>/<slug>` lists the latest version; download it
@@ -160,9 +160,15 @@ button. Never assume they know which version is latest or where to click.
 ## Verify before commit (all must pass, exit-status-checked)
 `sync_cells.py` (a `--write` pass may exit 1 because it reports the drift it
 just fixed, so the plain pass after it is the one that must be exit 0),
-`py_compile` on touched files, `.freebuff/test_lora_preflight.py`,
-`.freebuff/test_truncation.py`, `.freebuff/test_declared_model_fallback.py`,
-`.freebuff/test_cell_r.py real`, and - after `git add`, because it compares the
-disk file with the staged blob - `.freebuff/test_notebook_import.py`.
+`py_compile` on touched files, `tests/test_lora_preflight.py`,
+`tests/test_truncation.py`, `tests/test_declared_model_fallback.py`,
+`tests/test_cell_r.py real`, and - after `git add`, because it compares the
+disk file with the staged blob - `tests/test_notebook_import.py`.
 No torch/GPU here: torch-level proof comes from the Kaggle ladder log. Commit only relevant files; leave unrelated
-untracked paths (`submission/adapters/`, `.freebuff/sandbox/`, …) alone.
+untracked or ignored paths (`submission/adapters/**/*.safetensors`, `.freebuff/`, …) alone.
+
+## Freebuff is personal: nothing under `.freebuff/` is tracked
+The standing suite lives in `tests/`. `.freebuff/` is one person's local tooling -
+the test sandbox, the kaggle venv, run returns - and a teammate's clone never
+needs it: never `git add` a path under `.freebuff/`, and if something there has
+to be shared, move it to a normally named path first.

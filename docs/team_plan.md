@@ -167,7 +167,7 @@ training run, you ask the Training owner.
 |---|---|---|---|---|
 | **Prompts** | `submission/prompts/system.md`, `submission/configs/sampling.yaml` | the instructions, the pacing rules, thinking on/off | same build, two prompt versions, same 10 tasks | 5-10 h |
 | **Training** | `training/export_sft.py`, `training/data/`, the training-pile task list, `training/train_lora_sft.py`, the training notebook, the DDP cell | which examples, what a target answer looks like, real attempts from our runs; rank, which parts learn, sequence length, epochs; later GRPO | structural checks first, then adapters trained on old vs new data with the recipe frozen | 25-40 h |
-| **Harness** | `notebooks/cells/*`, `submission/agent.yaml`, `submission/eval_config.yaml`, `notebooks/cells/measure_adapter_kv.py`, `.freebuff/test_notebook_import.py` | tool list, action/time limits, memory and serving settings, the rehearsal | measured memory budget, latency curve, timing sweeps, a rehearsal that passes | 10-20 h |
+| **Harness** | `notebooks/cells/*`, `submission/agent.yaml`, `submission/eval_config.yaml`, `notebooks/cells/measure_adapter_kv.py`, `tests/test_notebook_import.py` | tool list, action/time limits, memory and serving settings, the rehearsal | measured memory budget, latency curve, timing sweeps, a rehearsal that passes | 10-20 h |
 | **Measurement** | the practice-test definition (which 10 tasks, how a run is tagged), the result tables, and the ledger in section 8 | what we track and how we record it; no part of the shipped build | the variance study (same build three times) and a ledger line with a platform reference for every score | 5-10 h |
 
 ### How a change is verified - the same ladder for everyone

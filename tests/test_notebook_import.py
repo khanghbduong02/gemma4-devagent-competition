@@ -1,6 +1,6 @@
 """Every notebook in `notebooks/` has to be importable as the file on disk.
 
-Run from the repo root:  python .freebuff/test_notebook_import.py
+Run from the repo root:  python tests/test_notebook_import.py
 
 The user does not paste cells; they import a file into Kaggle. So the working
 tree file is the artifact, and this checks the four ways it can stop being one:
