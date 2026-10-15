@@ -10,3 +10,5 @@ training/data/
 # local scratch under .freebuff; the standing test_*.py files there stay tracked
 .freebuff/*
 !.freebuff/test_*.py
+# byte-identical backup pair beside the shipped adapter; local only
+submission/adapters/main_lora/old/
