@@ -7,3 +7,6 @@ submission.zip
 *.zip
 .env
 training/data/
+# local scratch under .freebuff; the standing test_*.py files there stay tracked
+.freebuff/*
+!.freebuff/test_*.py
