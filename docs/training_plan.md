@@ -1310,9 +1310,9 @@ What the A/B now says about it, and the honest reading:
      (third read-only call, first edit by call 4, never edit tests). Mining them for
      rule violations is how iteration 10's pace block was written, and the traces
      are now on disk: 179 calls across the ten tasks, 49 greps of which 19 re-search
-     a symbol the task had already grepped, 25 heredoc scratch writes, 4 tasks that
+     a symbol the task had already grepped, 25 heredoc scratch writes, 5 tasks that
      never called `submit_patch`, and the prompt's own "first edit by call 4"
-     milestone firing in 4 of 10 - the per-task table is in
+     milestone firing in 3 of 10 - the per-task table is in
      [iteration_log.md](iteration_log.md). Treat it as a failure-shape description,
      not a result: one success in ten cannot separate cause from correlation.
   3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold

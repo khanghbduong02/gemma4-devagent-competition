@@ -1332,9 +1332,12 @@ from correlation: the five tasks whose first edit came at call 13-22 all failed,
 but so did all four that edited by call 5, and the one that resolved edited at
 call 9, in the middle. What is mechanical is the arithmetic - 179 calls over ten
 tasks, each call costing ~11-13 s and the cap stopping the session at 270 s, so
-the late-editing tasks are the ones the clock cut, and 4 of the 10 never called
-`submit_patch` at all. The prompt's own "first edit by call 4" milestone fired in
-4 of 10 tasks.
+the late-editing tasks are the ones the clock cut, and 5 of the 10 never called
+`submit_patch` at all (the `submit_patch` column above: five `yes`, and five
+`submit_patch` calls in total). The prompt's own "first edit by call 4" milestone
+fired in 3 of 10 tasks; four of them had edited by call 5. (Both counts and the
+per-task table were re-derived from the ten traces on 2026-10-14 after this
+paragraph was found to say 4 and 4; the table was right, the prose was not.)
 
 The one success is worth reading in full: `rich_4077` ("proxy isatty", a 3-line
 fix to `rich/file_proxy.py`) greps once, reads one file, writes four scratch
@@ -1427,3 +1430,41 @@ per-task failure description, never as a gate. The next submission is the same
 swap shape against 0.13 as the new baseline, and the remaining gap to the
 0.24/0.24/0.22 leaders is a data-and-training gap - which is what discussion
 #748051 said before this repo had a score of its own on the vector.
+
+## The SFT dataset republished with the captured prompts (2026-10-14)
+
+The published training dataset and the working tree had drifted, and the gap was
+the prompt. Kaggle's newest version of `bokhangnunh/gemma4-devagent-sft-data` was
+created **2026-10-11 04:59** - `manifest.json` 2,523 B, `sft_train.jsonl`
+3,951,094 B - i.e. the `iter10-sft-v1` export whose system turn and section 5
+were rebuilt from HARNESS_README prose. Since both the trainer *and* the 102 examples
+reach a training session through that one dataset, a run started from the old
+version still trained on a prompt the harness never sends.
+
+Republished 2026-10-14 22:54 UTC, status `ready`, then downloaded and compared by
+sha256 against `training/data/` (matching sizes are not proof):
+
+| file | bytes | sha256 | note |
+|---|---|---|---|
+| `manifest.json` | 2,766 | `ebf8536a82bf...` | iter11-sft-v2, pins `a53c8e31` / `4e17c536` |
+| `sft_train.jsonl` | 3,985,336 | `7b97e7ebeb8d...` | 102 examples |
+| `sft_holdout.jsonl` | 964,678 | `3273f6ea4745...` | 24 examples |
+| `training/train_lora_sft.py` | 74,272 | `5459f179ab30...` | == committed trainer, `v20-recipe-check` |
+
+**Two CLI traps, both hit.** `datasets version` requires `-m` even when the notes
+are obvious, and `-p` needs a **backslash** path (`-p "training\data"`): the
+uploader's resumable-upload bookkeeping flattens only `os.path.sep`, so the
+forward-slash form that works for every other subcommand leaves nested
+directories under `%TEMP%/.kaggle/uploads` that were never created. In Git Bash
+the backslash must be quoted, or bash eats it.
+
+**Nothing on the serving side moved.** `git log --since=2026-10-12 -- submission/
+notebooks/gemma-4-developer-agent-khang-duong*.ipynb` is empty, so a scored re-run
+today would measure the same artifact that already read 0.13 (ref 57125085) and
+spend a quota day on noise. The remaining lever is the training side.
+
+Also noted while verifying: the training notebook's hand-written markdown cell
+still describes "a rank-16 LoRA adapter", while the recipe that trained and is
+served is `r=8` / `alpha=16` / `q_proj,v_proj` (`--rank` defaults to 8, and
+`submission/adapters/main_lora/adapter_config.json` agrees). Documentation drift,
+not a config error - the rank banner in Cell D/F prints the real value.
