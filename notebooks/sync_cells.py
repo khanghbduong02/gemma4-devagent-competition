@@ -118,6 +118,7 @@ DERIVED_HEADER = '''\
 # notebooks/sync_cells.py: the checker below is the same code Cell F runs at
 # [6/6]. Edit Cell F and re-run that tool; never edit this file.
 import array
+import hashlib
 import json
 import math
 import os

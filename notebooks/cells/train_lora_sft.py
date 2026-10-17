@@ -456,13 +456,16 @@ def safetensors_lora_b_report(path: Path) -> dict:
     F32 - which is why the first run's check printed "(not checked)" for all of
     them and proved nothing. The values can, so they are what gets read.
 
-    Returns {'path', 'bytes', 'tensors': {name: (count, peak)}, 'unknown':
-    {name: dtype}, 'error'}. A safetensors file is a JSON header plus a raw
-    little-endian blob, so stdlib is enough.
+    Returns {'path', 'bytes', 'sha256', 'tensors': {name: (count, peak)},
+    'unknown': {name: dtype}, 'error'}. A safetensors file is a JSON header
+    plus a raw little-endian blob, so stdlib is enough. The sha256 is what
+    tells two same-shaped builds apart: counts and sizes match across runs
+    of one recipe, only the fingerprint differs.
     """
-    report = {'path': str(path), 'bytes': 0, 'tensors': {}, 'unknown': {}, 'error': None}
+    report = {'path': str(path), 'bytes': 0, 'sha256': None, 'tensors': {}, 'unknown': {}, 'error': None}
     try:
         data = path.read_bytes()
+        report['sha256'] = hashlib.sha256(data).hexdigest()
         header_len = struct.unpack('<Q', data[:8])[0]
         header = json.loads(data[8:8 + header_len])
         blob = data[8 + header_len:]
@@ -508,6 +511,8 @@ def print_adapter_report(path: Path, indent: str = '  ') -> str:
     values = sum(count for count, _ in tensors.values())
     print(f'{indent}{path}: {_plural(len(tensors), "lora_B tensor")},'
           f' {_plural(values, "value")}, {report["bytes"] / 1024 ** 2:.1f} MiB')
+    print(f'{indent}  sha256: {report["sha256"]} (equal hashes are the same file,'
+          ' so a fresh train must print a new fingerprint)')
     if not lm:
         print(f'{indent}  VERDICT: SUSPECT - no language_model lora_B at all,'
               ' so this adapter cannot change the served model')
