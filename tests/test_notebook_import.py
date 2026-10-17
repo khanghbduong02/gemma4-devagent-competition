@@ -37,16 +37,20 @@ SERVING = Path('notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb')
 # panel: no endpoint exposes a dataset version id (`datasets/view` lists versions
 # with dates and notes but no ids), so re-pointing cannot be done from the repo.
 # It was 20529783 - version 15, the 820-tensor rank-16 adapter that scored 0.10 -
-# until the adapter swap, and is now 20612894: the run that came back with this id
-# served 220 tensors / sha256 `b2e2f270...`, the trained rank-8 file that versions
-# 16 and 17 both carry. 20507977 is identical in this return and in the archived
-# 2026-10-10 one, which is how the wheelhouse is identified; the value asserted
-# here is the pin a scoring session was last observed to run with, so a silent
-# change to it fails this check instead of a submission.
+# until the adapter swap, then 20612894 (versions 16/17, 220 tensors / sha256
+# `b2e2f270...`, the trained rank-8 file that scored 0.13), and is now 20848178:
+# the return that came back with this id served 220 tensors / sha256
+# `1261e329...`, the iter12-retrained rank-8 file that submission dataset v19
+# carries (Cell R's fingerprint in that run's own outputs proves it). 20507977
+# was the wheelhouse from the archived 2026-10-10 return through the 0.13 swap;
+# the same v19 return carries 20645374 in that position with the metric/...
+# wheelhouse mount present in its outputs, so the wheelhouse moved upstream too.
+# The value asserted here is the pin a scoring session was last observed to run
+# with, so a silent change to it fails this check instead of a submission.
 EXPECTED_SOURCES = [
     {'sourceType': 'competition', 'sourceId': 149921},
-    {'sourceType': 'datasetVersion', 'sourceId': 20507977},
-    {'sourceType': 'datasetVersion', 'sourceId': 20612894},
+    {'sourceType': 'datasetVersion', 'sourceId': 20645374},
+    {'sourceType': 'datasetVersion', 'sourceId': 20848178},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

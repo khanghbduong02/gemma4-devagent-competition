@@ -1468,3 +1468,41 @@ still describes "a rank-16 LoRA adapter", while the recipe that trained and is
 served is `r=8` / `alpha=16` / `q_proj,v_proj` (`--rank` defaults to 8, and
 `submission/adapters/main_lora/adapter_config.json` agrees). Documentation drift,
 not a config error - the rank banner in Cell D/F prints the real value.
+
+## The v19 adapter served locally: same floor, hidden delta unmeasured (2026-10-17)
+
+The serving notebook came back with every cell id freshly assigned by the
+editor plus a full set of run outputs. `sync_cells.py --write` adopted the five
+registry cells (R/A/C/D/E) under their registered ids, kept all 38 outputs,
+and the plain pass after it is all in sync. The return is committed with its
+outputs as the run's evidence.
+
+**Both dataset pins moved, in place.** `metadata.kaggle.dataSources` now reads
+`20645374 / 20848178` where HEAD had `20507977 / 20612894` - wheelhouse first,
+submission second, the attach order Kaggle preserved. Which is which is read off
+the run itself: Cell R mounted
+`/kaggle/input/datasets/bokhangnghunh/gemma4-devagent-submission` and prints
+220 tensors / sha256 `1261e329...`, the iter12-retrained rank-8 file that
+submission dataset v19 carries, while the `metric/...` wheelhouse mount is
+present in the same return. `tests/test_notebook_import.py` now pins the new
+pair, with this entry as its provenance; the old ids stay in the history above.
+
+**Cell R (exec 2, arm `adapter`).** 220 tensors, payload 43,827,200 bytes, 0
+vision keys, `r=8` on `['v_proj', 'q_proj']`, sha256 `1261e3293842...` - vLLM
+mounted v19, not v17 (`b2e2f270...`). `test_cell_r.py real` passes against the
+same bytes (sandbox sha matches).
+
+**Eval Cell D (exec 9, iter10 sample).** `1/10` overall, `1/7` on the trustworthy
+subset, resolving `rich_4077` - the identical floor the 0.13 swap run and
+iteration 10 both read, against a third adapter. Four tasks ended with no patch
+(three agent timeouts plus a turns-budget); the rest failed on exit codes 1-2
+with patches attached. One caveat carried in the outputs: the sandbox setup
+scripts were read-only so the src-fix patch applied to nothing, and
+httpx/requests grading may have used the released wheels this run.
+
+**What this changes: nothing yet.** The local number is a floor, never a gate -
+the last two adapters both read `1/10` here while the hidden score moved
+0.10 -> 0.13. The hidden delta of v19 against 0.13 is unmeasured, and no
+submission was spent on this read. The next step is the same swap shape: submit
+the v19 bundle on a fresh quota day and read the score against the decision rule
+in `docs/training_plan.md`.
