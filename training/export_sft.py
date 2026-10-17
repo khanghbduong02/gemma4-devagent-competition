@@ -64,7 +64,10 @@ DEFAULT_OUT_DIR = REPO_ROOT / "training" / "data"
 
 # Bump when the template or the assistant-turn encoding changes; recorded in
 # every example and in the manifest so mixed datasets are detectable.
-TEMPLATE_VERSION = "iter11-sft-v2"
+# iter12-sft-v3 adds --chunk-oversize curriculum examples (largest-file partials
+# of the 3 giants that iter11 skipped); full examples are byte-identical apart
+# from this version string (meta.partial is None on those rows).
+TEMPLATE_VERSION = "iter12-sft-v3"
 LAYOUT_MAX_ENTRIES = 150  # HARNESS_README 5.2 section 7
 # The captured prompts frame the tree with this line and a fenced block; the
 # entry list the harness uses is index-driven and not derivable (see
@@ -242,6 +245,41 @@ def parse_gold_patch(text: str) -> list[dict]:
         if block["is_new"] and not positives:
             raise ValueError(f"empty new file {block['old_path']}")
     return files
+
+
+def serialize_block(block: dict) -> str:
+    """Re-emit one parsed file block as unified-diff text.
+
+    Used for --chunk-oversize curriculum examples: the sub-patch re-parses
+    through parse_gold_patch and replays through apply_hunks/synthesize_edits,
+    so a chunked example is verified applicable like a full one. The @@ new-side
+    numbers are recomputed from the hunk lines (parse only consumes the old side).
+    """
+    out = [f"--- a/{block['old_path']}", f"+++ b/{block['new_path']}"]
+    for hunk in block["hunks"]:
+        new_len = sum(1 for l in hunk["lines"] if l[:1] in (" ", "+"))
+        out.append(f"@@ -{hunk['old_start']},{hunk['old_len']} +1,{new_len} @@")
+        out.extend(hunk["lines"])
+    return "\n".join(out) + "\n"
+
+
+def pick_chunk_block(files: list[dict], max_patch_chars: int) -> tuple | None:
+    """Largest non-new file block whose serialized patch fits the cap.
+
+    New-file blocks are never chunk candidates: a truncated write_file would
+    teach a partial file as the complete target. Returns (block, text) or None
+    when no single real edit fits (then the task stays skipped).
+    """
+    ranked = sorted(
+        (b for b in files if not b["is_new"]),
+        key=lambda b: sum(len(l) for h in b["hunks"] for l in h["lines"]),
+        reverse=True,
+    )
+    for block in ranked:
+        text = serialize_block(block)
+        if len(text) <= max_patch_chars:
+            return block, text
+    return None
 
 
 class PatchMismatch(Exception):
@@ -540,15 +578,32 @@ def export_task(
     max_patch_chars: int,
     include_layout: bool,
     split: str,
+    chunk_oversize: bool = False,
 ) -> dict:
     iid = task["instance_id"]
     reason = None
     example = None
     snapshot = None
+    partial = None
     try:
         patch_text = task["patch"]
         if len(patch_text) > max_patch_chars:
-            raise PatchMismatch(f"gold patch too large ({len(patch_text)} chars > {max_patch_chars})")
+            if not chunk_oversize:
+                raise PatchMismatch(f"gold patch too large ({len(patch_text)} chars > {max_patch_chars})")
+            files_all = parse_gold_patch(patch_text)
+            picked = pick_chunk_block(files_all, max_patch_chars)
+            if picked is None:
+                raise PatchMismatch(
+                    f"gold patch too large even chunked ({len(patch_text)} chars, no single file fits {max_patch_chars})"
+                )
+            block, patch_text = picked
+            partial = {
+                "mode": "largest-file",
+                "file": block["new_path"],
+                "files_total": len(files_all),
+                "patch_chars_total": len(task["patch"]),
+                "patch_sha256_total": sha256_text(task["patch"]),
+            }
         files = parse_gold_patch(patch_text)
 
         snap_path = snapshot_path(snapshots_dir, iid)
@@ -600,6 +655,7 @@ def export_task(
             "meta": {
                 "template": TEMPLATE_VERSION,
                 "verified": True,
+                "partial": partial,
                 "env_blocked": any(m in (task.get("test_patch") or "") for m in ENV_BLOCKED_MARKERS),
                 "statement_chars": len(task["problem_statement"]),
                 "gold_patch_chars": len(patch_text),
@@ -640,6 +696,11 @@ def main() -> None:
         default=40000,
         help="skip tasks whose gold patch is larger than this (default 40000; rich_3930 is 308k)",
     )
+    parser.add_argument(
+        "--chunk-oversize",
+        action="store_true",
+        help="emit oversize tasks as largest-file partial examples (verified replay, meta.partial set) instead of skipping them",
+    )
     parser.add_argument("--no-layout", action="store_true", help="omit the workspace-layout section")
     parser.add_argument("--exclude-env-blocked", action="store_true", help="drop tasks needing inline_snapshot/httpbin")
     parser.add_argument("--limit", type=int, default=0, help="debug: only the first N tasks")
@@ -666,7 +727,7 @@ def main() -> None:
     else:
         print(f"WARNING: no hold-out file at {args.holdout}; everything goes to train")
 
-    counts = {"train": 0, "holdout": 0, "skipped": 0, "env_blocked_train": 0, "env_blocked_holdout": 0}
+    counts = {"train": 0, "holdout": 0, "skipped": 0, "chunked": 0, "env_blocked_train": 0, "env_blocked_holdout": 0}
     skipped: list[dict] = []
     train_lines: list[str] = []
     holdout_lines: list[str] = []
@@ -689,6 +750,7 @@ def main() -> None:
             max_patch_chars=args.max_patch_chars,
             include_layout=not args.no_layout,
             split=split,
+            chunk_oversize=args.chunk_oversize,
         )
         example = result["example"]
         if example is None:
@@ -705,6 +767,7 @@ def main() -> None:
             train_lines.append(line)
             counts["train"] += 1
             counts["env_blocked_train"] += int(example["meta"]["env_blocked"])
+        counts["chunked"] += int(example["meta"]["partial"] is not None)
         if idx % 20 == 0 or idx == len(tasks):
             print(f"[{idx}/{len(tasks)}] exported={counts['train'] + counts['holdout']} skipped={counts['skipped']}")
 
@@ -737,7 +800,10 @@ def main() -> None:
             "workspace layout approximated from the snapshot tar (sorted, first 150 entries). "
             "Assistant turn: one message, tool_calls = gold patch as edit_file/write_file calls + submit_patch(), "
             "content empty, no tool results (gold patch, not a recorded trajectory). "
-            "Every call was replayed against the snapshot; skipped tasks failed that replay."
+            "Every call was replayed against the snapshot; skipped tasks failed that replay. "
+            "With --chunk-oversize, oversize gold patches emit one largest-file partial example "
+            "(meta.partial records the file, the totals and the full-patch sha256; the chunk itself "
+            "replays cleanly, new-file blocks are never chunk candidates)."
         ),
         "usage_notes": [
             "Train only on sft_train.jsonl; sft_holdout.jsonl exists so the same pipeline can score it later.",

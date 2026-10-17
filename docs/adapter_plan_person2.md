@@ -2,7 +2,9 @@
 
 **Branch:** `lora-sft-dataset-adapters`. **Baseline:** 0.13 (ref 57125085,
 trained 220-tensor rank-8 q/v, sha256 `b2e2f270…`). **Dataset in tree:**
-`iter11-sft-v2`, 102 train / 24 hold-out / 3 skipped (oversize).
+`iter12-sft-v3`, 105 train (102 full + 3 largest-file chunks) / 24 hold-out /
+0 skipped — published to `gemma4-devagent-sft-data` and byte-verified on
+2026-10-16 (re-download sha256 matches all four payload files).
 
 ## 1. What changed on this branch (ready to use)
 
@@ -25,6 +27,13 @@ no resolved **training-pile** trace on disk. All ten swap traces are
 hold-out tasks. Minting any of them for training would break the
 practice-pile rule.
 
+Done 2026-10-16: `--chunk-oversize` implemented in `training/export_sft.py`
+(`serialize_block` + `pick_chunk_block`, template `iter12-sft-v3`), covered by
+`tests/test_export_chunk.py` (5 checks). The 3 giants now contribute one
+verified largest-file partial each (`temp_pydantic_v1_params.py`, `cells.py`,
+`openapi/utils.py`); the 102 full rows are byte-identical apart from the
+version string. New-file blocks are never chunk candidates.
+
 ## 2. The one data move that matters (in order)
 
 1. **Mint real trajectories from the training pile (the whole game).**
@@ -34,18 +43,16 @@ practice-pile rule.
    grep→read→edit→verify→submit pacing — the shape 0/102 current examples
    have. Weaker-arm trick applies: sample N completions per task, keep
    resolvers (cheap), STaR-restart on near-misses only if the batch is tiny.
-2. **Chunk the 3 skipped giants back in.** `fastapi_14609` (103k),
-   `fastapi_15745` (63k), `rich_3930` (308k) are excluded by
-   `--max-patch-chars 40000`. Emit first-hunk-only (or first-file-only)
-   partial targets as curriculum examples rather than leaving the three
-   largest tasks at zero coverage. Small script, no GPU needed.
-3. **Re-export with a template bump** (`iter12-sft-v3`): gold-patch set +
-   minted prefix rows + chunked giants. Manifest records all three sources
-   and counts. Re-run byte-compare against `training/data/` before publish.
-4. **Publish dataset version** (`kaggle datasets version -p training\data
-   --dir-mode zip`, backslash path, quoted), wait for `ready`, download and
-   sha256-compare bytes (not sizes). Tell the serving session to attach the
-   new version — Kaggle pins versions.
+2. **Chunk the 3 skipped giants back in.** DONE 2026-10-16 — largest-file
+   partials via `--chunk-oversize` (see §1).
+3. **Re-export with a template bump** (`iter12-sft-v3`): DONE 2026-10-16 —
+   105 train / 24 hold-out / 0 skipped, `chunked: 3`; full rows diffed
+   identical apart from the version string against a no-flag baseline export.
+4. **Publish dataset version**: DONE 2026-10-16 — new
+   `gemma4-devagent-sft-data` version `ready`, re-downloaded and sha256-matched
+   on all four payload files. (Download 404'd ~15 min past `ready` before
+   succeeding — longer than the usual few minutes.) Tell the training session
+   to attach the new version — Kaggle pins versions.
 
 ## 3. Recipe (frozen for the next A/B — change data OR recipe, never both)
 

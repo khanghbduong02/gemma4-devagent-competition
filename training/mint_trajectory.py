@@ -3,7 +3,7 @@
 
 Why this file exists
 --------------------
-The SFT set (training/export_sft.py, template iter11-sft-v2) teaches only
+The SFT set (training/export_sft.py, template iter12-sft-v3) teaches only
 one-shot gold patches: every assistant turn is a perfect final answer with
 zero reads, zero greps and zero verification. The graded agent is scored on
 how it *spends* its 20 tool calls, and the swap run's own traces show the
