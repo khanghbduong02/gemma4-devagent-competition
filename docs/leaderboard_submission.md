@@ -371,3 +371,31 @@ is the same swap shape: retrain on the scaled data, replace
 against 0.13. Top scores are still 0.24/0.24/0.22, so the remaining gap is data
 and training rather than packaging - which is what discussion #748051 claimed
 before we had a score of our own on the vector.
+
+## The iter12 adapter is published: v19 carries it, v18 is a misfire (2026-10-17)
+
+The DDP/Cell F session trained a new rank-8 q/v adapter on the 105-example
+`iter12-sft-v3` data (`submission/adapters/main_lora/` in this checkout already
+holds it; the v16 file is kept at `adapters/main_lora/old/`, which never ships).
+`bokhangnghunh/gemma4-devagent-submission` now has two new versions:
+
+- **v18 (2026-10-17 ~07:53 UTC): BROKEN, never attach.** Published without
+  `--dir-mode zip`, so the CLI skipped every subdirectory and the version holds
+  only `agent.yaml` + `eval_config.yaml` - no adapter at all. It exists in
+  history and cannot be removed; the version note says so.
+- **v19 (2026-10-17 ~07:54 UTC): the one to attach.** Published with
+  `--dir-mode zip` from a staging tree that diffs against v17 by the adapter
+  alone (no `old/`, no metadata, no empty dirs). Status `ready`; downloaded
+  back and compared file for file: tree identical, adapter sha256
+  `1261e329384262066f2dede7b83d70ac483e4368352aba09464078cd7408fe51`
+  (220 tensors, 110/110 non-zero lora_B, `REAL` in Cell Q).
+
+**The pin still needs the manual click.** The committed serving notebook carries
+`datasetVersion` 20612894 (the v17 era). No version-id endpoint was found from
+this machine - `datasets view` does not exist in this CLI, the v1 `view` REST
+path 403s, and the dataset page is a JS shell to curl - so the new version's id
+cannot be written into the notebook here. Re-point the submission dataset to
+its newest version in the session's Data panel after import, and require Cell R
+to print 220 tensors / `r=8 on ['q_proj', 'v_proj']` / sha256 `1261e329...`
+before starting vLLM. Anything showing `b2e2f270...` mounted v17; `agent.yaml`
+still declares `adapter: main_lora`, unchanged.
