@@ -68,7 +68,7 @@ resolve them (both shipped adapters read 1/10 locally while hidden moved
 
 1. Attach (pinned): competition, wheelhouse, **latest**
    `gemma4-devagent-sft-data`, base-model dataset, `gemma4-devagent-submission`.
-2. Cell D: print `SCRIPT_REVISION` (expect `v20-recipe-check`), dataset
+2. Cell D: print `SCRIPT_REVISION` (expect `v21-resume-gate`), dataset
    sha256/size, `N prompt-left-truncated` count.
 3. Train (DDP cell; single-GPU Cell F fallback). Expect ~1–2 h for ~150–180
    examples.

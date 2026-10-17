@@ -189,7 +189,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v20-recipe-check"
+SCRIPT_REVISION = "v21-resume-gate"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -1347,7 +1347,47 @@ def lora_config_mismatch(checkpoint, recipe: dict) -> str | None:
     return None
 
 
-def resumable_checkpoint(out_dir: Path, recipe: dict) -> tuple[str | None, list[str]]:
+RESUME_META = "resume_meta.json"
+
+
+def data_id(examples: list[dict], sft_path: Path) -> dict:
+    """What this run trains on, for the resume gate below.
+
+    The output directory survives a restart, so newest_checkpoint() can hand
+    back a checkpoint from an earlier *dataset*: same recipe, fully trained,
+    zero steps left to run. Resuming it re-saves its weights as this run's
+    output -- on 2026-10-17 final_adapter came back byte-identical to the v16
+    adapter it had resumed, with a REAL verdict and no error anywhere. The
+    recipe check alone cannot catch that, so the gate also compares the
+    training data itself: exact SFT bytes, example count, and template tag.
+    """
+    templates: dict = {}
+    for ex in examples:
+        tag = (ex.get("meta") or {}).get("template")
+        templates[tag] = templates.get(tag, 0) + 1
+    template = max(templates, key=templates.get) if templates else None
+    return {"sft_bytes": sft_path.stat().st_size,
+            "n_examples": len(examples),
+            "template": template}
+
+
+def _quarantine(out_dir: Path, names: list[str], reason: str, refused: list[str]) -> None:
+    stale = out_dir / "stale_checkpoints"
+    for name in names:
+        candidate = out_dir / name
+        if not candidate.is_dir():
+            continue
+        stale.mkdir(parents=True, exist_ok=True)
+        moved = stale / name
+        counter = 2
+        while moved.exists():
+            moved = stale / f"{name}-{counter}"
+            counter += 1
+        candidate.rename(moved)
+        refused.append(f"{name}: {reason}; moved to {moved}")
+
+
+def resumable_checkpoint(out_dir: Path, recipe: dict, data: dict | None = None) -> tuple[str | None, list[str]]:
     """The newest checkpoint this run can load, plus the ones it cannot.
 
     The incompatible ones are MOVED into `<out_dir>/stale_checkpoints/` rather
@@ -1356,8 +1396,34 @@ def resumable_checkpoint(out_dir: Path, recipe: dict) -> tuple[str | None, list[
     newest_checkpoint() -- and Trainer's own save_total_limit rotation, which
     globs `checkpoint-*` in the same directory -- reporting a checkpoint that no
     run can use.
+
+    With `data` (see data_id), a checkpoint also has to come from this same
+    training data: a same-recipe checkpoint from an earlier dataset resumes at
+    zero steps left and silently re-saves the OLD weights. A missing or
+    unreadable fingerprint counts as unknown lineage and is quarantined too --
+    never resume what cannot be proven. Without `data` only the recipe is
+    checked, which is how the standing tests exercise it.
     """
     refused: list[str] = []
+    if data is not None:
+        meta_path = out_dir / RESUME_META
+        try:
+            saved = (json.loads(meta_path.read_text(encoding="utf-8"))
+                     if meta_path.exists() else None)
+        except ValueError:
+            saved = {"unreadable": True}
+        if saved != data:
+            if saved is None:
+                reason = ("no data fingerprint on file (checkpoints predate it); "
+                          f"this run trains {data!r}")
+            else:
+                reason = f"data {saved!r} there, {data!r} here"
+            names = sorted(p.name for p in out_dir.glob("checkpoint-*")
+                           if p.is_dir())
+            _quarantine(out_dir, names, reason, refused)
+            meta_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
+                                 encoding="utf-8")
+            return None, refused
     while True:
         candidate = newest_checkpoint(out_dir)
         if candidate is None:
@@ -1365,15 +1431,7 @@ def resumable_checkpoint(out_dir: Path, recipe: dict) -> tuple[str | None, list[
         reason = lora_config_mismatch(candidate, recipe)
         if reason is None:
             return candidate, refused
-        stale = out_dir / "stale_checkpoints"
-        stale.mkdir(parents=True, exist_ok=True)
-        moved = stale / Path(candidate).name
-        counter = 2
-        while moved.exists():
-            moved = stale / f"{Path(candidate).name}-{counter}"
-            counter += 1
-        Path(candidate).rename(moved)
-        refused.append(f"{Path(candidate).name}: {reason}; moved to {moved}")
+        _quarantine(out_dir, [Path(candidate).name], reason, refused)
 
 
 def main() -> None:
@@ -1549,10 +1607,12 @@ def main() -> None:
     )
     recipe = lora_recipe(args.rank)
     checkpoint = None
+    fingerprint = data_id(examples, Path(args.data))
+    print(f"  data fingerprint: {fingerprint}")
     if args.resume:
-        checkpoint, refused = resumable_checkpoint(out_dir, recipe)
+        checkpoint, refused = resumable_checkpoint(out_dir, recipe, fingerprint)
         for line in refused:
-            print(f"  NOT resuming a checkpoint from another recipe -- {line}")
+            print(f"  NOT resuming -- {line}")
         if checkpoint is None:
             print("--resume given but no resumable checkpoint-* found; starting fresh")
         else:

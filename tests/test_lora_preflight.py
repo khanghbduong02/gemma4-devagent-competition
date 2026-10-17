@@ -855,9 +855,9 @@ def main() -> None:
     # recipe printed so the log states which adapter a session trains.
     for label, path, call, alpha in (
         ("script", ROOT / "training" / "train_lora_sft.py",
-         "resumable_checkpoint(out_dir, recipe)", "lora_alpha=rank * 2"),
+         "resumable_checkpoint(out_dir, recipe, fingerprint)", "lora_alpha=rank * 2"),
         ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py",
-         "resumable_checkpoint(checkpoint_dir, lora_recipe(RANK))", "lora_alpha=RANK * 2"),
+         "resumable_checkpoint(checkpoint_dir, lora_recipe(RANK), fingerprint)", "lora_alpha=RANK * 2"),
     ):
         src = path.read_text(encoding="utf-8")
         checks.append((f"{label}: the resume goes through the recipe check",
