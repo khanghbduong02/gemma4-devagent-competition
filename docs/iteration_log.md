@@ -1519,3 +1519,25 @@ regression (< ~0.083) nor the >= ~0.13 "moved" band. Next is the data side
 (self-distillation pass first), same swap shape, prompts and config held; do
 not spend another submission until the next adapter is trained and
 byte-verified.
+
+## Trajectory-collection return ingested: 0/10, nothing mintable (2026-10-18)
+
+The user handed back the run from `D:/Downloads`: the base session notebook
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, outputs kept) plus the
+results folder (`eval_details_iter10/`, `results/traces/`, 40 MB
+`submission.zip` - zip stays out of the repo, gitignored). It is now the
+working-tree copy of that notebook (unstaged, uncommitted). The run is the
+planned collection: `RUN_TAG = iter10`, `N_TASKS = 10`, the five suggested
+training `ALWAYS_INCLUDE`, `ARM = 'adapter'`, Cell R sha `1261e329...` (v19).
+Cell D reads `Resolved 0/10`; Cell E diagnostics are in the notebook outputs.
+
+Two findings. First, the sample was half hold-out (15588, 15661, httpx_3672,
+requests_7427, rich_4070) - round-robin fill after the five training tasks -
+so half the GPU time could never become training data. Second,
+`training/mint_trajectory.py` minted 63 prefix examples from the three
+training traces ending in `submit_patch` (14964, 7505, 4076), but
+eval_details marks all three `resolved: False` (exit codes 2/1/1) - submitted
+patches that failed tests. The script's submit-last proxy is not proof of
+resolution, so the output was deleted, not kept. Before any real minting the
+script needs an eval-details cross-check (refuse `resolved: False`), and the
+next collection run should use a training-only sample.

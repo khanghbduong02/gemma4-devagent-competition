@@ -30,9 +30,20 @@ plan (section 5, rule 4). This script REFUSES any trace whose task id is in
 training/holdout_tasks.json. Real use is: run the helper over TRAINING-pile
 tasks, keep the ones that resolve, mint those.
 
+Resolution gate
+---------------
+The structural check in mint_prefix_examples (last tool turn is submit_patch)
+accepts submitted patches that FAILED verification -- the 2026-10-18
+collection run had three (fastapi_14964, requests_7505, rich_4076: submitted
+but resolved False, exit codes 2/1/1), and an earlier mint taught them as
+gold before the output was deleted. Always pass --eval-details pointing at
+the returned eval_details_<tag>/ folder: a trace is minted only if its
+<task_id>.json checkpoint says resolved. Missing file or falsy flag both
+mean "not mintable".
+
 Usage:
     python training/mint_trajectory.py --trace <trace.json> --out training/data/trajectory_prefix.jsonl
-    python training/mint_trajectory.py --trace-dir <dir> --out training/data/trajectory_prefix.jsonl
+    python training/mint_trajectory.py --trace-dir <dir> --eval-details <eval_details_tag_dir> --out training/data/trajectory_prefix.jsonl
 """
 from __future__ import annotations
 
@@ -55,6 +66,15 @@ def load_holdout_ids(path: Path) -> set[str]:
         return set()
     frozen = json.loads(path.read_text(encoding="utf-8"))
     return {t["instance_id"] for t in frozen["tasks"]}
+
+
+def eval_is_resolved(details_dir: Path, task_id: str) -> bool:
+    """True only if eval_details_<tag>/<task_id>.json says resolved."""
+    try:
+        detail = json.loads((details_dir / f"{task_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(detail.get("resolved"))
 
 
 def trace_task_id(trace: dict, path: Path) -> str | None:
@@ -167,6 +187,9 @@ def main() -> None:
     ap.add_argument("--allow-holdout", action="store_true",
                     help="mint even for hold-out tasks (never for training; "
                          "debug only, output is marked split=holdout)")
+    ap.add_argument("--eval-details", type=Path, default=None,
+                    help="eval_details_<tag>/ dir from the same run; only traces "
+                         "whose <task_id>.json says resolved are minted")
     args = ap.parse_args()
     if bool(args.trace) == bool(args.trace_dir):
         sys.exit("pass exactly one of --trace / --trace-dir")
@@ -182,6 +205,9 @@ def main() -> None:
         tid = trace_task_id(trace, path) or path.stem
         if tid in holdout and not args.allow_holdout:
             print(f"SKIP {tid}: hold-out task (practice pile is never training data)")
+            continue
+        if args.eval_details is not None and not eval_is_resolved(args.eval_details, tid):
+            print(f"SKIP {tid}: eval_details does not mark it resolved")
             continue
         try:
             system, user = extract_prompt(trace)

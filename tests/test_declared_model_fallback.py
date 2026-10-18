@@ -3,8 +3,9 @@
 Run from the repo root:  python tests/test_declared_model_fallback.py
 
 What it proves, without a GPU, torch or vLLM:
-  1. the notebook file is still valid nbformat and only that one cell changed
-     relative to HEAD (all other cells and every output byte-identical);
+  1. the notebook file is still valid nbformat, the cell-11 patch landed as
+     an isolated change somewhere in history, and disk matches HEAD byte for
+     byte (so the committed file is what runs on Kaggle);
   2. the patched cell compiles, including the fallback branch that only runs
      when swegemma.models.discovery is missing;
   3. with the module missing, the fallback reads submission/agent.yaml and
@@ -64,26 +65,31 @@ head = subprocess.run(
 head_nb = json.loads(head)
 
 # Two separate invariants now that the patch is committed:
-#   - the latest commit that touched the notebook changed exactly cell 11
-#     relative to its parent (the original 'only cell 11 differs' guarantee,
-#     checked against the pre-patch state). Locate it from history instead of
-#     hardcoding HEAD~1: the commit that fixed this test did not touch the
-#     notebook, so the patch commit is not always HEAD's immediate parent.
+#   - some commit in history changed exactly cell 11 relative to its parent
+#     (the original 'only cell 11 differs' guarantee, checked against the
+#     pre-patch state). Search newest-first instead of assuming the latest
+#     touch: run-output ingests also commit this notebook with every cell
+#     differing, so recency no longer locates the patch.
 #   - the working tree has nothing uncommitted sitting on top (diff vs HEAD
 #     empty), so the committed file is what runs on Kaggle.
-patch_commit = subprocess.run(
-    ['git', 'log', '-1', '--format=%H', '--', NB.as_posix()],
+touching = subprocess.run(
+    ['git', 'log', '--format=%H', '--', NB.as_posix()],
     capture_output=True, check=True,
-).stdout.decode('ascii').strip()
-patch_nb = json.loads(subprocess.run(
-    ['git', 'show', f'{patch_commit}:{NB.as_posix()}'], capture_output=True, check=True
-).stdout.decode('utf-8'))['cells']
-parent_nb = json.loads(subprocess.run(
-    ['git', 'show', f'{patch_commit}~1:{NB.as_posix()}'], capture_output=True, check=True
-).stdout.decode('utf-8'))['cells']
-committed_diff = [i for i, (a, b) in enumerate(zip(parent_nb, patch_nb)) if a != b]
-check('the patch commit changed only cell 11', committed_diff == [CELL_INDEX],
-      f'patch_commit={patch_commit[:7]} changed_vs_parent={committed_diff}')
+).stdout.decode('ascii').split()
+patch_commit, patch_nb = None, None
+for sha in touching:
+    try:
+        show = lambda rev: json.loads(subprocess.run(
+            ['git', 'show', f'{rev}:{NB.as_posix()}'],
+            capture_output=True, check=True).stdout.decode('utf-8'))['cells']
+        sha_cells, parent_cells = show(sha), show(f'{sha}~1')
+    except subprocess.CalledProcessError:
+        continue
+    if [i for i, (a, b) in enumerate(zip(parent_cells, sha_cells)) if a != b] == [CELL_INDEX]:
+        patch_commit, patch_nb = sha, sha_cells
+        break
+check('a history commit changed only cell 11', patch_commit is not None,
+      f'patch_commit={patch_commit[:7] if patch_commit else None}')
 diff = [i for i, (a, b) in enumerate(zip(head_nb['cells'], nb['cells'])) if a != b]
 check('no uncommitted drift on top of HEAD', diff == [], f'changed={diff}')
 

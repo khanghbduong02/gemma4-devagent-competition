@@ -541,6 +541,8 @@ else:
 #     kept the last one)
 # Set RUN_TAG to a NEW value (iter3, iter4, ...) every time you change prompts or
 # configs, otherwise old checkpoints will be reused and the tasks skipped.
+# Set TRAIN_ONLY = True for trajectory-collection runs (below): the sample then
+# holds training-pile tasks only, so every resolved trace is mintable.
 import asyncio
 import concurrent.futures
 import json
@@ -686,6 +688,22 @@ RUN_TAG = 'iter10'
 N_TASKS = 10
 # Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
 ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']
+# Collection runs (trajectories destined for training/mint_trajectory.py) must
+# sample training-pile tasks only: the hold-out set is never training data, so
+# a hold-out task in the sample wastes GPU time. Set TRAIN_ONLY = True for
+# those runs; the sampler then drops hold-out ids from ALWAYS_INCLUDE and the
+# round-robin fill. Default False keeps run-to-run comparability.
+TRAIN_ONLY = False
+# Mirror of training/holdout_tasks.json (frozen 2026-10-18: 24 ids). The Kaggle
+# session cannot read that file, so the list lives here too - update both if
+# the holdout ever changes.
+HOLDOUT_IDS = frozenset([
+    'fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077',
+    'fastapi_15280', 'requests_7427', 'rich_4070', 'fastapi_15023', 'requests_7315',
+    'fastapi_11194', 'fastapi_13920', 'fastapi_14297', 'fastapi_14371', 'fastapi_14479',
+    'fastapi_14794', 'fastapi_15785', 'fastapi_9753', 'rich_2725', 'rich_3105',
+    'rich_3471', 'rich_3676', 'rich_3934', 'rich_4079',
+])
 # Test dependencies missing from the LOCAL wheel data (see check_test_deps.py). The
 # hosts confirmed the hidden tasks all pass with their gold patches, so this is a
 # local-only gap; tasks that mention them cannot be graded here, so the fill-in
@@ -713,21 +731,28 @@ def _clip(s, head=2500, tail=3500):
     return s if len(s) <= head + tail else s[:head] + '\n...[snipped]...\n' + s[-tail:]
 
 
-def pick_tasks(all_tasks, n, always):
-    """The always-include tasks first, then round-robin across repos."""
+def pick_tasks(all_tasks, n, always, exclude=frozenset()):
+    """The always-include tasks first, then round-robin across repos.
+
+    `exclude` (e.g. HOLDOUT_IDS when TRAIN_ONLY) drops ids from both the
+    always-include head and the fill, so a collection sample holds no task
+    that can never become training data."""
     by_id = {t.instance_id: t for t in all_tasks}
-    chosen = [by_id[i] for i in always if i in by_id]
+    chosen = [by_id[i] for i in always if i in by_id and i not in exclude]
+    dropped = [i for i in always if i in by_id and i in exclude]
     seen = {t.instance_id for t in chosen}
     by_repo = defaultdict(list)
     skipped = 0
     for t in all_tasks:
-        if t.instance_id in seen:
+        if t.instance_id in seen or t.instance_id in exclude:
             continue
         if any(m in (getattr(t, 'test_patch', '') or '') for m in ENV_BLOCKED):
             skipped += 1
             continue
         by_repo[t.repo].append(t)
     print(f'Skipped {skipped} env-blocked tasks when filling the sample')
+    if dropped:
+        print(f"Dropped {len(dropped)} excluded always-include tasks: {dropped}")
     for group in zip_longest(*by_repo.values()):
         for t in group:
             if t is not None and len(chosen) < n:
@@ -746,7 +771,8 @@ max_time_minutes = float(eval_section.get('max_time_minutes', 60.0))
 turns_raw = eval_section.get('max_turns', eval_section.get('max_llm_calls'))
 max_turns = int(turns_raw) if turns_raw is not None else None
 
-SAMPLE_TASKS = pick_tasks(tasks, N_TASKS, ALWAYS_INCLUDE)
+SAMPLE_TASKS = pick_tasks(tasks, N_TASKS, ALWAYS_INCLUDE,
+                         HOLDOUT_IDS if TRAIN_ONLY else frozenset())
 print('Tasks:', [t.instance_id for t in SAMPLE_TASKS])
 limits, gen_constraints = build_submission_limits()
 

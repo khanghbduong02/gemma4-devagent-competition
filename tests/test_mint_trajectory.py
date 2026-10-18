@@ -6,11 +6,17 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
+import tempfile
+from collections import defaultdict
+from itertools import zip_longest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MOD = ROOT / "training" / "mint_trajectory.py"
+EVAL_CELL = ROOT / "notebooks" / "cells" / "eval_phase1.py"
+HOLDOUT = ROOT / "training" / "holdout_tasks.json"
 
 
 def load():
@@ -60,6 +66,39 @@ def main() -> None:
         pass
     else:
         raise AssertionError("unresolved trace should raise")
+    # Resolution gate: only a resolved eval_details checkpoint passes.
+    with tempfile.TemporaryDirectory() as tmp:
+        details = Path(tmp)
+        (details / "good.json").write_text(json.dumps({"resolved": True}), encoding="utf-8")
+        (details / "bad.json").write_text(json.dumps({"resolved": False, "exit_code": 2}), encoding="utf-8")
+        (details / "broken.json").write_text("not json", encoding="utf-8")
+        assert mod.eval_is_resolved(details, "good") is True
+        assert mod.eval_is_resolved(details, "bad") is False
+        assert mod.eval_is_resolved(details, "missing") is False
+        assert mod.eval_is_resolved(details, "broken") is False
+    # The cell's HOLDOUT_IDS mirror must equal training/holdout_tasks.json.
+    frozen = {t["instance_id"] for t in json.loads(HOLDOUT.read_text(encoding="utf-8"))["tasks"]}
+    cell_src = EVAL_CELL.read_text(encoding="utf-8")
+    m = re.search(r"HOLDOUT_IDS = frozenset\(\[(.*?)\]\)", cell_src, re.S)
+    assert m, "HOLDOUT_IDS block missing from eval cell"
+    mirrored = set(re.findall(r"'([a-z0-9_]+)'", m.group(1)))
+    assert mirrored == frozen, f"cell mirror drifted: extra={mirrored - frozen} missing={frozen - mirrored}"
+    # pick_tasks (exec'd from the shipped cell source): exclude drops the
+    # always-include head and the fill; empty exclude keeps old behavior.
+    fn_src = re.search(r"def pick_tasks\(.*?return chosen\[:n\]", cell_src, re.S).group(0)
+    ns = {"defaultdict": defaultdict, "zip_longest": zip_longest,
+          "ENV_BLOCKED": ["inline_snapshot", "httpbin"]}
+    exec(compile(fn_src, str(EVAL_CELL), "exec"), ns)
+    pick = ns["pick_tasks"]
+
+    class T:
+        def __init__(self, iid, repo, tp=""):
+            self.instance_id, self.repo, self.test_patch = iid, repo, tp
+    tasks = [T("h1", "r/a"), T("t1", "r/a"), T("t2", "r/b"), T("t3", "r/b")]
+    got = pick(tasks, 3, ["h1"], frozenset({"h1"}))
+    assert [t.instance_id for t in got] == ["t1", "t2", "t3"], [t.instance_id for t in got]
+    got = pick(tasks, 2, ["h1"])
+    assert [t.instance_id for t in got] == ["h1", "t1"], [t.instance_id for t in got]
     print("test_mint_trajectory: OK")
 
 
