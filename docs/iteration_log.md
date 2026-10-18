@@ -1506,3 +1506,16 @@ the last two adapters both read `1/10` here while the hidden score moved
 submission was spent on this read. The next step is the same swap shape: submit
 the v19 bundle on a fresh quota day and read the score against the decision rule
 in `docs/training_plan.md`.
+
+## v19 hidden score 0.12: inconclusive, hold the line (2026-10-18, provisional)
+
+Reported ~19h after submission from the latest adapter notebook, so v19
+(`1261e329...`) is what scored. No platform ref yet - record the
+`competitions submissions` ref + `submission-limits` read when pasted back.
+Local read from the same lineage is 1/10 / 1/7 (`rich_4077`), unchanged across
+three adapters. Hidden: 0.13 (~8 tasks) -> 0.12 (~7 tasks), a one-task step
+inside sampling noise. Verdict per the decision rule: inconclusive - neither a
+regression (< ~0.083) nor the >= ~0.13 "moved" band. Next is the data side
+(self-distillation pass first), same swap shape, prompts and config held; do
+not spend another submission until the next adapter is trained and
+byte-verified.

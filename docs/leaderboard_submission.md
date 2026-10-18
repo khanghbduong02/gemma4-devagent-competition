@@ -399,3 +399,20 @@ its newest version in the session's Data panel after import, and require Cell R
 to print 220 tensors / `r=8 on ['q_proj', 'v_proj']` / sha256 `1261e329...`
 before starting vLLM. Anything showing `b2e2f270...` mounted v17; `agent.yaml`
 still declares `adapter: main_lora`, unchanged.
+
+## v19 scored 0.12 (2026-10-17, provisional - no platform ref yet)
+
+Reported 2026-10-18, ~19h after submission, via the latest adapter notebook -
+so the served file is v19 (`1261e329...`), not v17. No `competitions
+submissions` ref was captured, so this entry is provisional until the ref,
+status (`COMPLETE`), and `submission-limits` quota read are pasted back.
+
+**Reading against the rule.** ~0.017/task over ~60 visible tasks puts 0.13 at
+~8 tasks and 0.12 at ~7: a one-task step down, inside the rule's own noise
+band (a one-or-two-task swing is sampling noise; the smallest verdict-worthy
+move is ~+0.03). 0.12 sits between the inconclusive band top (0.117) and the
+"moved" threshold (0.13) - so the verdict is **inconclusive, not a
+regression and not a win**: no evidence v19 is worse than v17, no evidence it
+is better. The fired branch stays "keep training and scale the data side
+first" ([training_plan.md](training_plan.md)), starting with the
+self-distillation pass; RL stays gated on the local reward.
