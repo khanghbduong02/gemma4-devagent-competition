@@ -400,12 +400,15 @@ to print 220 tensors / `r=8 on ['q_proj', 'v_proj']` / sha256 `1261e329...`
 before starting vLLM. Anything showing `b2e2f270...` mounted v17; `agent.yaml`
 still declares `adapter: main_lora`, unchanged.
 
-## v19 scored 0.12 (2026-10-17, provisional - no platform ref yet)
+## v19 scored 0.12 (2026-10-17, confirmed 2026-10-19)
 
-Reported 2026-10-18, ~19h after submission, via the latest adapter notebook -
-so the served file is v19 (`1261e329...`), not v17. No `competitions
-submissions` ref was captured, so this entry is provisional until the ref,
-status (`COMPLETE`), and `submission-limits` quota read are pasted back.
+**The record.** From `kaggle competitions submissions gemma-4-developer-agent`
+(2026-10-19): ref **57328955**, `2026-10-17 23:28:52 UTC`, status
+`SubmissionStatus.COMPLETE`, publicScore **0.12**. `submission-limits` reads
+`Submissions today: 0`, `Lifetime submissions: 3`, `Remaining today: 1` - the
+three counted submissions are the 0.10, the 0.13 and this one; the two ERROR
+refs cost nothing. The served file is v19 (`1261e329...`), confirmed by the
+scoring session's own Cell R before this submission was cut.
 
 **Reading against the rule.** ~0.017/task over ~60 visible tasks puts 0.13 at
 ~8 tasks and 0.12 at ~7: a one-task step down, inside the rule's own noise

@@ -1507,11 +1507,14 @@ submission was spent on this read. The next step is the same swap shape: submit
 the v19 bundle on a fresh quota day and read the score against the decision rule
 in `docs/training_plan.md`.
 
-## v19 hidden score 0.12: inconclusive, hold the line (2026-10-18, provisional)
+## v19 hidden score 0.12: inconclusive, hold the line (2026-10-18, confirmed 2026-10-19)
 
 Reported ~19h after submission from the latest adapter notebook, so v19
-(`1261e329...`) is what scored. No platform ref yet - record the
-`competitions submissions` ref + `submission-limits` read when pasted back.
+(`1261e329...`) is what scored. Platform ref captured 2026-10-19:
+`competitions submissions` ref **57328955** (`2026-10-17 23:28:52 UTC`,
+`COMPLETE`, publicScore **0.12**); `submission-limits` reads today 0 /
+lifetime 3 / remaining 1. Full record in
+[leaderboard_submission.md](leaderboard_submission.md).
 Local read from the same lineage is 1/10 / 1/7 (`rich_4077`), unchanged across
 three adapters. Hidden: 0.13 (~8 tasks) -> 0.12 (~7 tasks), a one-task step
 inside sampling noise. Verdict per the decision rule: inconclusive - neither a
