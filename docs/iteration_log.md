@@ -1590,3 +1590,49 @@ what has not happened yet is a resolved training-pile trace. Next is another
 collection run on the same shape (training-only sample, fresh RUN_TAG),
 and/or the self-distillation pass the plan leads with - not a submission: the
 hidden 0.12-vs-0.13 read is inconclusive and no new adapter exists to score.
+
+## Trajectory-collection run iter12 ingested: 0/10, gate holds, nothing mintable (2026-10-19)
+
+The user handed back the run from `D:/Downloads`: the base session notebook
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, 44 outputs, 592,696 B,
+LF, no BOM, no CR) plus the results folder (`eval_details_iter12/`, 10
+per-task checkpoints; `results/traces/`, 10 ATIF-v1.7 traces; `results/logs/`,
+10 logs; `submission/` bundle + `submission.zip` - the zip stays out of the
+repo, gitignored). Raw copies are archived at
+`.freebuff/backup/return-2026-10-19-iter12/`; the notebook is now the
+working-tree copy of the base session file, with its outputs as the run's
+evidence.
+
+**Same code, fresh tag.** 18 of 19 cell sources are byte-equal to the
+working tree in order; Cell D differs only by `RUN_TAG = 'iter12'` (was
+`'iter11'`). Against `notebooks/cells/eval_phase1.py` at HEAD the cell differs
+only by the three documented session-local settings (the five-task collection
+`ALWAYS_INCLUDE`, `TRAIN_ONLY = True`, the fresh tag). All ten sampled tasks
+are training-pile (none of the 24 hold-out ids): fastapi 15030/14962/14964/
+14986/14978, requests 7505/7309/6629, rich 4076/4075 - the same ten ids as
+iter11, so the two runs are directly comparable. Cell R (arm `adapter`)
+prints 220 tensors / `r=8` on `['v_proj', 'q_proj']` / sha256 `1261e329...` -
+v19 mounted, and the served bundle's own adapter file hashes to the same
+`1261e329...`.
+
+**Result: `Resolved 0/10 tasks in this run (iter12)`, trustworthy subset 0/10.**
+All ten checkpoints read `resolved: false`. Shapes: 2 tasks ended with empty
+patches (fastapi_14962 patch_chars=0 at the 20-call wall, rich_4075
+patch_chars=0), and 8 submitted non-empty patches that failed verification
+(exits 1-2, 393-2489 chars). Two agent timeouts (15030, 14986) and one
+turns-budget overrun (7505) are noted in the outputs. The local floor is now
+0/10 twice in a row on the same sample with v19; it gates nothing.
+
+**The mint gate holds on real data, second run.**
+`training/mint_trajectory.py --trace-dir .../results/traces --eval-details
+.../eval_details_iter12` SKIPs all 10 traces (`eval_details does not mark it
+resolved`) and mints nothing, exit 0. No `trajectory_prefix.jsonl` was
+written.
+
+**What this changes: the shelf is still empty after 20 rolls on the same
+sample.** Two collection runs, same ten tasks, zero resolved training-pile
+traces. The loop (sample -> run -> gate -> refuse) is proven twice; what has
+not happened yet is the first mintable trace. Next is either more rolls on a
+fresh sample (widen beyond these ten ids, which have now failed twice) or the
+self-distillation pass the plan leads with - not a submission: the hidden
+0.12-vs-0.13 read is inconclusive and no new adapter exists to score.
