@@ -1541,3 +1541,49 @@ patches that failed tests. The script's submit-last proxy is not proof of
 resolution, so the output was deleted, not kept. Before any real minting the
 script needs an eval-details cross-check (refuse `resolved: False`), and the
 next collection run should use a training-only sample.
+
+## Trajectory-collection run iter11 ingested: 0/10, gate holds, nothing mintable (2026-10-19)
+
+The user handed back the run from `D:/Downloads`: the base session notebook
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, 44 outputs, 539,494 B,
+LF, no BOM, no CR) plus the results folder (`eval_details_iter11/`, 10
+per-task checkpoints; `results/traces/`, 10 ATIF-v1.7 traces; `results/logs/`,
+10 0-byte logs again; `submission/` bundle + 40.5 MB `submission.zip` - the
+zip stays out of the repo, gitignored). Raw copies are archived at
+`.freebuff/backup/return-2026-10-19-iter11/`; the notebook is now the
+working-tree copy of the base session file, with its outputs as the run's
+evidence.
+
+**This is the collection run the previous entry asked for, and it ran the new
+code.** Cell D source is byte-equal to `notebooks/cells/eval_phase1.py` at
+HEAD except the three documented session-local settings (`RUN_TAG = 'iter11'`,
+the five-task collection `ALWAYS_INCLUDE`, `TRAIN_ONLY = True`); the other 18
+cells match the working tree source for source. All ten sampled tasks are
+training-pile (none of the 24 hold-out ids), so no GPU time went to tasks
+that could never become training data. Cell R (arm `adapter`) prints 220
+tensors / `r=8` on `['q_proj', 'v_proj']` / sha256 `1261e329...` - v19 mounted,
+and the served bundle's own adapter file hashes to the same `1261e329...`.
+
+**Result: `Resolved 0/10 tasks in this run (iter11)`, trustworthy subset 0/10.**
+All ten checkpoints read `resolved: false`. Shapes: 3 tasks never called
+`submit_patch` (14978, 15030, 7505 - timeouts with no submit), 14962
+submitted an empty patch at the turns-budget wall (24 turns), and 6
+submitted non-empty patches that failed verification (exits 1-2). First-edit timing is
+unchanged failure-shape territory: 14962 edited at call 23 of 24, rich_4075 /
+rich_4076 at call 21, requests_7505 never edited (6 commands + 1 read, 66k
+tokens, nothing submitted). The local floor stays 1/10-or-0/10 noise on a
+10-task sample; it gates nothing.
+
+**The mint gate holds on real data.** `training/mint_trajectory.py --trace-dir
+... --eval-details eval_details_iter11` SKIPs all 10 traces (`eval_details
+does not mark it resolved`) and mints nothing, exit 0. The iter10 hole - three
+submitted-but-failed patches (14964, 7505, 4076) minting as gold - is closed
+by the HEAD change, proven against this run rather than assumed. No
+`trajectory_prefix.jsonl` was written.
+
+**What this changes: the collection loop is proven end to end, but the shelf
+is still empty.** TRAIN_ONLY sampling works, the gate works, provenance works;
+what has not happened yet is a resolved training-pile trace. Next is another
+collection run on the same shape (training-only sample, fresh RUN_TAG),
+and/or the self-distillation pass the plan leads with - not a submission: the
+hidden 0.12-vs-0.13 read is inconclusive and no new adapter exists to score.
