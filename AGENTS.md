@@ -48,7 +48,11 @@ writes LF JSON only, and `tests/test_notebook_import.py` proves the file on
 disk equals the bytes staged to commit and that the serving notebook still
 carries its four `metadata.kaggle.dataSources`. Never strip the inputs to
 "fix" an import: that list is a decision, and a session that loses it starts
-with nothing attached.
+with nothing attached. Every script that reads or writes a notebook or log
+passes `encoding='utf-8'` explicitly: on 2026-10-20 a rename script that
+`open()`ed the notebook with the Windows default (cp1252) double-encoded
+every non-ASCII output byte, and only a byte-compare against the raw return
+caught it.
 
 ## The trainer ships via the dataset, not the notebook
 Cell D copies `train_lora_sft.py` from the attached SFT dataset

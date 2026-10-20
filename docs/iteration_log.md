@@ -1728,3 +1728,47 @@ agent at this budget resolves fastapi, not rich/requests). Folding the 55
 rows into the SFT set is the user's explicit training-data decision, executed
 as `training/fold_minted.py` - not smuggled inside this ingest commit. No
 submission: no new adapter exists to score.
+## Retrain on iter14-sft-v4+prefix55 ingested: fresh 220-tensor rank-8 adapter (2026-10-20)
+
+The user handed back the training run from `D:/Downloads`: the training
+notebook (`gemma-4-developer-agent-lora-sft.ipynb`, 6 cells, exec 1-5, all
+outputs kept) plus `adapter_model.safetensors` (43,859,880 B) and
+`adapter_config.json` (`r=8`, `q_proj`/`v_proj`).
+
+**The adapter is new weights, not a re-save.** Cell Q in the returned log
+prints the fresh file at `lora_out/final_adapter` (== `checkpoint-20`) as
+110 lora_B tensors, 6,225,920 values, sha256 `676cb68b...` - VERDICT: REAL,
+110/110 non-zero, |value| 0.001686..0.006163 - against v19's `1261e329...`
+(|value| 0.001269..0.001487) mounted from the submission dataset in the same
+session. The downloaded file hashes to the full `676cb68b...cf95614`,
+byte-equal to the session's print, and is now staged at
+`submission/adapters/main_lora/`. (`old/` still holds the yet-older v16
+`b2e2f270...`, local-only and never published; the v19 it replaced stays
+recoverable from the previous `gemma4-devagent-submission` version.)
+
+**The log proves which code and data ran.** Cell D printed trainer
+76968 B / sha `12b10631d57e`, byte-equal to `training/train_lora_sft.py`
+at HEAD (`SCRIPT_REVISION = v21-resume-gate`). The data fingerprint is
+`n_examples=160` / `sft_bytes=6407375` from the published
+`gemma4-devagent-sft-data` (the 105+55 fold), template matches the served
+checkpoint, pre-flight PASSED at seq 8192 on the torch loader (the unsloth
+loader died at seq 512 with an unpack error and was dropped), and the stale
+`checkpoint-5` was quarantined, not resumed - this is a fresh train on the
+new set. Session ran 4-way DDP (cuda:0-3).
+
+**Ingest notes.** Kaggle reassigned every cell id on return; `--write`
+adopted the four code cells by whole-source match (outputs kept) and the
+markdown + prelude cells were renamed by hand after proving their sources
+byte-equal to HEAD. One pipeline trap caught live: a rename script that
+`open()`ed the notebook without `encoding='utf-8'` double-encoded every
+non-ASCII output byte on this Windows checkout (cp1252 read, UTF-8 write) -
+repaired by re-copying the raw return and redoing the rename UTF-8-clean,
+then re-verified all 6 cells' sources, outputs and execution counts
+byte-equal to the raw return.
+
+**What this changes: a new adapter exists to score.** Nothing about the
+hidden score is known yet - per the standing rule the hidden delta is the
+only measurement, and no local A/B was run (nor would it resolve). The next
+step publishes `submission/` (minus `old/`) as a new
+`gemma4-devagent-submission` version and submits the scored session against
+it; the decision rule in `docs/training_plan.md` judges the result.
