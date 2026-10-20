@@ -1772,3 +1772,29 @@ only measurement, and no local A/B was run (nor would it resolve). The next
 step publishes `submission/` (minus `old/`) as a new
 `gemma4-devagent-submission` version and submits the scored session against
 it; the decision rule in `docs/training_plan.md` judges the result.
+## Submission dataset republished with the retrained adapter (2026-10-20)
+
+`submission/` (staged without `old/`, metadata kept for the CLI) published
+as three same-day versions of `gemma4-devagent-submission`: the first
+without `--dir-mode zip`, which **silently skipped every folder**
+(`adapters/`, `configs/`, `prompts/`, `skills/`, `sub_agents/` -
+only root files uploaded, a broken version); the second and third with
+`--dir-mode zip`, whose `datasets files` listing shows the full nested
+tree dated 2026-10-20 19:25 UTC, no `old/`, no metadata file -
+`adapter_model.safetensors` 43,859,880 B. Version notes name the file:
+rank-8 `q_proj`+`v_proj`, 220 tensors, sha256 `676cb68b...cf95614`.
+
+**Download-verify is blocked, recorded as a limitation.** `datasets
+download` on this dataset 404s persistently (three versions, ~40 minutes of
+retries); the SFT dataset downloads fine in the same window, so it is
+dataset-side, not account-side. Not claimed as verified: the backstop is the
+in-session gate - attach the newest version in the serving session and Cell R
+must print 220 tensors / `r=8` / `676cb68b...`; anything else (820
+tensors / `r=16` / `1261e329...`) means the pin is stale and the run
+scores the old adapter.
+
+**New CLI trap:** `datasets version -p <dir>` without `--dir-mode zip`
+does not fail on folders - it prints `Skipping folder: <name>` mid-log and
+still creates the version. A publish log must be grepped for `Skipping
+folder` before it counts, especially after a 43 MB upload that looks like
+success.

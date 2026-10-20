@@ -87,7 +87,13 @@ that were never created, and every small file dies with `[Errno 2]` *after* the
 adapter has uploaded (the version is still not created - the rebuild is atomic -
 but each attempt re-uploads 39 MB). And a version that reports `Ready` is not
 immediately downloadable: `404 ... DownloadDataset` for a few minutes is
-expected, not a broken publish.
+expected, not a broken publish. Third trap (2026-10-20): without
+`--dir-mode zip`, `datasets version -p <dir>` prints `Skipping folder:` per
+subfolder mid-log yet still creates the version — grep the log for it.
+Fourth data point the same day: `datasets download` 404ing for ~40 minutes
+across three fresh versions while the SFT set downloads fine is dataset-side;
+`datasets files` proving the tree is the fallback evidence, with the
+in-session fingerprint as the backstop.
 
 `kaggle` is not installed system-wide; a project-local copy lives at
 `.freebuff/tools/kaggle-venv` (recreate with `D:/anaconda3/python.exe -m venv
