@@ -1636,3 +1636,53 @@ not happened yet is the first mintable trace. Next is either more rolls on a
 fresh sample (widen beyond these ten ids, which have now failed twice) or the
 self-distillation pass the plan leads with - not a submission: the hidden
 0.12-vs-0.13 read is inconclusive and no new adapter exists to score.
+
+## Trajectory-collection run iter13 ingested: 1/10, first mint (2026-10-20)
+
+The user handed back the run from `D:/Downloads`: the base session notebook
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, 44 outputs, 552,779 B,
+LF, no BOM, no CR) plus the results folder (`eval_details_iter13/`, 10
+per-task checkpoints; `results/traces/`, 10 ATIF-v1.7 traces; `results/logs/`,
+10 logs; `submission/` bundle + `submission.zip` - the zip stays out of the
+repo, gitignored). Raw copies are archived at
+`.freebuff/backup/return-2026-10-20-iter13/`; the notebook is now the
+working-tree copy of the base session file, with its outputs as the run's
+evidence.
+
+**Exactly the two agreed lines changed.** 18 of 19 cell sources are
+byte-equal to the working tree in order; Cell D differs only by
+`RUN_TAG = 'iter13'` and the fresh five-id `ALWAYS_INCLUDE` (14953, 14851,
+4006, 3953, 7502 - each verified training-pile, non-hold-out, untried before
+the run). The sample's round-robin fill added 14978/14986/7309/6629/4076
+(three of them repeats from iter11/12, which is what the filler does - the
+head five are the new information). All ten are training-pile, zero hold-out
+waste. Cell R (arm `adapter`) prints 220 tensors / `r=8` on
+`['v_proj', 'q_proj']` / sha256 `1261e329...` - v19 mounted, and the served
+bundle's own adapter file hashes to the same `1261e329...`.
+
+**Result: `Resolved 1/10 tasks in this run (iter13)`, trustworthy subset 1/10.**
+`fastapi_14851` resolved with exit 0 - a 708-char patch to
+`fastapi/routing.py` (`on_event` re-implementation storing handlers plus a
+guarded `add_event_handler` call), 20 tool calls, 211s. The other nine failed:
+four empty patches (6629 exit -1, 7502 exit -1, 4006 exit -1 after only 6 tool
+calls, 4076 exit -1), five non-empty failed patches (exits 1-2, 400-1664
+chars). The fresh head went 1/5; the repeat fill went 0/5.
+
+**First mint.** `training/mint_trajectory.py --trace-dir .../results/traces
+--eval-details .../eval_details_iter13` minted **21 prefix examples from
+`fastapi_14851`** (`trajectory-prefix-v1`, `verified: true`, split=train) and
+SKIPped the other nine (`eval_details does not mark it resolved`), exit 0.
+The minted rows carry the same six keys as `training/data/sft_train.jsonl`
+(`id/repo/base_commit/split/messages/meta`) and grow from 3 turns (system +
+problem + first decision) to 43 turns at step 21 - pacing shape, not one-shot
+gold. The 21 rows currently sit at `.freebuff/sandbox/mint_iter13.jsonl`
+(768,143 B) - sandbox only, NOT appended to training data: folding them into
+the SFT set is a training-data decision that belongs to an explicit export
+step, not to an ingest commit.
+
+**What this changes: the shelf has its first item.** The collection loop is
+now proven end to end including the mint path it was built for. One trace is
+not a dataset - the next collection run should keep widening the sample (five
+more untried training-pile ids, fresh tag) rather than re-rolling these. No
+submission: the hidden 0.12-vs-0.13 read is inconclusive and no new adapter
+exists to score.
