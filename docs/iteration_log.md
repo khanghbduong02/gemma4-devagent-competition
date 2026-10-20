@@ -1686,3 +1686,45 @@ not a dataset - the next collection run should keep widening the sample (five
 more untried training-pile ids, fresh tag) rather than re-rolling these. No
 submission: the hidden 0.12-vs-0.13 read is inconclusive and no new adapter
 exists to score.
+## Trajectory-collection run iter14 ingested: 2/10, shelf at three traces (2026-10-20)
+
+The user handed back the run from `D:/Downloads`: the base session notebook
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, 44 outputs, 563,203 B,
+LF, no BOM) plus the results folder (`eval_details_iter14/`, 10 per-task
+checkpoints; `results/traces/`, 10 ATIF-v1.7 traces; `results/logs/`, 10
+logs; `submission/` bundle + `submission.zip` - the zip stays out of the
+repo, gitignored). Raw copies are archived at
+`.freebuff/backup/return-2026-10-20-iter14/`; the notebook is now the
+working-tree copy of the base session file, with its outputs as the run's
+evidence.
+
+**Same code, fresh tag.** 18 of 19 cell sources are byte-equal to the working
+tree in order; Cell D differs only by `RUN_TAG = 'iter14'` (was `'iter13'`)
+plus the fresh five-id head: fastapi_14873, fastapi_14786, rich_3944,
+rich_3938, requests_7433. The sample is the five fresh picks plus five
+repeat-fill ids from the iter11/12 sample (fastapi_14978/14986,
+requests_6629/7309, rich_4076). All ten are training-pile, zero hold-out
+waste. Cell R (arm `adapter`) prints 220 tensors / `r=8` /
+sha256 `1261e329...` - v19 mounted, and the served bundle's own adapter
+file hashes to the same `1261e329...`.
+
+**Result: `Resolved 2/10 tasks in this run (iter14)`.** Both resolved are
+the fresh fastapi head: fastapi_14873 (exit 0, 1681-char patch) and
+fastapi_14786 (exit 0, 404-char patch) - the fresh head went 2/5, the repeat
+fill 0/5 (now 0/15 across three runs on those ids; they are spent). Rich and
+requests stay unresolved at this budget (0/3 on the fresh picks, with
+rich_3938 ending patch_chars=0).
+
+**The mint gate mints twice more.**
+`training/mint_trajectory.py` on the iter14 traces minted **34 prefix
+examples** (22 from 14873, 12 from 14786, growing 3 to 45 turns) and SKIPped
+the other eight, exit 0. Rows sit at
+`.freebuff/sandbox/mint_iter14.jsonl` (1,394,474 B) beside the 21 from
+iter13 - 55 total across three resolved traces, all fastapi.
+
+**What this changes: the shelf holds three traces.** That meets the count bar
+for the export + retrain step; the across-repos spread did not happen (the
+agent at this budget resolves fastapi, not rich/requests). Folding the 55
+rows into the SFT set is the user's explicit training-data decision, executed
+as `training/fold_minted.py` - not smuggled inside this ingest commit. No
+submission: no new adapter exists to score.
