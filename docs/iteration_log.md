@@ -1852,3 +1852,24 @@ published bytes are exactly the retrained 220-tensor rank-8 adapter.
 Attaching the newest dataset version in a fresh serving session will now
 provably serve the new weights; Cell R must print 220 tensors / r=8 /
 676cb68b, not v19.
+
+
+## Duplicate handoff of the same 676cb68b session: no new evidence (2026-10-24, corrected)
+
+The user pointed at `D:/Downloads` again and I treated it as a new return -
+it is not. Forensic check: the handed notebook is byte-identical to the blob
+already committed in `b87da74` (same RUN_TAG=iter10, same `Resolved 1/10`,
+same Cell R sha `676cb68b...`; the Downloads file mtime 15:12 predates that
+commit at 15:17). All 19 sources byte-equal, all outputs and exec counts
+identical - there was nothing to ingest, and the working-tree notebook is
+unchanged by this commit.
+
+The facts established while checking still stand, but they are not new: the
+session mounted the retrained adapter and read the 1/10 floor; the only
+resolved trace (`rich_4077`) is hold-out so `mint_trajectory.py` skips all 10
+traces, exit 0; 7 of the 10 sampled tasks are hold-out despite
+TRAIN_ONLY=True because the iter10 ALWAYS_INCLUDE list forces them in - use a
+training-only include list next collection run. The previous entry (`b87da74`)
+remains the record of this run; this entry exists only to prevent a future
+reader from counting two runs where there is one. Lesson for the agent: mtime
+and byte-compare the handoff against HEAD *before* writing an ingest narrative.
