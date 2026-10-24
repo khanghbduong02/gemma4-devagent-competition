@@ -1899,3 +1899,29 @@ fastapi at this budget, and 0-resolve runs buy no data. Next collection should
 either wait for a stronger adapter (the hidden score of 676cb68b, still
 unmeasured) or change the collection shape - more of the same sample spends
 GPU for gate-keeping only.
+
+## iter15 failure census: 4 timeouts, 1 turns-budget, 5 failed patches, 2 near-misses (2026-10-24)
+
+Autonomous pass over the archived iter15 checkpoints (no new run). All 10
+tasks ran the retrained adapter to the harness caps and lost five ways:
+4 hit the 4.5-minute session timeout (14962, 14978, 15030, 6629 - 11-20 tool
+calls each), 1 hit the 24-turn budget (rich_4075, 20 calls), and 5 submitted
+patches that failed verification (exits 1-2). 8 of 10 runs burned 17-20 tool
+calls - the agent spends the whole budget nearly every time.
+
+The cap is not raisable: `max_time_minutes: 4.5` is pinned by the competition
+12-hour budget ((270+60)s x 120 tasks = 11.0 h) and the serving notebook
+asserts exact equality, so the timeouts are a legitimate speed signal, not a
+harness artifact. But two of the five failed patches are one idea away:
+requests_7309 (692-char patch, 201 passed / 6 failed - the edit dropped the
+valueless-param `True` default in `_parse_content_type_header`, so bare flags
+crash downstream `.strip`) and rich_4076 (393-char patch, 20 passed / 4
+failed - `from_ansi("
+").plain` returns `""`, off by one newline). A retry
+with a slightly luckier rollout flips either.
+
+Quota check today: `submission-limits` reads 0 used / 1 remaining - a scored
+submission carrying 676cb68b can go out now. That stays the highest-value
+next GPU spend: the census says the adapter is competitive-but-short (near
+misses, not whiffs), which is exactly what the hidden score resolves and the
+local floor cannot.
