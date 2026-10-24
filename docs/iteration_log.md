@@ -1798,3 +1798,42 @@ does not fail on folders - it prints `Skipping folder: <name>` mid-log and
 still creates the version. A publish log must be grepped for `Skipping
 folder` before it counts, especially after a 43 MB upload that looks like
 success.
+
+## Local floor read of the retrained adapter on the iter10 sample: 1/10, unchanged (2026-10-24)
+
+The user handed back a base-session run from `D:/Downloads`
+(`gemma-4-developer-agent-khang-duong.ipynb`, 19 cells, exec 1-12, all
+outputs kept) plus `results/` (`eval_details_iter10/`, 10 checkpoints;
+`results/traces/`, 10 ATIF-v1.7 traces; `results/logs/`; `submission/`
+bundle + zip - the zip stays out of the repo, gitignored). Raw copies are
+archived at `.freebuff/backup/return-2026-10-24-iter10-newadapter/`; the
+notebook is now the working-tree copy, its outputs as the run's evidence.
+
+**Same code, comparability sample.** 18 of 19 cell sources are byte-equal to
+the working tree; the eval cell differs only by the three session-local
+settings (`RUN_TAG = iter10`, the five gradable-task head
+fastapi_15661/15588/15589 + httpx_3672 + rich_4077, `TRAIN_ONLY = False`) -
+and is byte-equal to `notebooks/cells/eval_phase1.py` at HEAD (0 diff
+lines), so the session ran the repo's current eval code unmodified. Cell R
+(arm `adapter`) prints 220 tensors / `r=8` on `[v_proj, q_proj]` /
+sha256 `676cb68b...` - the retrained adapter mounted, served from the
+2026-10-20 `gemma4-devagent-submission` version.
+
+**Result: `Resolved 1/10 tasks in this run (iter10)`, trustworthy subset
+1/7, resolving `rich_4077` (exit 0, 4 passed, 15 tool calls)** - the
+identical floor three adapters already read on this sample (0.13 swap run,
+iteration 10, v19 read). The fourth adapter moves nothing locally, which per
+the standing rule resolves nothing: a local A/B cannot separate adapters,
+and no local number gates a submission.
+
+**The one resolved trace is unmintable by design.** `rich_4077` is one of
+the 24 frozen hold-out ids (`training/holdout_tasks.json`), so it can never
+become training data; no mint run was attempted and the shelf for the next
+dataset version stays empty. (A TRAIN_ONLY=False sample spending half its GPU
+time on hold-out tasks is expected here - comparability, not collection.)
+
+**What this changes: nothing about the plan.** The hidden score of the
+retraining (`676cb68b...`) is still unmeasured - no submission has
+been spent on it. Same next step: submit the scored session against the
+2026-10-20 submission dataset on a fresh quota day and judge the result by
+the decision rule in `docs/training_plan.md`.
