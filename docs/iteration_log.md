@@ -1873,3 +1873,29 @@ training-only include list next collection run. The previous entry (`b87da74`)
 remains the record of this run; this entry exists only to prevent a future
 reader from counting two runs where there is one. Lesson for the agent: mtime
 and byte-compare the handoff against HEAD *before* writing an ingest narrative.
+
+## iter15 ingested: 0/10, pure training sample, gate holds, shelf still empty (2026-10-24)
+
+The user ran the prescribed session (RUN_TAG=iter15, training-only
+ALWAYS_INCLUDE, TRAIN_ONLY=True - the pre-run file was verified line by line
+before import: only those three session-local lines differ from the repo) and
+handed back the notebook (19 cells, outputs kept) plus `eval_details_iter15/`
+(10 checkpoints), `results/traces/`, `results/logs/`, `submission/` bundle.
+Raw copies at `.freebuff/backup/return-2026-10-24-iter15/`; the notebook is
+now the working-tree copy. 18/19 cell texts byte-equal to HEAD.
+
+Cell R (arm `adapter`) prints 220 tensors / `r=8` / sha256
+`676cb68bb18d1b0371556003930734b830e4a03c9d5a6e0c72b4f19e1cf95614` - the
+retrained adapter, second session serving it. **Result: `Resolved 0/10`**,
+trustworthy subset 0/10. All ten checkpoints read `resolved: false`.
+
+**The sampling fix worked.** All 10 sampled tasks verified training-pile
+against `sft_holdout.jsonl` - zero hold-out in the sample, the iter10 hole
+closed. But with nothing resolved, `mint_trajectory.py` SKIPs all 10 traces
+(exit 0, no file written) and the shelf for the next dataset version stays
+empty. Two collection runs with the new adapter (this 0/10 plus the earlier
+1/10) have produced zero mintable rows; the agent resolves nothing outside
+fastapi at this budget, and 0-resolve runs buy no data. Next collection should
+either wait for a stronger adapter (the hidden score of 676cb68b, still
+unmeasured) or change the collection shape - more of the same sample spends
+GPU for gate-keeping only.
