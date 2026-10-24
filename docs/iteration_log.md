@@ -1837,3 +1837,18 @@ retraining (`676cb68b...`) is still unmeasured - no submission has
 been spent on it. Same next step: submit the scored session against the
 2026-10-20 submission dataset on a fresh quota day and judge the result by
 the decision rule in `docs/training_plan.md`.
+
+
+## Submission dataset byte-verified by download (2026-10-24)
+
+The persistent 404 on the new submission-dataset versions cleared.
+Downloaded version 18 of `bokhangnghunh/gemma4-devagent-submission`
+(38.6 MB zip) and hashed the payload:
+`adapters/main_lora/adapter_model.safetensors` (43,859,880 bytes) sha256
+`676cb68bb18d1b0371556003930734b830e4a03c9d5a6e0c72b4f19e1cf95614` -
+full-match to the session Cell Q print and the staged file. The earlier
+limitation (server file-listing only, no byte proof) is closed: the
+published bytes are exactly the retrained 220-tensor rank-8 adapter.
+Attaching the newest dataset version in a fresh serving session will now
+provably serve the new weights; Cell R must print 220 tensors / r=8 /
+676cb68b, not v19.
