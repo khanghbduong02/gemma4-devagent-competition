@@ -419,3 +419,24 @@ regression and not a win**: no evidence v19 is worse than v17, no evidence it
 is better. The fired branch stays "keep training and scale the data side
 first" ([training_plan.md](training_plan.md)), starting with the
 self-distillation pass; RL stays gated on the local reward.
+
+## Retrained adapter (676cb68b) scored 0.10 (2026-10-25)
+
+**The record.** From `kaggle competitions submissions gemma-4-developer-agent`
+(2026-10-25): ref **57615865**, `2026-10-25 03:53:51 UTC`, status
+`SubmissionStatus.COMPLETE`, publicScore **0.10**, `errorDescription: None`.
+`submission-limits` reads `Submissions today: 1`, `Lifetime submissions: 4`,
+`Remaining today: 0`. The served revision is proven: the version-41 notebook's
+own Cell R prints 220 tensors / `r=8` / sha256
+`676cb68bb18d1b0371556003930734b830e4a03c9d5a6e0c72b4f19e1cf95614`, and the
+dataset's latest version (2026-10-20 19:49 UTC, 43,859,880 B) holds the same
+bytes - so this 0.10 judges the retrained adapter, not a stale pin. Local from
+the same run: `Resolved 1/10 (iter10)` / trustworthy 1/7, the unchanged floor.
+
+**Reading against the rule.** 0.10 is ~6 visible tasks, inside the 0.083-0.117
+inconclusive band: one task down on v19 (0.12), two down on the 0.13 swap -
+inside, respectively at the edge of, sampling noise. Verdict: **inconclusive,
+not a regression (`< ~0.083`) and not a win.** The retrain (105 + 55
+fastapi-only prefix rows, 160 examples) bought no hidden move; the data side
+still needs diverse resolved traces before the next submission. Full entry in
+[iteration_log.md](iteration_log.md).

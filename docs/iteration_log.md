@@ -1925,3 +1925,45 @@ submission carrying 676cb68b can go out now. That stays the highest-value
 next GPU spend: the census says the adapter is competitive-but-short (near
 misses, not whiffs), which is exactly what the hidden score resolves and the
 local floor cannot.
+
+## Retrained adapter (676cb68b) scored 0.10: inconclusive, not a regression (2026-10-25)
+
+**The record.** From `kaggle competitions submissions gemma-4-developer-agent`
+(2026-10-25): ref **57615865**, `2026-10-25 03:53:51 UTC`, status
+`SubmissionStatus.COMPLETE`, publicScore **0.10**, `errorDescription: None`.
+`submission-limits` reads `Submissions today: 1`, `Lifetime submissions: 4`,
+`Remaining today: 0` - the four counted submissions are the 0.10 (iter10),
+the 0.13 (swap), the 0.12 (v19) and this one; the two ERROR refs cost nothing.
+
+**The served revision is proven, not assumed.** The handed-back version-41
+notebook (archived at `.freebuff/backup/return-2026-10-25-scored-676cb68b-v41/`,
+working tree untouched - it still carries iter15) prints in Cell R (arm
+`adapter`): 220 tensors / `r=8` on `['v_proj', 'q_proj']` / sha256
+`676cb68bb18d1b0371556003930734b830e4a03c9d5a6e0c72b4f19e1cf95614` -
+the retrained adapter, mounted from `bokhangnghunh/gemma4-devagent-submission`
+(the 2026-10-20 version, whose `datasets files` listing still shows
+`adapter_model.safetensors` 43,859,880 B dated 2026-10-20 19:49 UTC). The same
+run reads `Resolved 1/10 (iter10)` / trustworthy 1/7 (`rich_4077`) - the
+identical local floor four adapters have now read on this sample. This 0.10 is
+a real read of the new weights, not a stale pin (v19 would print `1261e329...`,
+v17 `b2e2f270...`).
+
+**Reading against the rule.** ~0.017/task over ~60 visible tasks puts 0.13 at
+~8 tasks, 0.12 at ~7 and 0.10 at ~6. 0.10 sits inside the 0.083-0.117
+inconclusive band (5-7 tasks): one task down on v19, two down on the 0.13 -
+inside, respectively at the edge of, the rule's own noise band (a one-or-two-task
+swing is sampling noise; the smallest verdict-worthy move is ~+0.03). Verdict:
+**inconclusive - no evidence the retrain helped, no evidence it hurt.** It is
+not a regression under the rule (`< ~0.083`), and not a win.
+
+**Why it did not move.** The retrain added 55 prefix rows from exactly three
+resolved fastapi traces (14873, 14786, plus the iter13 set) onto the 105-example
+iter12-sft-v3 base (160 total) - no across-repos spread, no rich/requests
+signal, still a tiny set for a 31B base. The iter15 census already showed this
+adapter as competitive-but-short locally (near-misses on requests_7309 /
+rich_4076, 4 timeouts at the unraisable 4.5-minute cap); the hidden read says
+that shape is worth ~6 visible tasks, same as iteration 10's pruned adapter.
+The fired branch is unchanged: keep training and scale the data side first
+(diverse resolved traces, not more fastapi prefixes); prompts, config and
+layout stay held; RL stays gated on the local reward. No submission until the
+next adapter is trained and byte-verified.
