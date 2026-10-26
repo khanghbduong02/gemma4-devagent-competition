@@ -76,6 +76,20 @@ def main() -> None:
         assert mod.eval_is_resolved(details, "bad") is False
         assert mod.eval_is_resolved(details, "missing") is False
         assert mod.eval_is_resolved(details, "broken") is False
+        # Provenance: traces carry no repo/base_commit; eval_details fills repo.
+        (details / "prov.json").write_text(
+            json.dumps({"resolved": True, "repo": "fastapi/fastapi",
+                        "patch": "diff --git a/x b/x"}), encoding="utf-8")
+        repo, commit = mod.resolve_task_meta({"steps": []}, "prov", details, None)
+        assert repo == "fastapi/fastapi", repo
+        assert mod.eval_detail_has_patch(details, "prov") is True
+        assert mod.eval_detail_has_patch(details, "good") is False
+        assert mod.eval_detail_has_patch(details, "missing") is False
+        # Minted rows carry the resolved provenance, not empty strings.
+        t = fake_trace("prov")
+        prows = mod.mint_prefix_examples(t, "SYS", "USER", "prov", repo, "abc123")
+        assert all(r["repo"] == "fastapi/fastapi" for r in prows)
+        assert all(r["base_commit"] == "abc123" for r in prows)
     # The cell's HOLDOUT_IDS mirror must equal training/holdout_tasks.json.
     frozen = {t["instance_id"] for t in json.loads(HOLDOUT.read_text(encoding="utf-8"))["tasks"]}
     cell_src = EVAL_CELL.read_text(encoding="utf-8")

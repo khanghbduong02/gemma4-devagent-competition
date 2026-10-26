@@ -1584,7 +1584,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v21-resume-gate'
+SCRIPT_REVISION = 'v22-target-modules'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 EPOCHS = 1.0
 BATCH_SIZE = 1
@@ -2463,9 +2463,22 @@ def newest_checkpoint(out_dir: Path) -> str | None:
     return best
 
 
-def lora_recipe(rank: int) -> dict:
+def parse_target_modules(spec: str) -> list[str]:
+    """Comma-separated projection names -> sorted unique list (validated)."""
+    names = sorted({p.strip() for p in spec.split(',') if p.strip()})
+    allowed = {'q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj'}
+    unknown = [n for n in names if n not in allowed]
+    if not names:
+        raise ValueError('--target-modules is empty')
+    if unknown:
+        raise ValueError(f'unknown target modules: {unknown} (allowed: {sorted(allowed)})')
+    return names
+
+
+def lora_recipe(rank: int, targets: list[str] | None = None) -> dict:
     """The adapter this run trains, as peft records it in adapter_config.json."""
-    return {'r': rank, 'lora_alpha': rank * 2, 'target_modules': sorted(TARGET_MODULES)}
+    return {'r': rank, 'lora_alpha': rank * 2,
+            'target_modules': sorted(targets if targets is not None else TARGET_MODULES)}
 
 
 def lora_config_mismatch(checkpoint, recipe: dict) -> str | None:

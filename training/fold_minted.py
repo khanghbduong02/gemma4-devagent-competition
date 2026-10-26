@@ -108,6 +108,10 @@ def main(base_train: Path = BASE_TRAIN, holdout: Path = HOLDOUT,
         root_id = iid.split("::")[0]
         if root_id in holdout_ids:
             return fail(f"minted base task is a hold-out id: {root_id}")
+        if not (row.get("repo") or "").strip():
+            return fail(f"{iid}: empty repo (traces carry none; resolve via eval_details/tasks)")
+        if not (row.get("base_commit") or "").strip():
+            return fail(f"{iid}: empty base_commit (traces carry none; resolve via tasks.jsonl)")
         roles = [m.get("role") for m in row["messages"]]
         if roles[:2] != ["system", "user"] or "assistant" not in roles:
             return fail(f"{iid}: bad message roles {roles}")

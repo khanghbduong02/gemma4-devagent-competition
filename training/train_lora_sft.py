@@ -189,7 +189,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v21-resume-gate"
+SCRIPT_REVISION = "v22-target-modules"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -1311,9 +1311,22 @@ def newest_checkpoint(out_dir: Path) -> str | None:
     return best
 
 
-def lora_recipe(rank: int) -> dict:
+def parse_target_modules(spec: str) -> list[str]:
+    """Comma-separated projection names -> sorted unique list (validated)."""
+    names = sorted({p.strip() for p in spec.split(",") if p.strip()})
+    allowed = {"q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"}
+    unknown = [n for n in names if n not in allowed]
+    if not names:
+        raise ValueError("--target-modules is empty")
+    if unknown:
+        raise ValueError(f"unknown target modules: {unknown} (allowed: {sorted(allowed)})")
+    return names
+
+
+def lora_recipe(rank: int, targets: list[str] | None = None) -> dict:
     """The adapter this run trains, as peft records it in adapter_config.json."""
-    return {"r": rank, "lora_alpha": rank * 2, "target_modules": sorted(TARGET_MODULES)}
+    return {"r": rank, "lora_alpha": rank * 2,
+            "target_modules": sorted(targets if targets is not None else TARGET_MODULES)}
 
 
 def lora_config_mismatch(checkpoint, recipe: dict) -> str | None:
@@ -1445,6 +1458,9 @@ def main() -> None:
                     help="JSON tool schema for apply_chat_template (capture from a trace)")
     ap.add_argument("--max-seq-len", type=int, default=8192)
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
+    ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
+                    help="comma-separated LoRA targets; default q_proj,v_proj (7-projection "
+                         "rank-16 is the full recipe, q/v rank-8 is the VRAM diet)")
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--grad-accum", type=int, default=8)
@@ -1457,6 +1473,12 @@ def main() -> None:
                     help="auto tries unsloth, verifies forward+backward at descending sequence lengths, else falls back "
                          "to transformers + peft + bitsandbytes")
     args = ap.parse_args()
+    try:
+        _targets = parse_target_modules(args.target_modules)
+    except ValueError as exc:
+        ap.error(str(exc))
+    TARGET_MODULES[:] = _targets
+    print(f"lora targets: {sorted(TARGET_MODULES)}")
 
     if args.smoke:
         # Still needs a GPU: Unsloth and bitsandbytes 4-bit loading have no CPU
@@ -1605,7 +1627,7 @@ def main() -> None:
             seed=3407,
         ),
     )
-    recipe = lora_recipe(args.rank)
+    recipe = lora_recipe(args.rank, sorted(TARGET_MODULES))
     checkpoint = None
     fingerprint = data_id(examples, Path(args.data))
     print(f"  data fingerprint: {fingerprint}")

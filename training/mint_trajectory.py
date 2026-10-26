@@ -116,8 +116,57 @@ def _assistant_msg(step: dict) -> dict:
     return msg
 
 
+def resolve_task_meta(trace: dict, task_id: str, eval_details: Path | None = None,
+                       tasks_path: Path | None = None) -> tuple[str, str]:
+    """Best-effort (repo, base_commit) for a minted row.
+
+    Traces carry neither field at the top level (ATIF-v1.7: schema_version /
+    agent / steps / final_metrics only), so reading them off the trace alone
+    minted 55 rows with repo='' and base_commit='' into the 160-row set.
+    Eval details carry repo (but no base_commit); tasks.jsonl carries both.
+    Precedence: tasks.jsonl > eval_details > trace. Missing files are not
+    errors -- the caller decides whether empty is skippable.
+    """
+    repo = trace.get("repo", "") or ""
+    base_commit = trace.get("base_commit", "") or ""
+    if eval_details is not None:
+        try:
+            detail = json.loads((eval_details / f"{task_id}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            detail = {}
+        repo = detail.get("repo", "") or repo
+        base_commit = detail.get("base_commit", "") or base_commit
+    if tasks_path is not None:
+        try:
+            with tasks_path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    if not line.strip():
+                        continue
+                    try:
+                        task = json.loads(line)
+                    except ValueError:
+                        continue
+                    if task.get("instance_id") == task_id or task.get("id") == task_id:
+                        repo = task.get("repo", "") or repo
+                        base_commit = task.get("base_commit", "") or base_commit
+                        break
+        except OSError:
+            pass
+    return repo, base_commit
+
+
+def eval_detail_has_patch(details_dir: Path, task_id: str) -> bool:
+    """True only if the resolved checkpoint also carries a non-empty patch."""
+    try:
+        detail = json.loads((details_dir / f"{task_id}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    patch = detail.get("patch", "") or ""
+    return len(patch.strip()) > 0
+
+
 def mint_prefix_examples(trace: dict, system: str, user: str,
-                         task_id: str) -> list[dict]:
+                         task_id: str, repo: str = "", base_commit: str = "") -> list[dict]:
     """One example per agent turn with a tool call or the submit."""
     agent_steps = [s for s in trace.get("steps", []) if s.get("source") == "agent"]
     # Drop the final no-op turns (no tool calls, e.g. the closing text reply).
@@ -140,8 +189,8 @@ def mint_prefix_examples(trace: dict, system: str, user: str,
                     + history + [turn])
         examples.append({
             "id": f"{task_id}::step{k:02d}",
-            "repo": trace.get("repo", ""),
-            "base_commit": trace.get("base_commit", ""),
+            "repo": repo or trace.get("repo", ""),
+            "base_commit": base_commit or trace.get("base_commit", ""),
             "split": "train",
             "messages": messages,
             "meta": {
@@ -190,6 +239,9 @@ def main() -> None:
     ap.add_argument("--eval-details", type=Path, default=None,
                     help="eval_details_<tag>/ dir from the same run; only traces "
                          "whose <task_id>.json says resolved are minted")
+    ap.add_argument("--tasks", type=Path, default=None,
+                    help="tasks.jsonl from the same data drop; used only to fill "
+                         "repo/base_commit that traces do not carry")
     args = ap.parse_args()
     if bool(args.trace) == bool(args.trace_dir):
         sys.exit("pass exactly one of --trace / --trace-dir")
@@ -209,9 +261,13 @@ def main() -> None:
         if args.eval_details is not None and not eval_is_resolved(args.eval_details, tid):
             print(f"SKIP {tid}: eval_details does not mark it resolved")
             continue
+        if args.eval_details is not None and not eval_detail_has_patch(args.eval_details, tid):
+            print(f"SKIP {tid}: resolved but patch is empty")
+            continue
         try:
             system, user = extract_prompt(trace)
-            rows = mint_prefix_examples(trace, system, user, tid)
+            repo, base_commit = resolve_task_meta(trace, tid, args.eval_details, args.tasks)
+            rows = mint_prefix_examples(trace, system, user, tid, repo, base_commit)
         except ValueError as exc:
             print(f"SKIP {path.name}: {exc}")
             continue
