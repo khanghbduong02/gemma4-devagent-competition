@@ -1967,3 +1967,277 @@ The fired branch is unchanged: keep training and scale the data side first
 (diverse resolved traces, not more fastapi prefixes); prompts, config and
 layout stay held; RL stays gated on the local reward. No submission until the
 next adapter is trained and byte-verified.
+
+## v22 SFT rerun returned: duplicate training, correct fresh adapter (2026-10-26)
+
+The returned [training notebook](../notebooks/gemma-4-developer-agent-lora-sft.ipynb)
+was downloaded from the user's `D:/Downloads` with `adapter_model.safetensors`
+and `adapter_config.json`. Its Papermill window is 02:31:52-08:26:59 UTC
+(5h55m). Two separate training cells ran sequentially, but the DDP wall-time
+figure needs care:
+
+- Cell D ran first, on 4x L4, 160 examples / 1 epoch / 20 optimizer steps.
+  The cell's subprocess ran for 12,708 seconds (3h31m48s), but Trainer's own
+  `train_runtime` is only 539.4s (8m59s), with train loss 1.713. Its four
+  workers each report loading all 1,188 model weight shards in about 3h20m;
+  that slow base-model load accounts for nearly all of the DDP cell runtime.
+  It used the v22 trainer (`78,085 B`, sha prefix `19a463f185b9`,
+  `SCRIPT_REVISION=v22-target-modules`), the `iter12-sft-v3` data fingerprint
+  (`6,407,375 B`, 160 rows), and the default r=8 q/v targets.
+- Then Cell F ran too, in the same notebook/session, after DDP had completed.
+  The DDP cell's own comment explicitly says not to run F in the same session;
+  the notebook's stated L4x4 order is F-pre -> D. F loads all four visible
+  GPUs but reports `Data Parallel GPUs = 1`, so it shards one model and trains
+  serially. It did not resume the old checkpoint (no fingerprint); it quarantined
+  it and trained another 20 steps from scratch. The trainer reports 8,065s
+  (2h14m25s), while Cell F's full Papermill cell takes 8,551s (2h22m31s).
+  The last-written adapter is therefore Cell F's run, not the DDP adapter -
+  both completed and wrote real adapters, but only the later F output was
+  downloaded.
+- Cell F's preflight selected seq 8192; DDP selected 1792 due to the aggregate
+  VRAM headroom of four independent 31B model replicas. That is a material
+  sequence-length difference. The final artifact's metadata is r=8, alpha=16,
+  q/v, 220 tensors, 43,827,200 payload bytes, no vision keys, and matches the
+  expected base/config. Its SHA-256 is
+  `7fc72d00481bbee9faacfd459c6e020f5e58eeb54a9e4460dd4cd777181dc7ec`;
+  the downloaded safetensors and config were archived locally under
+  `.freebuff/backup/return-2026-10-26-lora-sft/` and byte-compared to the
+  Downloads originals. Cell F's own adapter check reports `REAL`; that proves
+  non-zero LoRA weights, not an improvement in agent score.
+
+The return contains no eval run or hidden score. It also does not establish a
+new public result. The nearly six-hour notebook consists of ~3h32 in the DDP
+cell and ~2h23 in the fallback cell. Most of the DDP time (~3h20) is visible
+in the model-weight loading progress; actual DDP training took about 9 minutes.
+The notebook's Papermill metadata shows Cell F started only after D completed,
+so the duplicate second training run is confirmed. For this small dataset, use
+Cell F-pre then Cell F only: the DDP cell's repeated model loading consumed more
+quota than its brief training phase saved. Cell D has been removed from the
+importable training notebook.
+
+## candidate-v23 serving evaluation and SFT data update (2026-10-26)
+
+The returned [serving notebook](../notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb)
+contains the run outputs (19 cells, 44 outputs; 618,320 B, UTF-8/LF, no BOM/CR).
+Its four Kaggle input pins are competition 149921, wheelhouse 20645374,
+submission dataset 21257148, and model instance 897258. Cell R verified the
+adapter served during this run: 220 tensors, 43,827,200 payload bytes, r=8 on
+q/v, SHA-256
+`7fc72d00481bbee9faacfd459c6e020f5e58eeb54a9e4460dd4cd777181dc7ec`.
+
+The eval cell's source-layout patch succeeded on the writable installed sandbox
+helper (`/usr/local/lib/python3.12/dist-packages/swegemma/sandbox/docker.py`);
+the competition copy is read-only, as expected. The sample was all training-pile
+(no hold-out ids), with `fastapi_14851` pinned first. Result:
+**2/10 resolved; the locally trustworthy subset was also 2/10.**
+`fastapi_14851` is marked resolved but has an empty patch, so it is not a new
+training example. `requests_6644` has a 499-character patch, exit 0, and its
+checkpoint reports one test passed. Its patch changes `src/requests/models.py`
+to trim repeated path separators; the task's gold patch intended the analogous
+trim in `src/requests/adapters.py`. The patch passed the run's supplied test,
+but the diagnostic says no import smoke test ran, so this is task-checkpoint
+verified rather than an independently reproduced full-suite result.
+The other eight tasks did not resolve; three timed out. This is local task success,
+not a competition submission or hidden score.
+
+The archive includes all ten ATIF traces and checkpoints under
+`.freebuff/backup/return-2026-10-26-candidate-v23/`. `training/mint_trajectory.py`
+accepted only `requests_6644` (21 growing prefixes) and skipped the empty-patch
+`fastapi_14851` plus the eight unresolved tasks. Repo and base commit were
+recovered from that run's `tasks.jsonl` (`psf/requests`,
+`382fc2c0c6c0ef0874bc65bc1175f97c073e5086`). The prior 160 SFT rows remain
+byte-identical at the start; the 24-task hold-out is unchanged. The new private
+SFT set is `iter15-sft-v5+prefix21`, 181 train rows (105 gold + 76 trajectory
+prefixes across fastapi_14851/14873/14786 and requests_6644), 24 hold-out.
+The data resume fingerprint will reject older checkpoints.
+
+Published the full SFT dataset as version **34** of
+`bokhangnghunh/gemma4-devagent-sft-data`; Kaggle reports status `ready`. Its
+latest file listing has `sft_train.jsonl` 7,183,725 B, `manifest.json` 3,020 B,
+`sft_holdout.jsonl` 965,086 B, and `training/train_lora_sft.py` 78,085 B.
+The explicit version-34 download was SHA-256 compared with the working tree for
+all four files; every byte matched: manifest `aa86f276...`, train
+`4bbf922c...`, hold-out `5975838a...`, trainer `19a463f1...`. The Kaggle file
+listing timestamps align with version 34 (the CLI status is the source for the
+version number).
+
+**Next action:** train on SFT dataset version 34 in the training notebook using
+Cell F-pre, then Cell F only. Cell D has been removed because the measured DDP
+model-load time costs more quota than it saves on this 181-row set. Keep the SFT
+dataset attached at version 34 so the trainer and 181-row data fingerprint are current.
+
+## v27 scored 0.12; next test is a prompt-invoked navigation skill (2026-10-29)
+
+Kaggle ref `57730842` is the completed v27 result at public score **0.12**. The
+pre-registered interpretation is inconclusive; do not infer a LoRA improvement
+or regression from this one-task-scale movement. The v27 local run offered no
+new training signal: its only non-empty locally passing patch (`requests_6644`)
+was already represented in SFT, and the other resolved result had an empty
+patch.
+
+The next isolated candidate fills the already-shipped, empty
+`submission/skills/repo_navigation/SKILL.md` with a lightweight locator at
+`scripts/locate.py` and adds one instruction in `prompts/system.md` to invoke
+`run_skill_script` only when the target file is unknown. The locator searches
+tracked and non-ignored workspace text files, ranks results by matched query
+terms, and emits at most 12 files with up to three hits each. The adapter,
+sampling config, and tool/time budgets are held fixed. This candidate is not yet
+published or evaluated on Kaggle; publish a new submission dataset version and
+run the existing serving eval before considering another hidden-score submission.
+
+## v26 skill run returned: 0 skill calls in 10 tasks, 1/10 resolved (2026-10-30)
+
+The returned serving notebook from `D:/Downloads` (19 cells, executed 1-12) ran
+submission dataset source ID **`21388888`** (version 26, the skill bundle; pinned
+sources: competition 149921, wheelhouse 20645374, submission 21388888, model
+897258). Cell R lists the mounted folder with `skills` present and prints the
+v27 adapter: 220 tensors, `r=8` on `['v_proj', 'q_proj']`, sha256
+`df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`. Cell A
+resolved every `!include` and passed, so the skill sentence really was in the
+served instruction - this is a read of v26, not a stale pin.
+
+**The skill was never called.** The diagnostics cell prints the per-task tool
+mix; across all ten tasks it contains only `run_command`, `read_file`,
+`edit_file`, `write_file` and `submit_patch` - **0 calls to `run_skill_script`**,
+which `prompts/system.md` asked for twice and `skills/repo_navigation/SKILL.md`
+described again. A tool the model can call is tried at least once by some task
+out of ten; none did, so the most probable reading is that the harness exposes
+no such tool (the same shape as the code-graph tools, which the harness's own
+prompts never mention). The skill experiment is dead, and the published bundle
+was carrying an instruction the agent could not follow.
+
+**What the run did instead** (tag `trained-v27-holdout`, 10 fill-in tasks,
+`Skipped 26 env-blocked tasks when filling the sample`):
+
+- **1/10 resolved** (`requests_6644`, already in SFT), 8/10 killed by the
+  4.5-minute clock, **6/10 with an empty patch** (5 of those timeouts).
+- First edit landed at call 11 (`fastapi_14258`), 15 (`fastapi_14986`), 20
+  (`requests_6629`), 21 (`rich_4076`), and **never** on `fastapi_14851` and
+  `fastapi_14978`. `fastapi_14851` spent 12 `read_file` calls and hit the
+  20-call cap with nothing edited; `rich_4006` made 4 calls in 273 s and burned
+  ~230 s of its clock inside one command it announced as a heredoc.
+- **15.6 s per model call** (170 calls over 2654 s, mean 265 s per task). The
+  4.5-minute clock therefore fits ~16 calls, not 20: the prompt's "about 11
+  seconds per call" arithmetic was optimistic by 40%.
+- Regressions that were pure self-inflicted: `fastapi_14258` inserted a literal
+  `\n` into `APIRouter.include_router` and the module died with `SyntaxError:
+  unexpected character after line continuation character`; `fastapi_14258` also
+  issued the identical `read_file` of `fastapi/routing.py` three times.
+- The other non-empty patches (`requests_7309` +1/-2 exit 1, `requests_6629`
+  +13/-0 exit 1, `rich_4076` submitted empty) failed their tests or graded
+  nothing. No patch deleted imports, touched tests, or removed >40 lines.
+
+Interpretation against the rule in
+[training_plan.md](training_plan.md): this is a local floor, not a hidden-score
+result, and a 1/10 vs 2/10 swing on ten tasks is inside local noise. What is
+*not* noise is the pacing: six empty patches and a 15.6 s call cost are
+mechanical facts about the bundle. The failure was never the model failing hard
+tests; it was the agent spending its budget on reads and then getting killed.
+
+**Change shipped as the v28 bundle.** `submission/skills/` is deleted,
+`prompts/system.md` is rewritten around the measured clock (16,716 B / 295
+lines -> 14,638 B / 253 lines; the duplicated "Budget discipline" block, the
+heredoc recipe and the dead code-graph section are gone) and now prescribes: call 1 localize (skip when
+the task names the target), call 2 one 30-line grep window, **edit inside call
+3**, verify on calls 4-9, `git diff` + `submit_patch` by call 12; at most 2
+`read_file` calls; never re-read a path; no scratch scripts and no heredocs;
+`timeout` on every long command. Hard rules keep every previously pinned rule
+and add three observed killers by name (the 230 s heredoc, the literal `\n`
+`SyntaxError`, the triple identical read). The adapter, `sampling.yaml`
+(`thinking_budget` 4096, thoughts on) and both budgets are unchanged, so this
+compares prompt text alone.
+
+Cell A's pins moved with it: `by call 4` became `call 3: decide` + `by call 12`
++ `15.6 s` + `no heredocs`, and the cell now asserts `run_skill_script` is
+**absent** from the prompt so a stale mounted version fails loudly instead of
+silently serving v26.
+
+**Published:** the v28 tree is submission dataset **version 27** (`ready`); its
+downloaded `prompts/system.md` (14,638 B), `agent.yaml`, both configs, the
+analyzer files and the v27 adapter (sha256 `df330ef...`) match the working tree
+byte for byte, and `skills/` is absent. `RUN_TAG` in the eval cell moved to
+`v28-pace` so a second attempt in one session cannot reuse the old checkpoints.
+Note that `submission/adapters/main_lora/old/` (the v15 `b2e2f270...` file) is
+still inside the bundle and doubles its size to 77 MiB; `agent.yaml` points at
+`main_lora`, so it is inert, but drop it before the next publish.
+
+**Next:** re-point the serving notebook's Data panel to version 27 and run the
+same 10-task sample under the new `v28-pace` tag. Judge it on the diagnostics cell's pacing columns
+(empty patches, first-edit call, calls per task) rather than on resolved count:
+the sample cannot resolve a prompt change, and only a hidden score can. Do not
+spend a submission on it unless empty patches drop and the first edit moves to
+call 3-4.
+
+## 2026-11-01 - v28 measured on the pinned hold-out: the clock is thinking, not calls
+
+`v28-pace` on the ten pinned hold-out tasks from `training/holdout_tasks.json`
+(5 fastapi, 5 rich, none of them moved): **2/10 resolved** (`rich_3676`,
+`rich_4077`), **6/10 with a non-empty patch**, **4/10 with no edit at all** -
+and all four of those ended at the clock (273-276 s), not at the call cap.
+
+**The retraction first.** The 15.6 s per call this log recorded on 2026-10-30 is
+a mean over a bimodal distribution, and every pacing decision built on it was
+arithmetically wrong. Generation runs at **25-36 tokens/s**, so
+
+- a normal call (40-300 thought tokens) costs **1.5-5 s**, and
+- the 11 calls in this sample that thought >=1000 tokens held **804 s of the
+  1953 s of task time - 41% - in single blocks of up to 136 s**.
+
+On the four no-edit tasks two such blocks were **74%, 85%, 85% and 55%** of the
+clock. The tasks were not "too slow to make 16 calls"; they were making one
+two-minute decision. `fastapi_15280`-style two-burst spirals look identical to the
+16 s-per-call arithmetic from outside and are nothing like it inside.
+
+| task | calls | wall | thought blocks >=1k | their share | tok/s | patch |
+|---|---|---|---|---|---|---|
+| fastapi_15023 | 15 | 252 s | 2 | 74% | 29.8 | none |
+| fastapi_15280 | 12 | 221 s | 2 | 85% | 31.7 | none |
+| fastapi_15588 | 17 | 184 s | 1 | 22% | 25.5 | 973 |
+| fastapi_15589 | 23 | 205 s | 0 | 0% | 24.8 | 5358 |
+| fastapi_15661 | 15 | 178 s | 1 | 23% | 27.2 | none |
+| rich_3676 | 25 | 249 s | 1 | 17% | 23.3 | **resolved** |
+| rich_3934 | 9 | 204 s | 3 | 85% | 29.5 | 816 |
+| rich_4070 | 5 | 77 s | 0 | 0% | 35.8 | 1428 |
+| rich_4077 | 24 | 143 s | 0 | 0% | 30.7 | **resolved** |
+| rich_4079 | 21 | 240 s | 1 | 55% | 28.6 | none |
+
+**The prompt change did not move the score, and this sample proves it.** Seven
+of the ten tasks were also run by the scored 0.13 bundle and two earlier runs;
+on that paired subset v28 is identical to `scored-v41`:
+
+| task | swap 10-13 | iter10 10-24 | scored v41 | v28 11-01 |
+|---|---|---|---|---|
+| fastapi_15023 | none | 658 | none | none |
+| fastapi_15280 | 621 | none | 627 | none |
+| fastapi_15588 | 1048 | 1355 | 1161 | 972 |
+| fastapi_15589 | 1477 | none | none | 5357 |
+| fastapi_15661 | 2319 | none | none | none |
+| rich_4070 | 3267 | 3539 | 4325 | 1427 |
+| rich_4077 | **R** 395 | **R** 422 | **R** 395 | **R** 422 |
+| **totals (7)** | 1R / 6 | 1R / 4 | 1R / 4 | 1R / 4 |
+
+Same resolved count, same non-empty count, and `rich_4077` returns the identical
+422-byte patch as v41. Pacing instructions in the system prompt have now been
+measured twice (v28 here, iteration 6 before it) and neither moved a task. The
+three tasks v28 alone saw are `rich_3676` (resolved), `rich_3934` (816 B) and
+`rich_4079` (none), so the headline 2/10 vs 1/10 is sample composition, not a
+gain.
+
+**Change shipped as v29.** `submission/configs/sampling.yaml` cuts
+`thinking_config.thinking_budget` **4096 -> 1536**; thoughts stay on. The two
+resolved tasks never exceeded **1276** thought tokens in one call, and the four
+no-edit ones burned **1649-4136** in single blocks, so 1536 keeps everything
+success used and caps one block at ~48 s instead of 136 s. Roughly 440 s of this
+sample's 1953 s comes back, which is 20-25 calls spread over the tasks that
+currently die mid-decision. `prompts/system.md` loses the retracted "15.6 s per
+call" arithmetic and states what the traces show: a normal call is 2-5 s, one
+long thought block ends a task, and the four no-edit tasks were still searching
+when the clock stopped them. `RUN_TAG` moves to `v29-think`, and Cell A now
+fails loudly if `thinking_budget` is not 1536, so a stale mounted dataset
+version cannot silently reason at 4096.
+
+**What this is and is not.** It is a harness-side change measured on the same
+ten tasks, and its target is mechanical (block count and wall time, which the
+diagnostics read directly). It is not evidence that more edits resolve: 6 of 10
+tasks already produced a patch and 4 of those were wrong, so the next lever
+after this one is edit quality (data), not budget.

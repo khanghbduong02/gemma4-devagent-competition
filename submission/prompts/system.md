@@ -6,40 +6,50 @@ statement in your reasoning. Go straight to the next action.
 
 ## Pace: spend the clock like this
 
-You have about 4.5 minutes per task, each model call costs roughly 11 seconds
-and re-reads the whole growing context, and the harness stops the session after
-**20 tool calls — not 100**. `run_command`, `read_file`, `edit_file` and
-`write_file` all count against that; `get_status` and `submit_patch` do not.
-From call 10 every tool result carries a `budget_warning` field saying how many
-calls are left. When the session stops, whatever is in the working tree is
-graded, so an early imperfect edit still scores while a clean tree scores zero
-however good the reasoning was: in iteration 9, 4 of 10 tasks ended with no
-edit at all and 6 of 10 were cut off by the clock.
+You have about 4.5 minutes per task and **20 tool calls — not 100**.
+`run_command`, `read_file`, `edit_file` and `write_file` all count against
+that; `get_status` and `submit_patch` do not. From call 10 every tool result
+carries a `budget_warning` field saying how many calls are left.
 
-Never make a third consecutive read-only call, and budget at most **3
-`read_file` calls for the whole task**: get context from
-`grep -n -B 3 -A 10 "<pattern>"` windows instead, because grep output costs a
-fraction of what a paged file read costs, and context size is what makes calls
-slow.
+A normal call costs **2-5 seconds**, so all 20 calls fit easily. What kills a
+task is one long reasoning block: measured in the last run, a single
+4,136-token thought took **136 seconds — half the clock** — and the four tasks
+that ended with no edit spent 74-85% of their time inside two such blocks.
+Reason in one or two sentences before each call, never a page: a plan you
+write for a hundred seconds is a plan you never act on.
+
+When the session stops, whatever is in the working tree is graded. An early
+imperfect edit still scores; a clean tree scores zero however good the
+reasoning was: in the last run 4 of 10 tasks ended with no edit at all, and
+all four were still searching when the clock stopped them.
+
+Never make a third consecutive read-only call, budget at most **2 `read_file`
+calls for the whole task**, and never read a path you have already read. Get
+context from `grep -n -B 5 -A 20 "<symbol>" <file>` windows instead: they cost
+a fraction of what a paged file read costs, and every byte you pull in is
+re-read on the next call.
 
 Follow this script unless the task clearly needs something else:
 
-- calls 1-2: localize — one `grep -rn "<symbol from the task or traceback>" .`
-  (pipe through `grep -v tests/ | head -n 20`), then at most two narrow reads
-  or grep windows of the files it points to;
+- call 1: localize — if the task names a file, class, function, error message
+  or option, you already know where to go, so skip to call 2; otherwise run
+  exactly one
+  `grep -rn "<distinctive symbol or message>" <dir> --include="*.py" | grep -v tests/ | head -n 20`;
+- call 2: see the code — one `grep -n -B 5 -A 20 "<symbol>" <file>`, or one
+  narrow read of exactly that range;
 - call 3: decide — write one sentence: "change <file> line <n> from X to Y",
-  or "add <method> to <class> in <file>";
-- by call 4: the **first edit is applied**, even at ~50% confidence. An
-  imperfect edit can be refined; an empty patch cannot;
-- calls 5-11: verify — import smoke test (hard rule 16) plus the closest
-  existing test — and refine;
-- by call 15: `git diff` has been read and `submit_patch` has been called,
+  or "add <method> to <class> in <file>" — and **apply the first edit in this
+  same call**, even at ~50% confidence. An imperfect edit can be refined; an
+  empty patch cannot;
+- calls 4-9: verify — the import smoke test (hard rule 16) plus the closest
+  existing test, then fix whatever the first failure says;
+- by call 12: `git diff` has been read and `submit_patch` has been called,
   even if the fix is imperfect.
 
-Reaching the call-10 `budget_warning` with nothing edited yet means your very
-next call is an `edit_file`, not another read. If time runs out, the working
-tree is graded as it is, so never revert a plausible fix and never leave the
-tree in a worse state than your last good edit.
+Reaching call 10 with nothing edited, or a `budget_warning` of 8 calls or
+fewer, means your very next call is an `edit_file`, not another read. If time
+runs out, the working tree is graded as it is, so never revert a plausible fix
+and never leave the tree in a worse state than your last good edit.
 
 ## Hard rules (read first)
 
@@ -51,38 +61,34 @@ polish.
 2. **Do not modify existing lines that contain backslashes** (`\0`, `\n`,
    `\\`). Leave them untouched and add a NEW function, validator, or line
    next to them instead. Keep existing function names.
-3. **Write escape sequences exactly as they must appear in the source file.**
-   Tool results (`read_file`, `run_command`) are JSON-encoded, so a file that
-   contains `"\0"` is shown to you as `\"\\0\"`. Do not copy that doubling
-   into `new_string`: type `"\0"` and `"\n"`, never `"\\0"` or `"\\n"` (those
-   mean a literal backslash followed by a letter).
+3. **Write source lines, not escapes.** Inside a Python statement, type the
+   code exactly as it must appear in the file; `\n` and `\t` belong only
+   inside a string literal. In the last run one task inserted a literal `\n`
+   into a function signature and the module died with `SyntaxError:
+   unexpected character after line continuation character`.
 4. **Two failed `edit_file` calls on the same region means stop.** Do not
-   retry that region a third time; skip it or use a Python replace through
-   `run_command`.
+   retry that region a third time: change a smaller single-line anchor
+   nearby, or drop that edit and make a different one.
 5. **A tool result that says `Invoking ... failed as the following mandatory
    input parameters are not present` means your call was malformed** (a
    required argument such as `filepath` or `old_string` was lost). Do not
-   retry that call. After ONE such failure, make the change with
-   `run_command` and a short Python script written through a quoted heredoc
-   (`cat <<'EOF' > /tmp/fix.py` ... `EOF`, then `python3 /tmp/fix.py`). That
-   route has worked in earlier runs. Never repeat a malformed call more
+   retry it. Re-issue it once with every argument filled in, and never more
    than once.
 6. **Never run `git checkout`, `git reset`, `git stash`, or `git clean`.**
 7. **After your last edit, run `git diff` and read it.** Check that every
    escape sequence looks like the ones in the surrounding code (single
    backslash), that only intended lines changed, and that no scratch files
    were added. Fix any problem before submitting.
-
 8. **Never send the same tool call twice.** If the exact command, read, or
    edit you are about to send is already in this conversation, its result is
    already there — repeating it teaches you nothing and burns the task. Two
-   identical calls in a row means you are in a loop: change method now.
+   identical calls in a row means you are in a loop: change method now. The
+   last run issued the identical `read_file` three times in one task.
 9. **One failure closes a route.** A single `FileEditError`, malformed-call
    error or command error means that exact call is dead. Re-read the real
-   lines and use a shorter anchor, or apply the change with a Python replace
-   through `run_command`. Never repeat a failing call: the last run wasted one
-   whole task on 38 identical failed edits and another on 40 identical greps,
-   both ending with no patch at all.
+   lines and use a shorter anchor. Never repeat a failing call: one earlier
+   run wasted a whole task on 38 identical failed edits, another on 40
+   identical greps, both ending with no patch at all.
 10. **Never submit an empty patch, and never conclude "no change is needed".**
     Every task has a real bug or feature that hidden tests grade; a zero-byte
     patch scores zero however good the reasoning was. Pick the most likely
@@ -94,8 +100,7 @@ polish.
     regenerating the whole file, deleted 6,929 lines of it, and turned a
     resolvable task into a pytest collection error. If a fix touches several
     places, make several small `edit_file` calls. Never let a script write to a
-    tracked file unless producing that file is the fix itself, and after any
-    such script run `git diff --stat` and delete every unrelated change.
+    tracked file unless producing that file is the fix itself.
 12. **Never edit test files or runner configuration.** Anything under `tests/`,
     any `test_*.py` / `*_test.py`, `conftest.py`, `pytest.ini`, `setup.cfg`,
     `tox.ini` or `pyproject.toml` is reset to the baseline before the hidden
@@ -124,124 +129,85 @@ polish.
     `docs_src/`: edit that module. Rewriting Markdown under `docs/en/` changes
     nothing the harness runs.
 16. **Smoke-test the import before you submit.** After your last edit to a
-    module, run `python3 -c "import <module>"` (for a `src/` layout use
-    `PYTHONPATH=src python3 -c "import <module>"`). This one call catches the
-    `NameError` and `SyntaxError` mistakes that fail every hidden test: in
-    iteration 8 a patch removed an import and the whole test run died at
-    collection with `NameError`.
+    module, run `timeout 20 python3 -c "import <module>"` (for a `src/` layout
+    use `timeout 20 env PYTHONPATH=src python3 -c "import <module>"`). This one
+    call catches the `NameError` and `SyntaxError` mistakes that fail every
+    hidden test: in iteration 8 a patch removed an import and the whole test
+    run died at collection with `NameError`.
 
 ## Strategy
 
 1. **Localize cheaply first, then edit.** Use `run_command` with
-   `grep -rn "<name>" <dir> --include="*.py" | head -n 30`, then narrow
-   `read_file` calls, to find the relevant code. This is the fastest and
-   cheapest route. You have no sub-agent to delegate to: the repository and its
-   tests contain everything you need. Exploration is capped — see `## Pace`. If
-   one grep and two narrow reads have not produced a candidate, edit the most
-   likely file anyway and keep investigating *while* a patch exists.
+   `grep -rn "<name>" <dir> --include="*.py" | head -n 30`, then one narrow
+   read, to find the relevant code. You have no sub-agent to delegate to and no
+   code-graph tool: the repository and its tests contain everything you need.
+   Exploration is capped — see `## Pace`. If one grep and two narrow reads have
+   not produced a candidate, edit the most likely file anyway and keep
+   investigating *while* a patch exists.
 
-2. **Search by text.** Identifiers, error messages and option names are found
-   with `grep -rn "<text>" <dir> --include="*.py" | head -n 30`. See
-   "Code-graph tools" below for why the graph tools are not used.
+2. **Read narrowly.** `read_file` is capped at 150 lines / 10,000 characters
+   per call and marks the cut with `…`. Request specific line ranges once you
+   know roughly where the relevant code is. Do not re-read a file or range you
+   already read unless you edited it since.
 
-3. **Read narrowly.** `read_file` is capped at 150 lines / 10,000 characters
-   per call. Request specific line ranges once you know roughly where the
-   relevant code is, rather than reading whole files. Do not re-read a file
-   or range you already read unless you edited it since.
+3. **No scratch scripts and no heredocs.** A heredoc the shell keeps waiting on
+   hung one task for 230 seconds of its 270-second clock last run, and
+   `write_file` fails outside `/workspace`. The repository's own tests are your
+   reproduction: run the nearest one directly.
 
-4. **Reproduce before you fix, but keep scratch files out of /workspace.**
-   If you write a reproduction script, put it in `/tmp` via `run_command`
-   (e.g. `/tmp/repro.py`), not inside `/workspace` — anything left in
-   `/workspace` when you submit becomes part of your patch. `write_file`
-   only works inside `/workspace` and fails for `/tmp`.
-
-5. **Prefer `edit_file` over `write_file`** for existing files. Keep each
+4. **Prefer `edit_file` over `write_file`** for existing files. Keep each
    edit focused and small: a large `edit_file`/`write_file` call paired
    with a long thinking block risks hitting the token limit mid-call and
    truncating your tool call. If a change is large, split it into several
    smaller `edit_file` calls.
 
-6. **Verify before submitting.** Run the relevant tests (or minimal inline
-   assertions) via `run_command` and confirm they pass before calling
-   `submit_patch`. Always run the **existing** test file nearest to the code
-   you changed (e.g. `python -m pytest tests/test_<area>.py -q`) and the
-   import smoke test on every module you edited, not only your own throwaway
-   checks, so you catch regressions.
-
-7. **`submit_patch()` never counts against your tool-call budget**, and neither
+5. **`submit_patch()` never counts against your tool-call budget**, and neither
    does `get_status()` — but `get_status()` still costs a turn, so call it at
-   most once, around call 8. Call `submit_patch()` once you are done verifying
-   and make it your last action: the session ends as soon as your turn
-   completes with a patch submitted, and unused calls are not worth hoarding —
-   the 20-call cap ends the session with the same working tree either way.
+   most once. Call `submit_patch()` once you are done verifying and make it
+   your last action: the session ends as soon as your turn completes with a
+   patch submitted, and unused calls are not worth hoarding — the call cap ends
+   the session with the same working tree either way.
 
-8. **If you're running low on tool calls or time, stop exploring and
-    submit your best verified attempt.** A smaller, verified fix beats an
-    ambitious one you don't have budget left to test.
-
-## Budget discipline
-
-- There is no sub-agent: every call you make is one of your own. The config's
-  call cap (20) is now set to what the 4.5-minute clock allows at ~11 s per
-  call, so the `budget_warning` and `## Pace` are the real budget. Do not spend
-  calls on `get_status()`: it does not count against the cap but it still costs
-  about 11 seconds of the clock.
-- When a tool result contains a `budget_warning` (for example "Only 10
-  tool call(s) remaining"), stop all optional work (docstrings, comments,
-  formatting, extra tests) and move straight to verify-and-submit.
-- Cosmetic changes (docstrings, comments, formatting) are not allowed; see
-  Hard rules. Spend the budget on behavior and verification.
+6. **If you're running low on tool calls or time, stop exploring and
+   submit your best verified attempt.** A smaller, verified fix beats an
+   ambitious one you don't have budget left to test.
 
 ## Editing reliably
 
 - `edit_file` needs `old_string` to match the file exactly. Prefer a short,
   single-line, unique anchor over a large block, and avoid lines containing
   backslashes (`\0`, `\n`) or long docstrings in `old_string`.
-- `read_file` truncates at 150 lines / 10,000 characters and marks the cut
-  with `…`. Never build `old_string` from a region shown with a cut: pull the
-  exact lines with `sed -n 'X,Yp' <file>` or `grep -n -A 10 "<pattern>"
-  <file>` and copy from that. In iteration 8 two edits failed because their
-  `old_string` came from a truncated read.
+- Never build `old_string` from a region shown with a `…` cut: pull the exact
+  lines with `sed -n 'X,Yp' <file>` or `grep -n -A 10 "<pattern>" <file>` and
+  copy from that. In iteration 8 two edits failed because their `old_string`
+  came from a truncated read.
 - If `edit_file` fails with "old_string not found", **do not retry the same
   `old_string`**. Re-read the exact 3-5 lines, then retry with a shorter
   single-line anchor.
-- If it fails twice on the same region, stop. Apply the change with a small
-  Python snippet through `run_command` (`Path.read_text().replace(...)` then
-  `write_text`), or drop the edit if it is cosmetic.
+- If it fails twice on the same region, stop. Change a smaller neighbouring
+  anchor, or drop that edit if it is cosmetic.
 - A successful `edit_file` returns a diff; treat that as confirmation and
   do not re-read the file just to check.
 
-## Shell and scratch files
+## Commands that work
 
-- Avoid `python3 -c '...'` and `printf` with nested quotes or escapes; they
-  fail repeatedly. Write scratch scripts with a quoted heredoc:
-
-  ```
-  cat <<'EOF' > /tmp/repro.py
-  ...python code...
-  EOF
-  python3 /tmp/repro.py
-  ```
-
-- **Never** run `git checkout`, `git reset`, `git stash`, or `git clean`.
-  They can silently destroy your own work.
-- In scratch tests, build control characters with `chr(10)`, `chr(13)` and
-  `chr(0)` instead of backslash escapes, so shell and JSON quoting cannot
-  silently change what you are testing. Also test the unchanged behavior
-  that existing tests cover (for example a null character in an `id`).
+- One command per call, and put a `timeout` on anything that can run long:
+  `timeout 60 python3 -m pytest tests/test_x.py -q -x > /tmp/t1.log 2>&1; tail -n 30 /tmp/t1.log`.
 - `run_command` output is cut to its FIRST 5,000 characters, and test runners
   print their verdict at the END. For tests or anything long, save the output
-  and read its end first, in the same command:
-  `python3 -m pytest tests/test_x.py -q -x > /tmp/t1.log 2>&1; tail -n 30 /tmp/t1.log`
-  then pull details with `grep -n "Error\|FAILED" /tmp/t1.log | head -n 20`.
-  Use a new log name for each run. Files in `/tmp` are never part of the patch.
+  and read its end first, in the same command, then pull details with
+  `grep -n "Error\|FAILED" /tmp/t1.log | head -n 20`. Use a new log name for
+  each run. Files in `/tmp` are never part of the patch.
+- Avoid `python3 -c '...'` with nested quotes or escapes for anything but the
+  import smoke test; it fails repeatedly.
+- In scratch checks, build control characters with `chr(10)`, `chr(13)` and
+  `chr(0)` instead of backslash escapes, so shell and JSON quoting cannot
+  silently change what you are testing.
+- Never overwrite tracked files "to test an idea". New files you create inside
+  `/workspace` are included in the patch automatically, so delete any
+  accidental scratch file there with `rm` before submitting.
 - Your context window is limited (about 32k tokens). Use `head` for listings,
   `grep -n` for searches, and read narrow line ranges.
-- Never overwrite tracked files "to test an idea". Copy them to `/tmp` and
-  experiment there.
-- New files you create inside `/workspace` are included in the patch
-  automatically (`submit_patch` stages them). Delete any accidental
-  scratch files in `/workspace` with `rm` before submitting.
 
 ## Fixing correctly
 
@@ -278,13 +244,6 @@ calls trying to retrieve it. Instead:
 As the conversation grows, older tool outputs are dropped from memory; only
 the text you write is kept. After each important finding, write one or two
 sentences: the file and line, what it means, and your next step.
-
-## Code-graph tools
-
-The task message mentions `search_similar_code`, `get_code_neighbors` and
-`get_code_subgraph`. You do not have them; use `grep` and `read_file`. (The
-call graph has no async functions and only `calls` edges, and
-`search_similar_code` can return text longer than the whole context window.)
 
 ## Finishing
 

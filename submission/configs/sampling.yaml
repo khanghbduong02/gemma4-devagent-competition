@@ -10,6 +10,16 @@ max_output_tokens: 8192
 # task issued the same grep ~40 times at ~1 s each and another retried one
 # failing edit 38 times. Iterations 0-4 ran thinking on and had no storms.
 # include_thoughts: false wins over thinking_budget, so this flag is the switch.
+#
+# v29: budget 4096 -> 1536. The 2026-11-01 traces (10 pinned hold-out tasks)
+# price the clock per call instead of on average: generation ran at 25-36
+# tokens/s, so a normal call (40-300 thought tokens) cost 1.5-5 s, but the 11
+# calls that thought >=1000 tokens held 804 s of the sample's 1953 s of task
+# time - 41% - in single blocks of up to 136 s. On the four no-edit tasks two
+# such blocks were 55-85% of the clock. The two tasks that resolved never
+# exceeded 1276 thought tokens in one call, so 1536 keeps everything success
+# used and caps one block at ~48 s instead of 136 s. Thinking stays on: this
+# is the storm-free setting, just bounded.
 thinking_config:
-  thinking_budget: 4096
+  thinking_budget: 1536
   include_thoughts: true

@@ -137,6 +137,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     if edits == 0:
         print("   NO EDIT ATTEMPTED -> empty patch unless run_command wrote the fix")
     print("   analyzer prompt loaded ([analyzer v5] seen in trace):", "[analyzer v5]" in json.dumps(t, default=str))
+
     print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
@@ -155,7 +156,9 @@ except NameError:
 
 if details_dir and details_dir.exists():
     rows = [json.loads(p.read_text()) for p in sorted(details_dir.glob("*.json"))]
-    print(f"\nOutcome per task ({details_dir.name})")
+    for row in rows:
+        row["resolved"] = bool(row.get("resolved") and (row.get("patch") or "").strip())
+    print(f"\nOutcome per task ({details_dir.name}; resolved requires a non-empty patch)")
     for r in rows:
         calls = r["tool_calls"]
         # ~13 s per model call is the real constraint in iterations 6-7: the
@@ -178,7 +181,7 @@ if details_dir and details_dir.exists():
               f"calls={calls!s:<4} {spc:>4.1f}s/call patch_chars={len(r['patch']):<7} "
               f"+{added}/-{removed:<5} {r['duration_seconds']:.0f}s "
               f"{r['error_message'][:60]}{flags}")
-    print(f"\nResolved {sum(r['resolved'] for r in rows)}/{len(rows)}")
+    print(f"\nResolved with non-empty patches {sum(r['resolved'] for r in rows)}/{len(rows)}")
     mean_s = sum(r["duration_seconds"] for r in rows) / len(rows)
     worst_s = max(r["duration_seconds"] for r in rows)
     # ~120 hidden tasks run one after another inside a 12-hour limit; add ~60 s/task

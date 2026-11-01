@@ -33,24 +33,14 @@ NOTEBOOKS_DIR = Path('notebooks')
 # inputs are a decision, and a session imported without them starts with nothing
 # attached.
 SERVING = Path('notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb')
-# The submission pin is the entry that moves, by hand, in the session's Data
-# panel: no endpoint exposes a dataset version id (`datasets/view` lists versions
-# with dates and notes but no ids), so re-pointing cannot be done from the repo.
-# It was 20529783 - version 15, the 820-tensor rank-16 adapter that scored 0.10 -
-# until the adapter swap, then 20612894 (versions 16/17, 220 tensors / sha256
-# `b2e2f270...`, the trained rank-8 file that scored 0.13), and is now 20848178:
-# the return that came back with this id served 220 tensors / sha256
-# `1261e329...`, the iter12-retrained rank-8 file that submission dataset v19
-# carries (Cell R's fingerprint in that run's own outputs proves it). 20507977
-# was the wheelhouse from the archived 2026-10-10 return through the 0.13 swap;
-# the same v19 return carries 20645374 in that position with the metric/...
-# wheelhouse mount present in its outputs, so the wheelhouse moved upstream too.
-# The value asserted here is the pin a scoring session was last observed to run
-# with, so a silent change to it fails this check instead of a submission.
+# Kaggle records the exact dataset source selected in the returned notebook;
+# compare against the captured completed run rather than a stale local pin.
 EXPECTED_SOURCES = [
     {'sourceType': 'competition', 'sourceId': 149921},
     {'sourceType': 'datasetVersion', 'sourceId': 20645374},
-    {'sourceType': 'datasetVersion', 'sourceId': 20848178},
+    # Submission dataset gets a new version after the adapter payload is refreshed;
+    # Kaggle's source id here is version-specific and must match that published version.
+    {'sourceType': 'datasetVersion', 'sourceId': 21325104},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

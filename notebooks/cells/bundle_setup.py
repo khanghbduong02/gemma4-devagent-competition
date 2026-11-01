@@ -2,43 +2,15 @@
 #
 # Run this FIRST in a session, before Cell A (`Verify the submission bundle`).
 #
-# Why it exists. Every session has to rebuild /kaggle/working/submission from
-# the attached Dataset, and on 2026-10-07 the prune cell was run without that
-# rebuild - three times - and died on
-#     FileNotFoundError: /kaggle/working/submission/adapters/main_lora/
-#                        adapter_model.safetensors
-# a message that points at the adapter and says nothing about the real cause (an
-# empty working folder). This cell finds the bundle first, prints what it found,
-# and only then touches the adapter - so the same mistake now reports itself
-# instead of looking like a missing file.
+# It finds the attached submission Dataset and rebuilds /kaggle/working/submission.
+# Cell R then verifies the adapter's SHA-256, recipe and tensor layout before any
+# later cell can start vLLM. A stale dataset version is rejected with the expected
+# digest and instructions, preventing an accidental score of older weights.
 #
-# That old cell is obsolete - delete it. It is not a fallback for this one: it
-# copies nothing, so before this cell has rebuilt the working copy it can only
-# die, and in the base arm it dies as well, because that arm removes the adapter
-# on purpose. Nothing except this cell creates /kaggle/working/submission.
-#
-# It handles both arms, so there is no second cell to remember. Set ARM below:
-#   ARM = 'adapter'  arm A - keep the LoRA. The adapter must be pruned, because
-#                    the Dataset version uploaded on 2026-10-07 still holds the
-#                    un-pruned one and an un-pruned adapter cannot be served:
-#                    vLLM builds its LoRA target set from the last dotted
-#                    component of each module name, the vision tower wraps its
-#                    projections in `linear`, so those 378 tensors have the base
-#                    name "linear" and the server dies inside
-#                    check_unexpected_modules ~6 minutes into startup, before it
-#                    serves one task:
-#                        ValueError: expected target modules in {'gate_proj',
-#                        'v_proj', ...} but received
-#                        ['vision_tower.encoder.layers.0.mlp.down_proj.linear', ...]
-#                    There is no server flag for this - the skip list is passed
-#                    by the model class, not the CLI - so the tensors have to go.
-#                    docs/training_plan.md has the full failure and the proof
-#                    that dropping them changes no output.
-#   ARM = 'base'     arm B - the base model with no LoRA at all. adapters/ is
-#                    removed and agent.yaml stops naming it.
-#
-# End state asserted below for arm A: adapters/main_lora/adapter_model.safetensors
-# holds no vision_tower key and one paired lora_A/lora_B per module (see 4).
+# Set ARM below:
+#   ARM = 'adapter'  keep the trained rank-8 q/v LoRA. The exact expected hash is
+#                    pinned below and must match the completed 2026-10-27 run.
+#   ARM = 'base'     serve the base model with no LoRA.
 import hashlib
 import json
 import os
@@ -58,15 +30,16 @@ DEST = Path('/kaggle/working/submission')
 ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
 CONFIG = ADAPTER.with_name('adapter_config.json')
 INPUT = Path('/kaggle/input')
-
-# What counts as "the right adapter" is read off the file itself instead of being
-# pinned to a byte count. The old check compared the payload with a hard-coded
-# 489,717,760 - the rank-16, 7-projection adapter - so as soon as the recipe moved
-# to rank 8 on q/v it printed a WARNING that read like a fault. What actually
-# decides whether a server can load the file is checked below: no vision_tower
-# key, one lora_A/lora_B pair per module, and the rank the config records. A hash
-# taken here is still not comparable with a locally built file, because torch's
-# save_file lays the header out differently.
+EXPECTED_ADAPTER_SHA256 = 'df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c'
+EXPECTED_RECIPE = {
+    'r': 8,
+    'lora_alpha': 16,
+    'target_modules': ['v_proj', 'q_proj'],
+    'base_model_name_or_path': (
+        '/kaggle/input/datasets/mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit/'
+        'gemma-4-31B-it-unsloth-bnb-4bit'
+    ),
+}
 
 
 def payload_bytes(tensors):
@@ -130,10 +103,8 @@ print(f'== Cell R: arm {ARM!r} ==')
 # ---------------------------------------------------------------------------
 # 1. find the bundle: a folder holding agent.yaml, or an archive holding one
 # ---------------------------------------------------------------------------
-# The competition mount carries a second folder with an agent.yaml in it,
-# /kaggle/input/competitions/<slug>/sample_submission, whose adapter is the
-# all-zero no-op. Picking it by mtime alone is a coin flip, so it is ranked
-# last: it is only used when nothing else is mounted, and then it says so.
+# The competition mount also has a sample_submission folder containing a
+# no-op adapter. Prefer any user Dataset bundle over that sample.
 def rank(folder):
     """Higher is better: a real bundle beats the competition sample, then newest."""
     return ('sample_submission' not in folder.parts,
@@ -146,13 +117,13 @@ for dirpath, _, filenames in os.walk(INPUT):
     if 'agent.yaml' in filenames:
         folders.append(Path(dirpath))
     archives += [Path(dirpath) / name for name in filenames if name.endswith('.zip')]
-archives = [a for a in archives if a.stat().st_size > 1024]
+archives = [archive for archive in archives if archive.stat().st_size > 1024]
 folders.sort(key=rank)
 
 for folder in folders:
     sample = 'sample_submission' in folder.parts
     print('   folder :', folder, '->', sorted(p.name for p in folder.iterdir()),
-          "   <- the competition sample submission, not your bundle" if sample else '')
+          '   <- competition sample, not your bundle' if sample else '')
 for archive in archives:
     print('   archive:', archive, f'({archive.stat().st_size:,} bytes)')
 
@@ -162,16 +133,13 @@ if not folders and not archives:
     for dirpath, _, filenames in os.walk(INPUT):
         print('     ', dirpath, sorted(filenames)[:8], f'({len(filenames)} files)')
     print('   /kaggle/working holds:',
-          sorted(p.name for p in Path('/kaggle/working').iterdir()))
-    raise SystemExit('attach the Dataset (or add the missing files to /kaggle/input) '
-                     'and run this cell again')
+          sorted(path.name for path in Path('/kaggle/working').iterdir()))
+    raise SystemExit('attach gemma4-devagent-submission and rerun Cell R')
+
 
 # ---------------------------------------------------------------------------
-# 2. rebuild /kaggle/working/submission from it
+# 2. rebuild /kaggle/working/submission from the attached Dataset
 # ---------------------------------------------------------------------------
-# `kaggle datasets version -r zip` uploads a folder as one .zip, and whether the
-# mount shows the folder or the archive depends on how it was uploaded, so both
-# are handled. The working copy is never wiped unless a source was found.
 if DEST.exists():
     shutil.rmtree(DEST)
     print('== 2. removed the previous working copy ==')
@@ -179,27 +147,25 @@ if DEST.exists():
 if folders:
     source = folders[-1]
     if 'sample_submission' in source.parts:
-        print("   WARNING: nothing but the competition's sample submission is mounted.")
-        print('   Its adapter is an all-zero no-op, so this would score the base model.')
-        print('   Attach your own Dataset before running the scored session.')
-    print('== 2. copying', source, '(the best candidate: a real bundle beats the sample '
-          'submission, then newest agent.yaml) ==')
+        print("   WARNING: only the competition sample submission is mounted.")
+        print('   Its adapter is an all-zero no-op; attach your own Dataset.')
+    print('== 2. copying', source, '==')
     shutil.copytree(source, DEST)
 else:
-    archive = max(archives, key=lambda p: p.stat().st_mtime)
+    archive = max(archives, key=lambda path: path.stat().st_mtime)
     print('== 2. extracting', archive, '==')
     staging = Path('/tmp/_bundle_setup')
     if staging.exists():
         shutil.rmtree(staging)
     with zipfile.ZipFile(archive) as handle:
         handle.extractall(staging)
-    roots = sorted({p.parent for p in staging.rglob('agent.yaml')})
+    roots = sorted({path.parent for path in staging.rglob('agent.yaml')})
     if len(roots) != 1:
         raise SystemExit(f'{archive} holds agent.yaml in {len(roots)} places: {roots}')
     shutil.copytree(roots[0], DEST)
     shutil.rmtree(staging)
 
-print('   working copy holds:', sorted(p.name for p in DEST.iterdir()))
+print('   working copy holds:', sorted(path.name for path in DEST.iterdir()))
 
 
 # ---------------------------------------------------------------------------
@@ -227,7 +193,7 @@ if ARM == 'base':
 
 
 # ---------------------------------------------------------------------------
-# 3b. arm A: does the adapter still carry the vision tower?
+# 3b. arm A: verify the trained adapter against the expected artifact
 # ---------------------------------------------------------------------------
 else:
     print('== 3. adapter ==')
@@ -235,44 +201,33 @@ else:
         adapters = DEST / 'adapters'
         print('   missing:', ADAPTER)
         print('   adapters/ holds:',
-              sorted(p.name for p in adapters.iterdir()) if adapters.is_dir() else 'nothing')
-        print('   an empty adapters/ means the mounted Dataset version is missing the '
-              'file - or, if you meant arm B, set ARM = \'base\' at the top')
-        print('   (if the last thing you ran was the old standalone prune cell, this '
-              'is the same mistake: it copies nothing, so it cannot work before this '
-              'cell has rebuilt the working copy)')
-        raise SystemExit('the adapter is not in the working copy - see the listing above')
+              sorted(path.name for path in adapters.iterdir()) if adapters.is_dir() else 'nothing')
+        raise SystemExit('the adapter is missing; check the attached Dataset version')
 
     from safetensors.torch import load_file, save_file
     import torch
 
     tensors = load_file(str(ADAPTER))
-    vision = sorted(k for k in tensors if 'vision_tower' in k)
+    vision = sorted(name for name in tensors if 'vision_tower' in name)
     print(f'   {len(tensors)} tensors, payload {payload_bytes(tensors):,} bytes, '
           f'vision_tower keys: {len(vision)}')
 
     if not vision:
         print('   already pruned - nothing to do')
     else:
-        # vLLM refuses these tensors itself, but it refuses them by killing the
-        # server, so check before spending the tensors: a vision lora_B that is
-        # all zero makes B@A zero for every input, which is what makes dropping
-        # the pair a no-op. If one is not zero, this adapter is not the one this
-        # cell knows.
-        moving = sorted(k for k in vision
-                        if k.endswith('lora_B.weight') and int(torch.count_nonzero(tensors[k])))
+        moving = sorted(name for name in vision
+                        if name.endswith('lora_B.weight') and int(torch.count_nonzero(tensors[name])))
         if moving:
             raise SystemExit(f'{len(moving)} vision lora_B tensors are not zero, e.g. '
                              f'{moving[:3]} - do not prune this adapter')
-        keep = {k: v for k, v in tensors.items() if 'vision_tower' not in k}
-        # Write beside the original and swap only after the rewrite is verified,
-        # so a crash here cannot leave a half-written adapter behind.
+        keep = {name: tensor for name, tensor in tensors.items()
+                if 'vision_tower' not in name}
         pruned_path = ADAPTER.with_name('adapter_model.pruned.safetensors')
         save_file(keep, str(pruned_path), metadata={'format': 'pt'})
         back = load_file(str(pruned_path))
         if set(back) != set(keep):
             raise SystemExit('the rewritten file does not hold the same key set')
-        changed = [k for k in back if not torch.equal(back[k], keep[k])]
+        changed = [name for name in back if not torch.equal(back[name], keep[name])]
         if changed:
             raise SystemExit(f'the rewrite changed {len(changed)} tensors, e.g. {changed[:3]}')
         os.replace(pruned_path, ADAPTER)
@@ -280,31 +235,37 @@ else:
         print(f'   dropped {len(vision)} vision tensors (all lora_B zero, all lora_A '
               f'irrelevant once B is zero); kept {len(back)} tensors, every one identical')
 
-    # -----------------------------------------------------------------------
-    # 4. end state
-    # -----------------------------------------------------------------------
     digest = hashlib.sha256()
     with ADAPTER.open('rb') as handle:
         for block in iter(lambda: handle.read(1 << 20), b''):
             digest.update(block)
-
-    payload = payload_bytes(tensors)
-    print('== 4. end state ==')
+    actual_sha256 = digest.hexdigest()
     print('   file   :', ADAPTER)
     print('   size   :', f'{ADAPTER.stat().st_size:,} bytes')
-    print('   tensors:', len(tensors), '| payload', f'{payload:,}', 'bytes | vision keys 0')
-    print('   sha256 :', digest.hexdigest())
+    print('   tensors:', len(tensors), '| payload', f'{payload_bytes(tensors):,}', 'bytes | vision keys 0')
+    print('   sha256 :', actual_sha256)
+    if actual_sha256 != EXPECTED_ADAPTER_SHA256:
+        raise SystemExit(
+            'Wrong submission Dataset version: expected the completed 2026-10-27 '
+            f'trained adapter sha256 {EXPECTED_ADAPTER_SHA256}, got {actual_sha256}. '
+            'Select the newest gemma4-devagent-submission version in Kaggle Data, then rerun '
+            'Cell R before starting vLLM.'
+        )
 
-    config = json.loads(CONFIG.read_text(encoding='utf-8')) if CONFIG.is_file() else {}
+    if not CONFIG.is_file():
+        raise SystemExit(f'missing adapter config: {CONFIG}')
+    config = json.loads(CONFIG.read_text(encoding='utf-8'))
     problems = recipe_problems(tensors, config)
+    for field, expected in EXPECTED_RECIPE.items():
+        if config.get(field) != expected:
+            problems.append(f'adapter_config.json {field} is {config.get(field)!r}, '
+                            f'expected {expected!r}')
     if problems:
-        print('   WARNING: this is not the adapter agent.yaml names:')
+        print('   WARNING: this adapter does not match its adapter_config.json:')
         for problem in problems:
             print('     -', problem)
-        print('   check which adapter this is before starting the server.')
-    else:
-        print(f"   OK: r={config.get('r')} on {config.get('target_modules')} - the "
-              'recipe adapter_config.json records, and nothing above has to be undone.')
-        print('   Do not run the cell that copies the Dataset again: that copy is the '
-              'un-pruned adapter, and the server rejects it.')
-        print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')
+        raise SystemExit('adapter recipe check failed; stop before starting vLLM')
+
+    print(f"   OK: r={config.get('r')} on {config.get('target_modules')} - exact trained adapter verified.")
+    print('   Cell R verified the trained adapter fingerprint and recipe.')
+    print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')

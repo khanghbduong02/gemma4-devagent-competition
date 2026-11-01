@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 OLD = Path("/kaggle/working/results")
-ITER = "iter0"  # change to iter1, iter2, ... for later runs
+ITER = "trained-v27"  # previous adapter run whose outputs are archived here
 
 if OLD.exists():
     dest = Path(f"/kaggle/working/results_{ITER}")

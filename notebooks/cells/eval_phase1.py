@@ -1,14 +1,14 @@
 # REPLACES the eval cell (the one that starts with `import asyncio`, "## 5. Run Phase 1").
 # Changes vs the original cell:
-#   - runs N_TASKS tasks spread across repos (the two known tasks always included)
+#   - runs a fixed, balanced 10-task sample from the frozen hold-out set
 #   - checkpoints each finished task to eval_details_<RUN_TAG>/<id>.json and skips
 #     tasks already done, so a crash/restart does not lose finished work
 #   - saves resolved / exit code / test_output for EVERY task (the old cell only
 #     kept the last one)
 # Set RUN_TAG to a NEW value (iter3, iter4, ...) every time you change prompts or
 # configs, otherwise old checkpoints will be reused and the tasks skipped.
-# Set TRAIN_ONLY = True for trajectory-collection runs (below): the sample then
-# holds training-pile tasks only, so every resolved trace is mintable.
+# This is evaluation-only: the fixed sample below is hold-out data and must
+# never be minted into training examples.
 import asyncio
 import concurrent.futures
 import json
@@ -37,7 +37,10 @@ from swegemma.evaluate import Evaluator
 # puts the workspace ahead of site-packages in every later sandbox python.
 #
 # It self-locates the setup script in the installed swegemma package and also
-# reports the read-only competition copy. Every run prints [src-fix] lines;
+# reports the read-only competition copy. Supports both source-level
+# ``Path.write_text("\\n".join(paths_to_add) + "\\n")`` and the installed
+# helper's captured-stdout writer ``dst.write_text(cat_res.stdout, encoding=...)``.
+# Every run prints [src-fix] lines;
 # if none says PATCHED, the httpx/requests scores in this run are still wheel
 # confounded (the diagnose cell prints the same report at the end). This is a
 # development-loop measurement fix only: it never touches the submission and
@@ -78,6 +81,11 @@ def patch_src_layout_shadowing(data_dir=None, search_roots=None, verbose=True):
     needle = re.escape('"\\n".join(paths_to_add)')
     pattern = re.compile(
         r'(?P<indent>[ \t]*)(?P<lhs>[\w.]+)\.write_text\(\s*' + needle + r'\s*(?:\+\s*"\\n"\s*)?\)'
+    )
+    captured_stdout_pattern = re.compile(
+        r'(?P<indent>[ \t]*)(?P<lhs>[\w.]+)\.write_text\('
+        r'(?P<arg>cat_res\.stdout|result\.stdout)'
+        r'(?P<tail>\s*,\s*encoding\s*=\s*[\'"]utf-8[\'"]\s*)?\)'
     )
 
     if search_roots is None:
@@ -121,12 +129,36 @@ def patch_src_layout_shadowing(data_dir=None, search_roots=None, verbose=True):
             if marker in text:
                 report.append(f'already patched: {path}')
                 continue
+            def captured_writer(match):
+                indent = match.group('indent')
+                lhs = match.group('lhs')
+                arg = match.group('arg')
+                tail = match.group('tail') or ''
+                return (
+                    f'{indent}{lhs}.write_text(\n'
+                    f'{indent}    {arg} + "".join(\n'
+                    f'{indent}        # _swegemma_src_fix: prepend workspace paths at interpreter startup\n'
+                    f'{indent}        f"import sys; sys.path.insert({{_i}}, {{_p!r}}){chr(92)}n"\n'
+                    f'{indent}        for _i, _p in enumerate(\n'
+                    f'{indent}            _p for _p in paths_to_add\n'
+                    f'{indent}            if _p == paths_to_add[0]\n'
+                    f'{indent}            or os.path.basename(_p) == "src"\n'
+                    f'{indent}            or os.path.exists(os.path.join(_p, "__init__.py"))\n'
+                    f'{indent}        )\n'
+                    f'{indent}    ){tail})'
+                )
+
             new_text, count = pattern.subn(
                 lambda m: replacement.replace('@INDENT@', m.group('indent')).replace('@LHS@', m.group('lhs')),
                 text,
             )
             if count == 0:
-                snippet = [ln.strip() for ln in text.splitlines() if 'workspace_paths.pth' in ln or 'write_text' in ln][:3]
+                new_text, count = captured_stdout_pattern.subn(captured_writer, text)
+            if count == 0:
+                # Do not leave a false impression that the helper is fixed when
+                # its writer changes again; report the exact nearby write line.
+                snippet = [ln.strip() for ln in text.splitlines()
+                           if 'workspace_paths.pth' in ln or 'write_text' in ln][:5]
                 report.append(f'pattern not found in {path}; relevant lines: {snippet}')
                 continue
             try:
@@ -150,16 +182,14 @@ def patch_src_layout_shadowing(data_dir=None, search_roots=None, verbose=True):
 
 patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
 
-RUN_TAG = 'iter10'
-N_TASKS = 10
-# Tasks to keep for run-to-run comparison (the ones that were gradable in iter3).
-ALWAYS_INCLUDE = ['fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'httpx_3672', 'rich_4077']
-# Collection runs (trajectories destined for training/mint_trajectory.py) must
-# sample training-pile tasks only: the hold-out set is never training data, so
-# a hold-out task in the sample wastes GPU time. Set TRAIN_ONLY = True for
-# those runs; the sampler then drops hold-out ids from ALWAYS_INCLUDE and the
-# round-robin fill. Default False keeps run-to-run comparability.
-TRAIN_ONLY = False
+# v28: a fresh tag, so a second attempt in the same session cannot silently reuse
+# trained-v27 checkpoints (the loop below skips any task with a saved detail).
+RUN_TAG = 'v29-think'
+HOLDOUT_SAMPLE = [
+    'fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'fastapi_15280', 'fastapi_15023',
+    'rich_4077', 'rich_4070', 'rich_4079', 'rich_3934', 'rich_3676',
+]
+N_TASKS = len(HOLDOUT_SAMPLE)
 # Mirror of training/holdout_tasks.json (frozen 2026-10-18: 24 ids). The Kaggle
 # session cannot read that file, so the list lives here too - update both if
 # the holdout ever changes.
@@ -237,9 +267,14 @@ max_time_minutes = float(eval_section.get('max_time_minutes', 60.0))
 turns_raw = eval_section.get('max_turns', eval_section.get('max_llm_calls'))
 max_turns = int(turns_raw) if turns_raw is not None else None
 
-SAMPLE_TASKS = pick_tasks(tasks, N_TASKS, ALWAYS_INCLUDE,
-                         HOLDOUT_IDS if TRAIN_ONLY else frozenset())
-print('Tasks:', [t.instance_id for t in SAMPLE_TASKS])
+task_by_id = {t.instance_id: t for t in tasks}
+missing_holdout = [iid for iid in HOLDOUT_SAMPLE if iid not in task_by_id]
+if missing_holdout:
+    raise ValueError(f'hold-out tasks missing from competition data: {missing_holdout}')
+if not set(HOLDOUT_SAMPLE) <= HOLDOUT_IDS:
+    raise ValueError('HOLDOUT_SAMPLE contains an id outside the frozen hold-out set')
+SAMPLE_TASKS = [task_by_id[iid] for iid in HOLDOUT_SAMPLE]
+print('Frozen hold-out tasks:', [t.instance_id for t in SAMPLE_TASKS])
 limits, gen_constraints = build_submission_limits()
 
 # Configure Evaluator to run Phase 1 (agent patch generation) and Phase 2 (verification)
@@ -278,9 +313,10 @@ for idx, task in enumerate(SAMPLE_TASKS, start=1):
     detail_path = DETAILS_DIR / f'{task.instance_id}.json'
     if detail_path.exists():
         d = json.loads(detail_path.read_text())
+        d['resolved'] = bool(d.get('resolved') and (d.get('patch') or '').strip())
         print(f'[{idx}/{len(SAMPLE_TASKS)}] {task.instance_id}: SKIPPED, checkpoint found '
               f'({detail_path.name}, resolved={d["resolved"]}). Change RUN_TAG to force a rerun.')
-        predictions.append({'id': task.instance_id, 'prediction': d['patch']})
+        predictions.append({'id': task.instance_id, 'prediction': d.get('patch') or ''})
         continue
 
     print(f'[{idx}/{len(SAMPLE_TASKS)}] Evaluating {task.instance_id} ({task.repo})...')
@@ -317,16 +353,14 @@ submission_df = pd.DataFrame(predictions, columns=['id', 'prediction'])
 display(submission_df)
 
 done = [json.loads(p.read_text()) for p in sorted(DETAILS_DIR.glob('*.json'))]
-print(f"\nResolved {sum(d['resolved'] for d in done)}/{len(done)} tasks in this run ({RUN_TAG})")
+usable = lambda d: bool(d.get('resolved') and (d.get('patch') or '').strip())
+print(f"\nResolved with non-empty patches {sum(usable(d) for d in done)}/{len(done)} tasks in this run ({RUN_TAG})")
 
-# Locally untrustworthy tasks, excluded only from the reported subtotal: the
-# subprocess sandbox cannot install a src-layout workspace (its venv has no pip,
-# and the .pth fast path adds the repo root but not src/), so httpx/requests run
-# against the released wheels in DATA_DIR/wheels, and requests_7315's snapshot
-# also lacks the base_commit object its test_patch context needs. They stay in the
-# sample for run-to-run comparability; read the 7 fastapi/rich tasks for prompt
-# changes and the 10-task line only across runs with the same confounds.
+# Tasks excluded from the local-trust subtotal: this Kaggle image could not
+# patch the read-only competition sandbox setup, so source-layout repos may
+# resolve against released wheels. They remain useful for trajectory collection
+# only when both trace and gold-test checkpoint say resolved.
 LOCAL_UNTRUSTED = ['httpx_3672', 'requests_7315', 'requests_7427']
 trusted = [d for d in done if d['id'] not in LOCAL_UNTRUSTED]
 print(f"Locally trustworthy subset ({len(trusted)} tasks, wheels/snapshot confounds "
-      f"excluded): resolved {sum(d['resolved'] for d in trusted)}/{len(trusted)}")
+      f"excluded): resolved with non-empty patches {sum(usable(d) for d in trusted)}/{len(trusted)}")

@@ -1,5 +1,5 @@
 # Run on Kaggle right after the cell that copies the Dataset into /kaggle/working/submission.
-# Confirms the working copy is the current iteration and prints harness versions.
+# Confirms the working copy is the expected adapter bundle and prints harness versions.
 # If an assert fails, the mounted Dataset version is stale or incomplete.
 #
 # The agent configs use the harness's non-standard `!include` tag. Plain
@@ -57,7 +57,21 @@ assert "Never submit an empty patch" in system_flat, "system.md lacks the empty-
 assert "Never rewrite or regenerate a tracked file" in system_flat, "system.md lacks the no-rewrite rule"
 assert "20 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
-assert "by call 4" in system_flat, "system.md lacks the first-edit-by-call-4 milestone"
+# v28: the pace block is now the measured one - 15.6 s per call, ~16 calls in
+# the clock, first edit inside call 3 and submit by call 12. It also drops the
+# repo_navigation skill: the 2026-10-30 run called run_skill_script 0 times in
+# 10 tasks (tool mix was run_command/read_file/edit_file/write_file only).
+assert "call 3: decide" in system_flat, "system.md lacks the edit-inside-call-3 milestone"
+assert "by call 12" in system_flat, "system.md lacks the submit-by-call-12 milestone"
+assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
+# v29: the pace block prices the clock the way the 2026-11-01 traces do - a
+# normal call is 2-5 s and one long thought block is what ends a task. The pin
+# moved from the 15.6 s average to the 136 s burst that motivated the thinking
+# budget cut pinned below.
+assert "2-5 seconds" in system_flat, "system.md pace lacks the ordinary per-call cost"
+assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
+assert "no heredocs" in system_flat, "system.md lacks the no-heredoc rule"
+assert "run_skill_script" not in system_flat, "system.md still tells the agent to call the unused skill"
 # Iteration 8: the failures were decisions at the edit step, so the assertions now
 # pin the rules that fix them (test-file edits, import deletion, wrong target,
 # docs_src examples) and the read cap that keeps calls cheap.
@@ -80,6 +94,12 @@ assert "{problem_description}" in analyzer_flat
 sampling = load_yaml("configs/sampling.yaml")
 assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
 assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
+# v29: 4096 let one call spend 136 s of a 270 s clock (2026-11-01 traces).
+# 1536 keeps every thought block the two resolved tasks used (max 1276).
+assert sampling["thinking_config"]["thinking_budget"] == 1536, (
+    f"thinking budget is not the pinned 1536: {sampling['thinking_config']} - a "
+    "stale dataset version still reasons 4096 tokens and burns half the clock"
+)
 
 ev = load_yaml("eval_config.yaml")["evaluation"]
 # (cap + 60 s setup/verify) * 120 tasks must stay well under the 12 h limit.
@@ -113,7 +133,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: iteration-10 prompts and configs are in place, all !include tags resolved")
+print("OK: adapter prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

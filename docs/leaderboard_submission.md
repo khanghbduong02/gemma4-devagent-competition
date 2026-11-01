@@ -1,7 +1,65 @@
-# Submitting iteration 10 to the real leaderboard once
+# Submitting the trained adapter to the real leaderboard
+
+**Latest training run: completed 2026-10-27.** The returned training notebook
+records trainer revision `v27-local-only`, 181 examples, 23 training steps, and
+Cell Q's `REAL` verdict. The resulting adapter SHA-256 is
+`df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`.
+Training is complete; do not rerun Cell F.
+
+The current serving notebook is prepared for that adapter. Submission Dataset
+version 27 is published and ready (version 26 was the skill experiment); its
+downloaded adapter bytes match the hash above. The returned 2026-10-27 serving notebook used dataset source ID `21325104`, and
+Cell R verified the expected adapter SHA-256 above. Its `trained-v27` sample
+reported **2/10 resolved**, but only **1/10** had a non-empty patch; that patch
+was for `requests_6644`, already represented in SFT. The other resolved task,
+`fastapi_14851`, returned an empty patch. The other patches either failed tests
+(including environment/snapshot failures) or timed out. **No new training rows
+were added and no competition submission was made.**
+
+**Latest score (2026-10-28):** Kaggle ref `57730842` completed at public **0.12**
+for the v27 candidate. Against the pre-registered rule in
+[training_plan.md](training_plan.md), this is **inconclusive** (0.11–0.15), not
+evidence to spend another training run on the same data or submit the identical
+bundle again.
+
+**The skill experiment was measured and failed (2026-10-30).** Submission
+Dataset version 26 shipped `repo_navigation` plus a prompt sentence invoking
+`run_skill_script`. The returned serving run (tag `trained-v27-holdout`) called
+it **0 times in 10 tasks**: every tool mix the diagnostics cell prints is
+`run_command` / `read_file` / `edit_file` / `write_file` / `submit_patch`, so the
+harness exposes no such tool and the skill was dead weight in the prompt. The run
+resolved **1/10** (`requests_6644`, already in SFT), 8/10 tasks hit the
+4.5-minute clock, and 6/10 submitted no edit at all. The measured cost is
+**15.6 s per model call** (170 calls over 2654 s), so only ~16 of the 20 allowed
+calls fit the clock, and `read_file` sprawl ate the budget: 12 read calls on
+`fastapi_14851`, three identical reads of `fastapi/routing.py` on
+`fastapi_14258`; the first edit landed at call 11 and 15 there, at call 20 on
+`requests_6629`, and never on two tasks.
+
+**v28 bundle was measured and did not move the score (2026-11-01).** The skill
+directory is gone and the instruction was rewritten around the clock, with
+**edit inside call 3** and `submit_patch` by call 12. On the ten pinned
+hold-out tasks it scored **2/10 resolved, 6/10 non-empty patches, 4/10 no edit**
+(all four stopped by the clock). Seven of those tasks had been run by the
+scored 0.13 bundle before, and on that paired subset v28 is **identical** to it
+- same resolved count, same non-empty count, and `rich_4077` returns the same
+422-byte patch. Pacing instructions have now failed to move a task twice, so
+the prompt is not the lever. Tables in
+[iteration_log.md](iteration_log.md#2026-11-01---v28-measured-on-the-pinned-hold-out-the-clock-is-thinking-not-calls).
+
+**v29 bundle (next, not yet published or scored): cap the thought block.** The
+same traces priced the clock properly: generation runs at 25-36 tokens/s, a
+normal call costs 1.5-5 s, and **41% of all task time sat inside 11 single
+thought blocks** of up to 136 s. On the four no-edit tasks two such blocks were
+55-85% of the 4.5-minute clock. `thinking_budget` therefore drops **4096 ->
+1536** (thoughts stay on), which is above every block the two resolved tasks
+used (max 1276) and caps one block at ~48 s. Adapter, prompts' rules, and both
+budgets are otherwise untouched. Judge it on the diagnostics cell's wall-clock
+and block columns first: the mechanical target is fewer tasks ending at 273-276
+s with nothing edited.
 
 **Status 2026-10-13: the adapter swap is spent and scored - ref 57125085,
-`COMPLETE`, public **0.13**, up from iteration 10's 0.10. This is the current
+`COMPLETE`, public **0.13**, up from iteration 10's 0.10. This is the previous
 hidden baseline. The pre-registered decision rule in
 [training_plan.md](training_plan.md) put `>= ~0.13` as "the trained adapter
 moved the hidden score", so that branch fired; the next change is data scale,
@@ -11,12 +69,10 @@ not a prompt edit. Details in "The adapter swap scored 0.13" below.**
 the >0.05 branch of the calibration below fired - the hidden pipeline is
 materially easier than the local sandbox.**
 
-Goal: spend the one-per-day submission on the iteration-10 bundle, then compare
-the hidden score with the local run. The local result is now known; the
-comparison tells us how much the hidden pipeline over- or under-scores the
-same bundle before another training iteration is worth a GPU day.
+The historical run details below document previous submissions. The current
+candidate and actions to take are at the top of this file.
 
-## What the two numbers are
+## What the two numbers are (historical)
 
 - **Local (our notebook)**: 10 public tasks from `tasks.jsonl`, run one after
   another with the subprocess sandbox on the Kaggle session itself. Small and
@@ -32,7 +88,46 @@ same bundle before another training iteration is worth a GPU day.
 So the hidden rate is the only ground truth. The local number exists to make
 one submission at the right moment, not to be the score.
 
-## Preconditions checklist
+## Current run checklist (2026-10-27)
+
+- [x] Copied the completed adapter and config from the training return into
+      `submission/adapters/main_lora/`; the adapter SHA-256 matches the download.
+- [x] Collected candidate-v23 local evaluation and preserved the returned
+      notebook outputs, traces and per-task checkpoints.
+- [x] Minted 21 verified-prefix rows from the non-empty, passing requests_6644
+      patch; excluded the resolved-but-empty fastapi_14851 patch.
+- [x] Published the updated SFT dataset as v34 (181 train rows, frozen 24 hold-out)
+      and downloaded v34 for byte-for-byte comparison against all four local files.
+- [x] Published `bokhangnghunh/gemma4-devagent-submission` v25. Kaggle reports
+      `ready`; the uploaded adapter is 43,859,880 bytes and has SHA-256
+      `df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`.
+      Downloaded v25 and byte-verified the adapter/config; archived `old/` files
+      are excluded.
+- [x] Updated the serving notebook's Cell R to verify the exact adapter SHA-256,
+      adapter config, and recipe; it halts before serving on mismatch. Its saved
+      output predates this change and must not be treated as verification.
+- [x] Ran the serving/evaluation notebook with the mounted candidate; the returned
+      notebook records dataset source ID `21257148` and Cell R's expected adapter
+      fingerprint and recipe.
+- [x] Earlier adapter check: 1/10 overall, 1/7 locally trustworthy; its only
+      resolver (`rich_4077`) was hold-out. Latest candidate-v23 result: 2/10,
+      both locally trustworthy, with the requests_6644 trace added to training.
+- [x] Preserved the returned run outputs, traces and checkpoints in the serving
+      notebook. The results zip matches the local submission tree byte-for-byte.
+- [x] Candidate-v23 used a fresh tag, training-pile tasks only, and the repaired
+      sandbox source-layout patch; its returned outputs confirm the patch applied.
+- [x] No competition submission was made.
+- [x] Reviewed the 2026-10-27 `trained-v27` return: Cell R's SHA-256 matched;
+      only `requests_6644` had a usable non-empty passing patch, and it was
+      already in SFT. The empty-patch `fastapi_14851` result was not minted.
+- [x] Prepared an optional fixed 5 FastAPI / 5 Rich hold-out evaluation.
+      It is not a prerequisite for scoring v27; leave it unrun unless a later
+      local diagnostic is specifically needed.
+- [x] Verified the v27 serving run used submission source ID `21325104` and its
+      returned ZIP matched the bundle; its completed competition result is ref
+      `57730842`, public score 0.12 (2026-10-28).
+
+## Historical preconditions checklist
 
 - [x] `submission/` is the iteration-10 tree: `prompts/system.md` has the
       `## Pace: spend the clock like this` block with "20 tool calls" and "by
@@ -76,20 +171,6 @@ one submission at the right moment, not to be the score.
       spend it while the iteration is still changing~~ it is spent on this
       exact bundle).
 
-## Steps
-
-1. ~~Update the dataset~~ done (2026-10-10).
-2. Open `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` on Kaggle
-   (the version with the iter10 outputs baked in) - Cell R `ARM='adapter'` ran
-   there; the eval cell ended with `Resolved 1/10 (... iter10)`,
-   `Locally trustworthy subset (7 tasks, wheels/snapshot confounds excluded):
-   resolved 1/7`, and cell 16 wrote `Created /kaggle/working/submission.zip`.
-3. Save Version (a completed run), then on the competition page open
-   Submissions -> Submit Prediction and pick this notebook version. (The
-   public discussion thread describes this exact path; the UI wording may
-   differ slightly.)
-4. Submit once and wait. Scoring runs the hosts' pipeline, not the notebook;
-   the leaderboard will show the resolution rate over the visible subset.
 
 ## Calibration: write the interpretation down before the score arrives
 
