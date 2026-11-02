@@ -9,7 +9,7 @@ never send one.
 each cell source (`training/train_lora_sft.py`, `notebooks/cells/*.py`) with the
 notebook and cell id that must carry it:
 
-- `notebooks/gemma-4-developer-agent-lora-sft.ipynb` — the training session (D/F/P/Q)
+- `notebooks/gemma-4-developer-agent-lora-sft.ipynb` — the training session (F/P/Q; DDP Cell D was retired to avoid repeat model-loading quota)
 - `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` — the serving session (A/C/D/E/R), the file `docs/leaderboard_submission.md` tells the user to open
 
 After ANY change to a cell source: `python notebooks/sync_cells.py --write`,
@@ -55,7 +55,7 @@ every non-ASCII output byte, and only a byte-compare against the raw return
 caught it.
 
 ## The trainer ships via the dataset, not the notebook
-Cell D copies `train_lora_sft.py` from the attached SFT dataset
+Cell F loads `train_lora_sft.py` from the attached SFT dataset
 (`/kaggle/input/.../gemma4-devagent-sft-data/training/`), so a notebook-only
 update never reaches training. After committing a trainer fix: refresh the
 (gitignored) payload copy at `training/data/training/train_lora_sft.py`,

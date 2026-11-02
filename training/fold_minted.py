@@ -1,17 +1,17 @@
 """Fold minted trajectory-prefix rows into the SFT training set.
 
-Explicit export step (approved 2026-10-20): the mint gate proved the loop on
-real data (iter13: 21 rows from fastapi_14851; iter14: 34 rows from
-fastapi_14873/fastapi_14786), and the 55 prefix rows now join the 105-row
-export_sft.py base (template iter12-sft-v3) as the next training set.
+Explicit fold step: the current base is the 160-row iter14-sft-v4+prefix55
+set; this update appends the verified candidate-v23 requests_6644 trace.
+Later collections may append other verified, resolved training-pile traces
+through the same guards.
 
-Reads training/data/sft_train.jsonl plus .freebuff/sandbox/mint_iter*.jsonl,
+Reads training/data/sft_train.jsonl plus the configured minted trace files,
 validates every minted row, and writes back training/data/sft_train.jsonl
 (base lines byte-identical first, minted appended). sft_holdout.jsonl is never
 touched; manifest.json is rewritten to describe the mix.
 
-Refuses (nonzero exit, writes nothing) if the base is not exactly the 105-row
-iter12-sft-v3 set, any minted row fails schema/verified/split checks, any id
+Refuses (nonzero exit, writes nothing) if the base count/template differs from
+its configured guard, any minted row fails schema/verified/split checks, any id
 collides, any minted base task is a hold-out id, or the minted system turn
 differs from the base set's.
 
@@ -30,13 +30,12 @@ BASE_TRAIN = DATA / "sft_train.jsonl"
 HOLDOUT = DATA / "sft_holdout.jsonl"
 MANIFEST = DATA / "manifest.json"
 MINTED_FILES = [
-    ROOT / ".freebuff" / "sandbox" / "mint_iter13.jsonl",
-    ROOT / ".freebuff" / "sandbox" / "mint_iter14.jsonl",
+    ROOT / ".freebuff" / "sandbox" / "mint_candidate-v23.jsonl",
 ]
 
-EXPECTED_BASE_ROWS = 105
-EXPECTED_BASE_TEMPLATE = "iter12-sft-v3"
-NEW_TEMPLATE = "iter14-sft-v4+prefix55"
+EXPECTED_BASE_ROWS = 160
+EXPECTED_BASE_TEMPLATE = "iter14-sft-v4+prefix55"
+NEW_TEMPLATE = "iter15-sft-v5+prefix21"
 EXPECTED_KEYS = {"id", "repo", "base_commit", "split", "messages", "meta"}
 
 
@@ -60,11 +59,25 @@ def main(base_train: Path = BASE_TRAIN, holdout: Path = HOLDOUT,
     base_text = base_train.read_text(encoding="utf-8")
     base_lines = [l for l in base_text.splitlines() if l.strip()]
     base = [json.loads(l) for l in base_lines]
-    if len(base) != EXPECTED_BASE_ROWS:
-        return fail(f"base has {len(base)} rows, expected {EXPECTED_BASE_ROWS}")
-    base_templates = {r["meta"].get("template") for r in base}
-    if base_templates != {EXPECTED_BASE_TEMPLATE}:
-        return fail(f"base templates {sorted(base_templates)} != [{EXPECTED_BASE_TEMPLATE}]")
+    current_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    already_folded = current_manifest.get("template_version") == NEW_TEMPLATE
+    expected_rows = EXPECTED_BASE_ROWS + (21 if already_folded else 0)
+    if len(base) != expected_rows:
+        return fail(f"base has {len(base)} rows, expected {expected_rows}")
+    if not already_folded and current_manifest.get("template_version") != EXPECTED_BASE_TEMPLATE:
+        return fail(
+            f"manifest template {current_manifest.get('template_version')!r} "
+            f"!= {EXPECTED_BASE_TEMPLATE!r}"
+        )
+    template_counts = {}
+    for row in base:
+        template = row["meta"].get("template")
+        template_counts[template] = template_counts.get(template, 0) + 1
+    expected_counts = ({"iter12-sft-v3": 105, "trajectory-prefix-v1": 76}
+                       if already_folded else
+                       {"iter12-sft-v3": 105, "trajectory-prefix-v1": 55})
+    if template_counts != expected_counts:
+        return fail(f"base template counts {template_counts} != {expected_counts}")
     base_ids = {r["id"] for r in base}
     base_system = base[0]["messages"][0]["content"]
 
@@ -87,6 +100,12 @@ def main(base_train: Path = BASE_TRAIN, holdout: Path = HOLDOUT,
             minted.append(row)
     if not minted:
         return fail("no minted rows found")
+    if already_folded:
+        new_minted_ids = {r.get("id") for r in minted}
+        if new_minted_ids.issubset(base_ids):
+            print(f"already folded {len(minted)} rows; no changes")
+            return 0
+        return fail("base is already folded but minted rows are not an exact replay")
 
     seen: set[str] = set()
     for row in minted:
@@ -122,29 +141,28 @@ def main(base_train: Path = BASE_TRAIN, holdout: Path = HOLDOUT,
     new_train_text += "\n".join(minted_raw) + "\n"
     base_train.write_text(new_train_text, encoding="utf-8")
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = current_manifest
     manifest["generated_by"] = "training/fold_minted.py"
     manifest["template_version"] = NEW_TEMPLATE
     manifest["inputs"] = {
-        "base_sft_train": "training/data/sft_train.jsonl pre-fold (105 rows, iter12-sft-v3)",
+        "base_sft_train": f"training/data/sft_train.jsonl pre-fold ({EXPECTED_BASE_ROWS} rows, {EXPECTED_BASE_TEMPLATE})",
         "base_sft_train_sha256": base_bytes_sha,
         "minted": [str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p) for p in minted_files],
-        "minted_sha256": [sha256_file(p) for p in MINTED_FILES],
+        "minted_sha256": [sha256_file(p) for p in minted_files],
         "holdout_sha256": sha256_file(holdout),
     }
     manifest["counts"] = {"train": len(base) + len(minted), "holdout": len(hold),
                           "base_train": len(base), "minted": len(minted)}
     manifest["prefix_notes"] = (
-        "55 trajectory-prefix-v1 rows (verified:true, split=train) minted by "
+        "76 trajectory-prefix-v1 rows (verified:true, split=train) minted by "
         "training/mint_trajectory.py from resolved training-pile traces: 21 from "
-        "fastapi_14851 (iter13), 34 from fastapi_14873 + fastapi_14786 (iter14). "
-        "Row ids are namespaced '<task>::stepNN' (3->43 growing prefixes); the "
-        "assistant turn is the agent's real step (content + one tool call), not a "
-        "gold replay. Base 105 lines are byte-identical to the iter12-sft-v3 "
-        "export; per-row meta.template keeps the two sources distinguishable. "
-        "The resume-gate data_id majority template stays iter12-sft-v3 (105/160) "
-        "while bytes and count change, so checkpoints from earlier data are "
-        "refused and quarantined instead of resumed."
+        "fastapi_14851 (iter13), 34 from fastapi_14873 + fastapi_14786 (iter14), "
+        "and 21 from requests_6644 (candidate-v23). Row ids are namespaced "
+        "'<task>::stepNN' (3->43 growing prefixes); the assistant turn is the "
+        "agent's real step (content + one tool call), not a gold replay. The 160 "
+        "row pre-fold base is retained byte-for-byte; per-row meta.template "
+        "keeps the sources distinguishable. Data fingerprinting refuses "
+        "checkpoints from earlier data rather than resuming them."
     )
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 

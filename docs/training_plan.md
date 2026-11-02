@@ -272,45 +272,38 @@ line in this plan - not a rewrite of the agent. Stage 1 reuses
 add a rollout collector that writes the same example format from your own
 trajectories.
 
-### Stage 1 recipe (written, not yet run)
+### Stage 1 recipe (trained once; next full-data run is pending)
 
-`training/train_lora_sft.py` is the stage-1 script. It trains a rank-16 LoRA on
-the assistant turn of `sft_train.jsonl` (loss masked to the tool calls, prompt
-as context) and writes `final_adapter/adapter_model.safetensors` +
-`adapter_config.json`, which is exactly what `submission/adapters/main_lora/`
-wants.
+`training/train_lora_sft.py` is the stage-1 script, mirrored by Cell F in the
+training notebook. It trains rank-8 q/v LoRA on the assistant turns in
+`sft_train.jsonl` (prompt is context) and writes the adapter files consumed by
+`submission/adapters/main_lora/`. The active recipe is rank 8 on `q_proj` +
+`v_proj`; the 181-example set is the next full-data run.
 
-- **Train base.** `unsloth/gemma-4-31B-it-unsloth-bnb-4bit` (default, about
-  17-18 GB, QLoRA-ready) or `google/gemma-4-31B-it` (62 GB, BF16). Either has
-  the same layer names and dimensions as the served W4A16 checkpoint, which is
-  what makes the adapter loadable at inference. A smaller Gemma (E2B/E4B/12B)
-  can be trained on 16 GB VRAM but its adapter shapes do not match the 31B base,
-  so it is a learning exercise, not a shippable artifact.
+- **Train base.** Use only the attached 4-bit Kaggle dataset
+  `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit`. It has the 31B layer shapes and
+  the SFT chat template. The model files are too large to download into Kaggle's
+  notebook output area, and L4 training sessions are offline; no remote model
+  fallback is attempted.
 - **Hardware.** 31B QLoRA needs about 22 GB VRAM: one Kaggle L4 (24 GB, this
-  competition's accelerator) fits; an RTX 5070 Ti (16 GB) does not. The local
-  card is enough only for E2B/E4B/12B experimentation.
-- **Target modules (verified against the served checkpoint).** The seven
-  projections the recipe names - `q_proj`, `k_proj`, `v_proj`, `o_proj`,
-  `gate_proj`, `up_proj`, `down_proj` - all exist in the shipped W4A16
-  checkpoint, under `model.language_model.layers.N.{self_attn,mlp}.<name>`.
-  One asymmetry is worth knowing: the text tower has 60 layers, of which 50 are
-  `sliding_attention` and 10 are `full_attention`, and only the 50 sliding
-  layers carry a `v_proj` - the ten full-attention layers (5, 11, 17, ..., 59)
-  have their own `q_proj`/`k_proj`/`o_proj` but no `v_proj` (the value
-  projection is shared). PEFT skips modules it cannot find, so listing
-  `v_proj` is harmless but leaves those ten layers adapted on `q/k/o` only.
-  The stored tensors are compressed-tensors packed (`weight_shape` +
-  `weight_packed` + `weight_scale`), which is why this checkpoint cannot be the
-  QLoRA base.
-- **Checkpoint and resume.** `--save-steps` writes `checkpoint-*` under
-  `--out-dir` (use `/kaggle/working/...`, which persists as notebook output);
-  `--resume` continues from the newest one in a later session. Session and
-  quota limits on Kaggle are about 9-12 h per session and 30 h per week, so this
-  matters if the run is ever made longer than the 102-example set.
-- **Unverified.** No torch on the dev machine, so the script is syntax-checked
-  and its masking logic is unit-checked against a stub tokenizer only. The one
-  genuinely open question is the harness's `gemma4` spelling of an assistant
-  tool call; `--tools-json` takes the real schema once a trace log shows it.
+  competition's accelerator) fits; an RTX 5070 Ti (16 GB) does not. Cell F
+  rejects non-bf16 hardware before loading the model.
+- **Training path and quota.** Cell F uses one transformers + peft +
+  bitsandbytes load, then probes the actual forward/backward path before
+  constructing Trainer. Do not GPU-smoke-test or run Cell F twice: each run
+  reloads the 31B base, and the CPU regression checks cover the cheap setup
+  validation. The retired four-process DDP alternative loaded multiple model
+  copies and measured about 3h20 for roughly 9 minutes of training, so it was
+  removed rather than offered as a switch.
+- **Checkpoint and resume.** Checkpoints are stored under
+  `/kaggle/working/lora_out/torch`; the trainer resumes only when both recipe
+  and data fingerprint match. For the current 181-example set, one session
+  should suffice.
+- **Verification.** CPU checks validate masking, sequence construction,
+  memory-rung selection and adapter wiring; they cannot prove GPU training or
+  that the trained adapter improves scores. No torch/GPU is available on the
+  development machine, so the next full-data GPU run remains unverified until
+  its Kaggle log and hold-out A/B are recorded.
 
 ## LoRA now: the ordered runbook (stage 1)
 
@@ -348,29 +341,24 @@ so `cd` into the folder and pass `-p .`. `-r tar` keeps the
 `.jsonl`/`.json` as plain files (the default `zip` mode hides them inside an
 archive), and the dataset stays private.
 
-**2. Hugging Face token.** `unsloth/gemma-4-31B-it-unsloth-bnb-4bit` is gated.
-Accept the licence on huggingface.co with the same account, create a read token,
-and save it as the Kaggle notebook secret `HF_TOKEN` (Add-ons -> Secrets), then
-toggle it on for this notebook. Without it the download returns 401.
-
-**3. Attach both datasets** to the training notebook (Add Input -> Datasets ->
+**2. Attach both datasets** to the training notebook (Add Input -> Datasets ->
 yours): `gemma4-devagent-sft-data` for the examples and
 `gemma4-devagent-submission` for the bundle Cell F installs into. Cell F
 searches all of `/kaggle/input` for `sft_train.jsonl`, so the mount path does
 not matter.
 
-**4. Run it in the dedicated training notebook.** Import
-`notebooks/gemma4-developer-agent-lora-sft.ipynb` to Kaggle (File -> Import Notebook) and run it
+**3. Run it in the dedicated training notebook.** Import
+`notebooks/gemma-4-developer-agent-lora-sft.ipynb` to Kaggle (File -> Import Notebook) and run it
 there. That notebook is a markdown header, a prelude, and Cell F
 (`notebooks/cells/train_lora_sft.py`, described under "Cell F - Train the LoRA
 adapter" in `notebooks/CELLS_TO_PASTE.md`). Accelerator: `nvidiaL4`.
 
-Keeping training out of the scored notebook is the point. `pip install unsloth`
-can move torch/transformers off the versions the competition wheelhouse pinned,
-so the two must not share a *session*; and a training cell sitting in the eval
-notebook would also fire on every Save Version. Cell F at the bottom of the
-existing notebook still works if you would rather keep one file, but it must
-still be run in its own session.
+Keeping training out of the scored notebook is the point: installing the
+training stack can move torch/transformers off the versions the competition
+wheelhouse pinned, so the two must not share a *session*; and a training cell
+sitting in the eval notebook would also fire on every Save Version. Cell F at the
+bottom of the existing notebook still works if you would rather keep one file,
+but it must still be run in its own session.
 
 The prelude covers the one thing the scored notebook gets for free: a fresh
 session has no `/kaggle/working/submission`, and Cell F's install stage copies
@@ -379,32 +367,29 @@ tree from the mounted `gemma4-devagent-submission` Dataset, then checks the
 commented `# adapter: main_lora` line is actually there for Cell F to enable -
 failing in seconds beats failing after a multi-hour run.
 
-**5. Smoke-test the plumbing first.** Set `LIMIT = 8`, run, and confirm the
-`[4/6]` line reports 8 sequences built and the closing no-op check prints
-`NONZERO` for at least one `lora_B` tensor. Then delete
-`/kaggle/working/lora_out` and set `LIMIT = 0` for the real run - a fresh output
-directory avoids resuming a step schedule that was computed for 8 examples.
+**4. Do not run a GPU smoke subset.** Even a one-example smoke run loads the
+entire 31B model and performs the preflight before training, so running Cell F
+again for the real set would spend quota on a second model load. The 181-row
+set should run once; rely on the CPU-only regression checks for setup validation,
+then read Cell F's preflight and checkpoint output. Cell F has no subset limit.
 
-**6. Read the `[4/6]` line, not just the loss.** Measured over the exported set:
-the renderings run p50 ~6.1k / p90 ~8.6k / max ~16.6k tokens (chars/4 across
-system + user + assistant; prompt-only p50 ~5.4k, max ~10.3k). `MAX_SEQ_LEN =
-8192` costs 1-2 examples to `skipped` (the prompt alone no longer fits) and
-partially truncates the tail of a further **12-23 of 102**, depending on the real
-chars/token ratio (20 at ~3.6). The tail is the assistant turn - exactly the part
-the loss is computed on - so a truncated example still trains on a partial patch. The first run is still worth doing at 8192 (it teaches
-format and tool usage), but if `skipped` is large, raise `MAX_SEQ_LEN` to 12288
-or pre-trim the reconstructed user prompt rather than the assistant turn.
+**5. Read the sequence-count line, not just the loss.** `MAX_SEQ_LEN =
+8192` preserves the assistant-turn loss target by left-truncating the prompt;
+read Cell F's sequence counts to see how often that cut occurs. Do not raise the
+limit speculatively: longer sequences increase memory and may lower the fitting
+rung selected by the preflight.
 
-**7. Resume across sessions - a correction to the Cell F notes.**
+**6. Resume across sessions - a correction to the Cell F notes.**
 `/kaggle/working` persists for the life of the session; a *new* session starts
 with an empty one. To continue from a checkpoint: Save Version before the
 session dies (that turns the working directory into the version's output), then
 in the next session add that version's output as an input and copy
-`/kaggle/input/<slug>/lora_out` to `/kaggle/working/lora_out` before running
-Cell F, because `OUT_DIR` is hard-coded to `/kaggle/working/lora_out`. For 102
-examples one session should be enough.
+`/kaggle/input/<slug>/lora_out/torch` to `/kaggle/working/lora_out/torch` before
+running Cell F, because the single backend stores checkpoints in that subdirectory.
+The trainer checks both the recipe and dataset fingerprint before resuming. For
+181 examples one session should be enough.
 
-**8. Install and ship.** `install_adapter` writes
+**7. Install and ship.** `install_adapter` writes
 `submission_with_adapter/adapters/main_lora/{adapter_config.json,
 adapter_model.safetensors}` and uncomments `adapter: main_lora` in that copy's
 `agent.yaml`. Nothing else changes at serving time: the notebook's vLLM cell
@@ -421,7 +406,7 @@ archive is capped at 3 GiB, and a rank-16 adapter is tens of MiB.
 **Still open after this runbook:** no local GPU, so the run is unverified end to
 end; the harness's `gemma4` spelling of an assistant tool call is still unknown
 (the assistant turn uses `apply_chat_template`'s default); and a patched vLLM
-0.19.1 in the competition image may silently ignore adapters, which is why step 8
+0.19.1 in the competition image may silently ignore adapters, which is why step 7
 checks behaviour instead of trusting the load.
 
 ## First real run (2x T4): what broke, and the fix
@@ -429,11 +414,10 @@ checks behaviour instead of trusting the load.
 The first Kaggle run of Cell F died before training, on two independent problems.
 
 **1. Accelerator.** The session came up on `2x Tesla T4` (14.6 GiB, compute 7.5,
-no bf16) instead of `nvidiaL4`. Unsloth said so in its own banner -
-`Bfloat16 = FALSE`, then `Using float32 precision for gemma4 won't work! Using
-float32` - and sharded the 17.3 GiB of weights across two cards at float32. Cell
-F's `ensure_gpu()` now hard-exits with that reason, so the mistake costs seconds
-instead of a 20-minute download.
+no bf16) instead of `nvidiaL4`. The loader reported no bf16 support and tried
+float32, sharding 17.3 GiB of weights across two cards. Cell F's `ensure_gpu()`
+now hard-exits with that reason, so the mistake costs seconds instead of a
+20-minute download.
 
 **2. The processor, not the tokenizer.** `FastModel.from_pretrained` returns
 Gemma 4's **processor**, and `ProcessorMixin.apply_chat_template` pre-scans every
@@ -456,8 +440,8 @@ examples (`_tmp_verify_build.py`, since deleted): the parts form renders
 identically except for **one** extra space after the system turn - the template's
 sequence branch does `item['text'] | trim + ' '` - and that space sits inside the
 masked prompt. `build_sequence` builds 102/102 in both copies, and the label mask
-still covers exactly the prompt with the assistant turn as the only loss target.Two things the same run exposed that this fix does NOT address: `LIMIT = 8` was a
-smoke value, so the real run needs `LIMIT = 0`; and at `MAX_SEQ_LEN = 8192` the
+still covers exactly the prompt with the assistant turn as the only loss target.Two things the same run exposed that this fix does NOT address: the old `LIMIT = 8` was a
+smoke value, so the full run needs all examples; and at `MAX_SEQ_LEN = 8192` the
 prompt alone is about two thirds of the window, so a large share of the assistant
 turn - the only part carrying loss - was truncated. That part is now fixed:
 `build_sequence` left-truncates the prompt instead (BOS kept, the whole assistant
@@ -483,12 +467,12 @@ The competition's code requirements say, in as many words:
 > competition.
 > No Internet - All L4 sessions must have internet disabled.
 
-L4x4 is the only bf16 accelerator on offer, so **the session that trains has no
-network**, and two things in Cell F assumed one: `pip install unsloth` (PyPI) and
-`FastModel.from_pretrained('unsloth/gemma-4-31B-it-unsloth-bnb-4bit')` (the
-Hugging Face hub). The competition's own wheelhouse under `/kaggle/input` cannot
-help - it is the solver sandbox's runtime (Starlette, pydantic, httpx, pytest),
-with no torch, no unsloth and no bitsandbytes.
+The nvidiaL4 accelerator is the supported bf16 option, and **the session that
+trains has no network**, so the training dependencies must be attached in a
+wheelhouse. Cell F uses the already-mounted base model dataset and installs only
+`peft`, `bitsandbytes` and `accelerate` from that wheelhouse; no Unsloth or model
+hub download is attempted. The competition's separate wheelhouse under
+`/kaggle/input` is the solver sandbox runtime and does not contain these packages.
 
 Stage both in a throwaway session that is **not** attached to the competition
 (Internet ON, CPU is enough, no GPU quota spent):
@@ -496,7 +480,7 @@ Stage both in a throwaway session that is **not** attached to the competition
     !df -h /kaggle/working /kaggle/temp      # /kaggle/working holds ~18-19.5 GB
     !df -h /kaggle/temp /kaggle/working       # /kaggle/working holds ~19.5 GB
     !pip uninstall -y hf-xet                 # the reliable way to turn Xet off
-    !pip download -q unsloth -d /kaggle/working/wheelhouse
+    !pip download -q peft bitsandbytes accelerate -d /kaggle/working/wheelhouse
 
     import os
     os.environ['HF_HUB_DISABLE_XET'] = '1'       # some versions ignore the flag
@@ -1255,81 +1239,41 @@ as designed.
 
 ### What the SFT set is, where it came from, and what a weakness-free upgrade looks like
 
-`training/data/` holds the current training set (re-generated 2026-10-14, template
-`iter11-sft-v2`): 102 train + 24 hold-out examples, one per task, from
-`training/export_sft.py` over the competition's own `tasks.jsonl` (tasks with
-replayable gold patches only). The pipeline: the system turn is this iteration's
-prompts, the user turn is HARNESS_README 5.2's `build_agent_prompt` - since
-2026-10-14 with its instructions block, statement handling and layout framing
-taken from the swap run's own traces instead of reconstructed, see
-[iteration_log.md](iteration_log.md) - and the assistant turn is one message carrying 2-53 `edit_file`/`write_file` calls that
-apply the gold patch, replayed against the task snapshot so every target is known
-correct. Three tasks were skipped for oversized patches (>40k chars), 24 of the train
-set are env-blocked (kept on purpose - the gold patch is still valid supervision), and
-the split is repo-stratified.
+`training/data/` holds the current training set (template
+`iter15-sft-v5+prefix21`): 181 train examples (105 gold-patch rows and 76 verified
+trajectory-prefix rows) + 24 frozen hold-out examples. The gold-patch base was
+exported by `training/export_sft.py` from the competition's `tasks.jsonl` (only
+tasks with replayable gold patches); the extra rows come from resolved training-pile
+agent traces. The gold-patch examples use this iteration's system prompt, the
+captured HARNESS_README 5.2 `build_agent_prompt` user turn, and assistant tool
+calls replayed against task snapshots. The 76 added trajectory prefixes instead
+preserve each resolved agent's real decisions and tool observations; their
+`meta.template` distinguishes them from gold replay examples. The 24-task
+hold-out remains unchanged.
 
-What the A/B now says about it, and the honest reading:
+What the prior A/B says about the earlier set, and the honest reading:
 
-- **The current LoRA (rank 16-32, trained from this set once) does not move resolve
-  rate off the noise floor (1/10 / 1/7, both arms).** 102 text-only examples onto a
-  31B model is a tiny alignment pass, and the A/B shows its contribution is
-  indistinguishable at that sample size. The set is not broken - the model is
-  legitimate to conclude that a 100-example SFT pass on a 31B base nudges nothing
-  measurable against a 4-minute task budget.
-- **The biggest known gap in it is trajectory shape.** Every target is a perfect,
-  late-final answer: the model is trained to see the full repo problem once and then
-  emit the whole fix in one shot. The scored agent, meanwhile, gets graded on whether
-  it *spends its 20 calls* well - and its own traces show the failure loop is
-  read-greptype calls and early their exhaustion (6/10 and 4/10 hitting the cap,
-  mostly with a partial patch and zero resolution). The set has no examples of a
-  good 20-call trajectory, because none exist locally: scratch traces exist but
-  resolving 1/10 means 9 of 10 local trajectories are lessons in what not to do.
+- **The earlier LoRA trained from a 102-example set did not move resolve rate
+  off the noise floor (1/10 / 1/7, both arms).** That result does not measure the
+  current 181-row set; the later data expansion has not yet been trained and
+  scored.
+- **Trajectory shape is still the recent data addition.** The 76 prefix rows
+  teach decisions from resolved traces; they are not gold replays. The newest
+  trace, `requests_6644`, passed its checkpoint test, although the diagnostic
+  noted that it had no import smoke test and its edit differs from the gold patch.
 - **What would actually improve the dataset, ranked by payoff per unit of work:**
 
-  1. **Self-distillation on the one solved task, scaled.** Take `rich_4077` -
-     resolved by the shipped agent itself in the adapter-swap run, exit_code=0,
-     396 patch chars, 20 calls, first edit at call 9 - and turn its real trace into
-     a training example, exactly as it happened. This is the only trajectory in
-     hand where the actual agent succeeded with its actual prompt set, and it is
-     not in the SFT set at all. **The trace is now on disk** (2026-10-14):
-     `D:\Downloads\results\results\traces\trace_rich_4077.json`, ATIF-v1.7, 24
-     steps with the tool calls and their observations, plus nine more (all
-     failures) in the same folder. What is missing is the plumbing: the export
-     emits one assistant message with no tool results, and the trainer renders
-     `messages[:-1]` as the prompt, so a 20-step trajectory needs its `tool` role
-     turns to survive `apply_chat_template` (and to fit `max_seq_len` after
-     left-truncation). Repeat the run on other unresolved tasks with the
-     weaker-arm trick (sample multiple completions, keep the ones that resolve,
-     grade against the gold test) to mint more real trajectories cheaply, or with
-     STaR-style restarting on failures if the batch stays this small. Every
-     example added this way teaches pacing, not just the fix.
-  2. **Negative examples from cap-hitters.** The 8-9 tasks that burn their call budget
-     per arm without resolving are free supervision of a different kind - not for SFT
-     (which only learns from successes) but for the next iteration's prompt rules: each
-     cap-hitter's trace is a worked example of exactly which rule didn't fire
-     (third read-only call, first edit by call 4, never edit tests). Mining them for
-     rule violations is how iteration 10's pace block was written, and the traces
-     are now on disk: 179 calls across the ten tasks, 49 greps of which 19 re-search
-     a symbol the task had already grepped, 25 heredoc scratch writes, 5 tasks that
-     never called `submit_patch`, and the prompt's own "first edit by call 4"
-     milestone firing in 3 of 10 - the per-task table is in
-     [iteration_log.md](iteration_log.md). Treat it as a failure-shape description,
-     not a result: one success in ten cannot separate cause from correlation.
-  3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
-  3. **Patch-size filtering / chunking.** The three 103k-, 308k-, 63k-char gold
-     patches are excluded today; a curriculum that emits partial, plausible targets
-     (e.g. first-fix-required-only subsets via the test patch, or a decomposed set of
-     edit calls per hunk) would put the largest three tasks back into the set.
-  4. **Env-blocked unblocking.** 24 of 102 train examples are env-blocked (`
-     inline_snapshot`, 13 `httpbin`). The `[src-fix]` pattern already patched in the
-     notebook is a first pass at correcting the released-wheels grading for these; a
-     sandbox image that could grade env-blocked tasks would raise the number of
-     self-distillation cycles that can grade successfully, multiplying step 1.
+  1. **Collect additional clean trajectories across repositories.** candidate-v23
+     added one requests trace to the earlier fastapi-only prefix set. Continue
+     broadening repository coverage and confirm patch quality beyond the checkpoint's
+     narrow supplied test before adding future traces. Each prefix trains the real
+     assistant step (content plus tool call) in its observed conversation history.
+  2. **Failure-shape analysis.** Review unresolved returned traces for repeated
+     search, late edits and unused verification, but treat these as hypotheses
+     about the prompt and tool flow rather than training targets.
 
-  All four items reuse the existing pipeline (`export_sft.py` is template-versioned,
-  and `freeze_holdout.py` guards the split). The second-highest-leverage change is
-  simply to re-run the export with a template-version bump after any of the above,
-  so the manifest always says which assumptions the current set carries.
+  The current fold/mint path validates the trajectory row schema and frozen
+  hold-out; preserve these checks when adding another source trace.
 
 Per-task `-> resolved=...` lines extracted from both notebooks' eval outputs, arms run
 with the same prompts, tasks, and observational coverage (mean tool calls 17.3 vs 17.2,
@@ -1420,9 +1364,9 @@ sample predicted, while every local read said the adapter did nothing.
   byte-identical to `training/data/`, and the v20 trainer with the
   left-truncation fix is attached and byte-verified against Kaggle's latest
   dataset version (see [iteration_log.md](iteration_log.md), 2026-10-11).
-- Cost is bounded and known: one L4x4 session (the DDP cell, Cell F single-GPU
-  as the fallback), one adapter in an existing slot (Gate 1 measured the KV
-  cost as deployable), one submission.
+- Cost is bounded and known: one nvidiaL4 session using Cell F's single-load
+  training path, one adapter in an existing slot (Gate 1 measured the KV cost
+  as deployable), one submission.
 
 **What the next submission should change.**
 

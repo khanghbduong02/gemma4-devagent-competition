@@ -113,6 +113,54 @@ def main() -> None:
     assert [t.instance_id for t in got] == ["t1", "t2", "t3"], [t.instance_id for t in got]
     got = pick(tasks, 2, ["h1"])
     assert [t.instance_id for t in got] == ["h1", "t1"], [t.instance_id for t in got]
+
+    # The next adapter A/B must use a frozen hold-out sample; it must never
+    # collect trajectories from the evaluation tasks.
+    candidate = EVAL_CELL.read_text(encoding="utf-8")
+    # A tag must be set so checkpoints cannot be reused silently. Do not pin a
+    # literal: every run is expected to move it (v28-pace -> v29-think -> ...).
+    m_tag = re.search(r"^RUN_TAG = '([^']+)'", candidate, re.M)
+    assert m_tag, "RUN_TAG assignment missing from eval cell"
+    m = re.search(r"HOLDOUT_SAMPLE = \[(.*?)\]", candidate, re.S)
+    assert m, "HOLDOUT_SAMPLE block missing from eval cell"
+    sample = re.findall(r"'([a-z0-9_]+)'", m.group(1))
+    assert len(sample) == 10 and len(set(sample)) == 10, sample
+    assert set(sample) <= frozen, f"evaluation tasks outside frozen holdout: {set(sample) - frozen}"
+    assert "SAMPLE_TASKS = [task_by_id[iid] for iid in HOLDOUT_SAMPLE]" in candidate
+    assert "TRAIN_ONLY = True" not in candidate
+
+    # Exercise the exact helper against both the source expression and the
+    # captured-stdout writer shape observed in the returned Kaggle session.
+    import ast
+    helper_src = candidate[
+        candidate.index("def patch_src_layout_shadowing("):
+        candidate.index("\n\npatch_src_layout_shadowing(")
+    ]
+    helper_ns = {}
+    exec(compile("import re\nfrom pathlib import Path\n" + helper_src,
+                 str(EVAL_CELL), "exec"), helper_ns)
+    writer_sources = [
+        'def execute_fast_path():\n'
+        '    target.write_text("\\n".join(paths_to_add) + "\\n")\n',
+        'def execute_fast_path():\n'
+        '    dst.write_text(cat_res.stdout, encoding="utf-8")\n',
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for index, writer_source in enumerate(writer_sources):
+            writer = Path(tmp) / f"setup_{index}.py"
+            writer.write_text(writer_source, encoding="utf-8")
+            report = helper_ns["patch_src_layout_shadowing"](
+                search_roots=[writer.parent], verbose=False
+            )
+            patched = writer.read_text(encoding="utf-8")
+            assert report[0].startswith("PATCHED"), report
+            ast.parse(patched)
+            assert "_swegemma_src_fix" in patched and "sys.path.insert" in patched
+            assert r"insert({_i}, {_p!r})\n" in patched
+            assert helper_ns["patch_src_layout_shadowing"](
+                search_roots=[writer.parent], verbose=False
+            )[0].startswith("already patched")
+            writer.unlink()
     print("test_mint_trajectory: OK")
 
 

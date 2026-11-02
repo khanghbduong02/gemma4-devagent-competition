@@ -58,10 +58,6 @@ class FakeCuda:
         return 2
 
 
-class FakeReduceOp:
-    MIN = "min"
-
-
 def load_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -70,7 +66,7 @@ def load_module(name: str, path: Path):
     return module
 
 
-def fake_torch(events, any_rank_failed=False):
+def fake_torch(events):
     torch = types.ModuleType("torch")
     torch.__path__ = []
     torch.int32 = "int32"
@@ -78,21 +74,7 @@ def fake_torch(events, any_rank_failed=False):
     torch.device = lambda *args: ("device", *args)
     torch.tensor = lambda values, **kwargs: FakeTensor(list(values))
     torch.cuda = FakeCuda(events)
-
-    dist = types.ModuleType("torch.distributed")
-    dist.ReduceOp = FakeReduceOp
-    dist.is_available = lambda: True
-    dist.is_initialized = lambda: True
-    dist.get_world_size = lambda: 4
-
-    def all_reduce(tensor, op=None):
-        events.append(("all_reduce", op))
-        if any_rank_failed:
-            tensor.values[0] = 0
-
-    dist.all_reduce = all_reduce
-    torch.distributed = dist
-    return torch, dist
+    return torch
 
 
 def row(prompt_len=12000, answer="answer-" * 100):
@@ -319,7 +301,7 @@ def main() -> None:
                            and any(value != -100 for value in rows[0]["labels"])))
 
     # The preflight batch is a one-row batch at the tested sequence width.
-    fake, _ = fake_torch([])
+    fake = fake_torch([])
     with patch.dict(sys.modules, {"torch": fake}):
         for label, module, args in (
             ("script", script, (None,)),
@@ -345,25 +327,27 @@ def main() -> None:
                        f"preflight_batch(rows, tokenizer.pad_token_id, {knob})" in other_text
                        and f"per_device_train_batch_size={knob}" in other_text))
 
-    # DDP initialization binds the local CUDA device before opening NCCL.
-    events = []
-    fake, dist = fake_torch(events)
-    dist.is_initialized = lambda: False
-    dist.init_process_group = lambda **kwargs: events.append(("init", kwargs["backend"]))
-    with patch.dict(sys.modules, {"torch": fake, "torch.distributed": dist}), \
-         patch.dict("os.environ", {"WORLD_SIZE": "4", "LOCAL_RANK": "2"}):
-        script.init_distributed()
-        checks.append(("NCCL init follows local CUDA binding",
-                       events[:2] == [("set_device", 2), ("init", "nccl")]))
-
-    # If any peer failed, a locally successful rank must reject the rung too.
-    events = []
-    fake, dist = fake_torch(events, any_rank_failed=True)
-    with patch.dict(sys.modules, {"torch": fake, "torch.distributed": dist}):
-        checks.append(("DDP peer failure rejects local success",
-                       script.agree_on_success(None) == "another DDP rank failed this stage"))
-        checks.append(("local DDP failure remains visible",
-                       script.agree_on_success("CUDA OOM") == "CUDA OOM"))
+    # The only safe way to test setup cheaply is the CPU/no-GPU test suite;
+    # a GPU smoke run would load the 31B model again before the full run.
+    for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
+                        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
+        source = path.read_text(encoding="utf-8")
+        other = ast.parse(source)
+        definitions = {node.name for node in other.body
+                       if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+        names = {node.id for node in ast.walk(other) if isinstance(node, ast.Name)}
+        loads = [node for node in ast.walk(other) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "load_torch_model"]
+        examples = [node for node in ast.walk(other) if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name) and node.func.id == "load_examples"]
+        checks.append((f"{label}: one model load with no fallback or distributed launcher",
+                       "load_torch_model" in definitions and len(loads) == 1
+                       and not ({"load_unsloth_model", "load_model", "init_distributed",
+                                 "agree_on_success", "share_bytes", "release_gpus"}
+                                & definitions)))
+        checks.append((f"{label}: no GPU smoke subset or backend switch",
+                       not ({"BACKEND", "BACKEND_ORDER", "LIMIT", "SMOKE"} & names)
+                       and len(examples) == 1 and len(examples[0].args) == 1))
 
     # Guard the critical preflight behavior: backward and synchronization are
     # both required before a rung is reported as fitting -- and they must now
@@ -383,18 +367,6 @@ def main() -> None:
                     and isinstance(node.ctx, ast.Store)}
     checks.append(("the graph lives in a frame preflight can clear",
                    "_probe_rung" in pre_calls and "loss" not in pre_assigned))
-
-    main_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
-    main_calls = [node for node in ast.walk(main_fn) if isinstance(node, ast.Call)]
-    init_line = next(node.lineno for node in main_calls
-                     if isinstance(node.func, ast.Name) and node.func.id == "init_distributed")
-    load_line = next(node.lineno for node in main_calls
-                     if isinstance(node.func, ast.Name) and node.func.id == "load_torch_model")
-    main_agreements = [node for node in main_calls
-                       if isinstance(node.func, ast.Name) and node.func.id == "agree_on_success"]
-    checks.append(("distributed init precedes model loading", init_line < load_line))
-    checks.append(("load and row-building decisions are synchronized",
-                   len(main_agreements) >= 2))
 
     # The 2026-10-11 ladder proved the stock loss OOMs every rung (even 512):
     # ForCausalLMLoss float()s the whole [B, S, 262144] logits. Probe and
@@ -681,13 +653,12 @@ def main() -> None:
         checks.append((f"{label}: the loss announces which path it took",
                        any("loss path" in ast.dump(node) for node in reports)
                        and "_LOSS_PATHS_REPORTED" in path.read_text(encoding="utf-8")))
-    # Both copies must carry the guard: the cell is what the notebook runs, the
-    # script is what Cell D copies out of the dataset.
+    # Both copies must carry the same single-device memory guard.
     for label, module in (("script", script), ("cell", cell)):
         checks.append((f"{label}: the guard helpers exist",
                        all(callable(getattr(module, name, None)) for name in
-                           ("budget_bytes", "share_bytes", "predicted_need",
-                            "affordable", "pick_rung", "probe_and_measure"))))
+                           ("budget_bytes", "predicted_need", "affordable",
+                            "pick_rung", "probe_and_measure"))))
 
     # The probe must be proportional, and far below the 1 GiB blanket that
     # rejected good rungs.
@@ -748,7 +719,7 @@ def main() -> None:
         def parameters(self):
             return iter([types.SimpleNamespace(device=d) for d in self._devices])
 
-    fake, _ = fake_torch([])
+    fake = fake_torch([])
     fake.cuda.is_available = lambda: True
     with patch.dict(sys.modules, {"torch": fake}):
         checks.append(("staging device ignores the parked tower's cpu device",

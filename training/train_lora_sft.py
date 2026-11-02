@@ -10,18 +10,12 @@ quantized base at serving time, so the adapter may be trained against the
 normal (non-quantized) sibling of the same model, which has identical layer
 names and dimensions.
 
-Train base (must match the served architecture):
-
-    unsloth/gemma-4-31B-it-unsloth-bnb-4bit   ~17-18 GB, QLoRA-ready (default)
-    google/gemma-4-31B-it                     ~62 GB, BF16 (full/LoRA 16-bit)
-
-The Kaggle route: attach `mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` as an input
-and point --model at it (find_local_model below picks it up by itself). It is
-unsloth's repo at revision 8e256fc6 size for size, except that its
-chat_template.jinja is the 16,934 B template of the SERVED competition
-checkpoint - the one sft_train.jsonl was rendered with. Do not plan on
-downloading the base on Kaggle: the shards total 19.08 GB against a 19.5 GB
-/kaggle/working cap, so it cannot be persisted as a notebook output.
+Training uses one supported base: the attached 4-bit
+`mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit` Kaggle dataset. It matches the
+served model's layer shapes and the SFT data's chat template; on an offline L4
+session it must be attached, not downloaded into `/kaggle/working` (19.08 GB
+of model shards versus a 19.5 GB cap). The loader and data finders are fixed to
+this local base so a fallback cannot trigger an extra remote download.
 
 
 Hardware: 31B QLoRA needs about 22 GB of VRAM. A single Kaggle L4 (24 GB, the
@@ -46,14 +40,13 @@ died AFTER the ladder had spent its probes and a model load: checkpoint-13 in
 that session's `/kaggle/working` held the pre-diet rank-16, 7-projection adapter
 while the run trained rank 8 over q/v. Such a checkpoint is moved to
 `<out-dir>/stale_checkpoints/` (the bytes are usually the only copy) and the run
-starts fresh, out loud. For a run this small (about 102 examples, one epoch)
+starts fresh, out loud. For the current 181 examples at one epoch,
 checkpointing is usually unnecessary - the whole job should finish well inside a
 single session.
 
 Usage
 -----
-    python training/train_lora_sft.py --smoke          # 1 example, 1 step, lowest-memory
-    python training/train_lora_sft.py                  # the real run (GPU)
+    python training/train_lora_sft.py                  # train all examples (GPU)
     python training/train_lora_sft.py --resume         # continue after a restart
 
 Output: `<out-dir>/final_adapter/` containing `adapter_model.safetensors` and
@@ -61,38 +54,25 @@ Output: `<out-dir>/final_adapter/` containing `adapter_model.safetensors` and
 
 Sequence budget
 ---------------
-With `--max-seq-len 8192` the prompt alone runs p50 ~5.4k / max ~10.3k tokens,
-so simply slicing to 8192 used to cut the assistant turn (the only part the
-loss covers) on the longest examples and skip two entirely. `build_sequence`
-now left-truncates the prompt instead: BOS is kept, the tail - the assistant
-turn - always survives, and the run log counts how many examples needed the
-cut (`N prompt-left-truncated`). Raise `--max-seq-len` to 12288 when VRAM
-allows; the count tells you whether it mattered.
+With the default 8192-token sequence budget, `build_sequence` left-truncates
+the prompt when needed, keeping BOS and the full assistant turn (the loss
+target). The run log reports how many examples needed prompt truncation. The
+L4 preflight chooses the largest rung that fits; do not raise the limit
+speculatively, since longer sequences increase memory use.
 
-Two loaders, one script
------------------------
-`--backend auto` (the default) tries Unsloth and then checks it with a real
-training forward AND backward *before* Trainer is built - in training mode,
-with bf16 autocast and the `mm_token_type_ids` Unsloth's Trainer patch injects.
-The preflight tries rung lengths 8192 down to 512, rebuilding rows at each exact
-length, and DDP ranks agree before proceeding. If Unsloth fails, the model is
-released and the same 4-bit weights are reloaded with plain transformers + peft + bitsandbytes, so
-the run trains either way. Unsloth 2026.10.1 with transformers 5.16.1 fails that
-check with `ValueError: too many values to unpack (expected 4)` from
-`repeat_kv()` in transformers/integrations/sdpa_attention.py: the Gemma 4
-attention it generates into unsloth_compiled_cache builds a key with more than 4
-dims. `UNSLOTH_GEMMA4_FLASH_SLIDING=0` does not help - that flag only gates the
-faster kernel, never the wrapper - and the 31B has num_kv_shared_layers = 0, so
-its KV-sharing patches are no-ops. Checkpoints are written per backend
-(`<out-dir>/unsloth`, `<out-dir>/torch`) so a resume can never mix the two.
-`--backend torch` skips the Unsloth import entirely.
+One training backend
+--------------------
+The Gemma 4 QLoRA run uses plain transformers + peft + bitsandbytes, loading the
+attached 4-bit base once. The retired four-process DDP route loaded several
+copies and spent about 3h20 for roughly 9 minutes of training, so it is gone.
+Checkpoints live under `<out-dir>/torch`.
 
 This script mirrors `notebooks/cells/train_lora_sft.py` (Cell F of the Kaggle
 notebook); keep the two in step.
 
 NOT VERIFIED IN THIS REPO: this machine has no torch, so the script is
 syntax-checked only. The one genuinely uncertain piece is how the harness's
-`gemma4` tool-call parser spells an assistant tool call; `--tools-json` lets you
+`gemma4` tool-call parser spells an assistant tool call; `--tools-json` can
 supply the real tool schema once a trace log shows it.
 """
 from __future__ import annotations
@@ -106,12 +86,9 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# SFT_TRAIN_JSONL is what the notebook's DDP cell (Cell D) exports; the raw
-# REPO_ROOT default is only right when this file still lives in the repo tree.
-DEFAULT_DATA = Path(os.environ.get("SFT_TRAIN_JSONL")
-                    or (REPO_ROOT / "training" / "data" / "sft_train.jsonl"))
+DEFAULT_DATA = REPO_ROOT / "training" / "data" / "sft_train.jsonl"
 DEFAULT_OUT = REPO_ROOT / "training" / "out"
-DEFAULT_MODEL = "unsloth/gemma-4-31B-it-unsloth-bnb-4bit"
+MODEL_DATASET = "mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit"
 # sha256 of chat_template.jinja in the served competition checkpoint
 # (gemma-4-31b-it-qat-w4a16-ct) - and, byte for byte, in the Kaggle dataset this
 # cell is meant to load. The template fixes the tokenization and the loss mask,
@@ -171,7 +148,7 @@ LADDER = [512, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
 # a two-point line through rungs this session measured itself, so it carries the
 # batch size, the loss path and the dtype of what is really being run; 10%
 # covers the line's error (2%) plus what a probe cannot see -- the optimizer's
-# persistent state and DDP's buckets, ~0.16 GiB. Being wrong is asymmetric: a
+# persistent state and Trainer overhead, ~0.16 GiB. Being wrong is asymmetric: a
 # probe that fails holds its graph and shrinks the budget every later rung is
 # measured against.
 RUNG_SAFETY = 0.90
@@ -189,7 +166,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v22-target-modules"
+SCRIPT_REVISION = "v27-local-only"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -213,9 +190,8 @@ TARGET_MODULES = ["q_proj", "v_proj"]
 EXCLUDE_MODULES = r".*\b(vision_tower|multi_modal_projector)\b.*"
 
 
-def load_examples(path: Path, limit: int = 0) -> list[dict]:
-    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return rows[:limit] if limit else rows
+def load_examples(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def load_tools(path: Path | None) -> list[dict] | None:
@@ -229,13 +205,10 @@ def load_tools(path: Path | None) -> list[dict] | None:
 
 
 def find_local_model() -> Path | None:
-    """A staged copy of the training base under INPUT_DIR, if one is attached.
+    """Find the attached base; never silently download an 18 GB fallback.
 
-    An L4 session - the only bf16 accelerator in this competition - is only
-    offered with the competition attached, and those sessions have Internet
-    disabled, so the base cannot be pulled from Hugging Face in the session that
-    trains. Stage it once and attach it instead (Cell F in the notebook does the
-    same; keep the two in step).
+    L4 sessions have Internet disabled, so the supported base must be mounted
+    in INPUT_DIR (Cell F in the notebook follows the same rule).
     """
     override = os.environ.get("SFT_MODEL_DIR")
     if override and (Path(override) / "config.json").exists():
@@ -318,7 +291,7 @@ def _as_parts(value):
     `content is string` and `content is sequence`), so one text part renders the
     same prompt.
 
-    Measured against the real chat_template.jinja over all 102 examples: the
+    Measured against the real chat_template.jinja over all training examples: the
     parts form is identical except for ONE extra space after the system turn,
     because the template's sequence branch does `item['text'] | trim + ' '`.
     That space sits in the masked prompt, so it never touches the loss.
@@ -344,7 +317,7 @@ def _ids(result) -> list[int]:
     then yields the KEYs ('input_ids', 'attention_mask'), not token ids. With
     those 2-element "sequences" the prompt render and the full render compare
     equal over their entire shared prefix, build_sequence() raised "empty
-    assistant continuation" on every one of the 102 examples and the fourth
+    assistant continuation" on every example and the fourth
     Cell D attempt died with 'no trainable sequences with this tokenizer'
     (log 2026-10-10 23:19). The notebook cell has normalized via this helper
     since that same mode was first hit; the standalone script never got it
@@ -460,45 +433,16 @@ def make_collator(pad_token_id: int):
 
 
 # ---------------------------------------------------------------------------
-# model backends
+# model loading
 # ---------------------------------------------------------------------------
 
 
-def load_unsloth_model(model_id: str, max_seq_len: int, rank: int):
-    """Unsloth FastModel: fused kernels, and the loader that is broken here."""
-    from unsloth import FastModel
-
-    model, tokenizer = FastModel.from_pretrained(
-        model_name=model_id,
-        max_seq_length=max_seq_len,
-        load_in_4bit=True,
-        full_finetuning=False,
-    )
-    model = FastModel.get_peft_model(
-        model,
-        r=rank,
-        lora_alpha=rank * 2,
-        lora_dropout=0.0,
-        bias="none",
-        target_modules=TARGET_MODULES,
-        use_gradient_checkpointing="unsloth",
-        random_state=3407,
-    )
-    print(f"lora recipe (unsloth): r={rank} alpha={rank * 2} targets={sorted(TARGET_MODULES)}")
-    return model, tokenizer
-
-
-def load_tokenizer(model_path: Path | None, model_id: str):
-    """A plain tokenizer with the mount's chat template applied explicitly.
-
-    The model directory keeps its template in chat_template.jinja instead of
-    inside tokenizer_config.json, so this assigns it rather than trusting the
-    loader to find it, and compares the digest with the served checkpoint's.
-    """
+def load_tokenizer(model_path: Path):
+    """Load the attached tokenizer and apply its explicit chat template."""
     from transformers import AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(str(model_path) if model_path else model_id)
-    template = (model_path / "chat_template.jinja") if model_path else None
+    tokenizer = AutoTokenizer.from_pretrained(str(model_path))
+    template = model_path / "chat_template.jinja"
     if template is not None and template.exists():
         raw = template.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
@@ -509,19 +453,6 @@ def load_tokenizer(model_path: Path | None, model_id: str):
     elif getattr(tokenizer, "chat_template", None) is None:
         print("WARNING: no chat template available, so the SFT data cannot be reproduced")
     return tokenizer
-
-
-def _local_rank() -> int | None:
-    """This process's rank under `accelerate launch`, or None when not launched.
-
-    `accelerate launch --num_processes 4` starts 4 python processes and sets
-    LOCAL_RANK=0..3 in each - that is the ONLY way 4 L4s train in parallel:
-    each holds its own weights copy and its own data shard, and transformers'
-    Trainer wraps the model in DDP on its own when WORLD_SIZE > 1. The plain
-    in-notebook path (nothing set) stays exactly as it was.
-    """
-    raw = os.environ.get("LOCAL_RANK")
-    return int(raw) if raw else None
 
 
 def prepare_light(model):
@@ -587,38 +518,26 @@ def _ensure_checkpointing(model):
     return model
 
 
-def load_torch_model(model_path: Path | None, model_id: str, rank: int):
-    """transformers + peft + bitsandbytes, with no Unsloth patch in the path.
-
-    Under `accelerate launch` (LOCAL_RANK set) the whole model is pinned to
-    this rank's GPU - NOT `device_map='auto'`, which shards one model across
-    the cards, keeps every GPU busy with a different layer, and trains at
-    ~single-GPU speed anyway. One 4-bit copy of 31B + rank-16 LoRA + 8-bit
-    optimizer fits one L4 (24 GiB), so nothing has to be sharded here.
-    """
+def load_torch_model(model_path: Path, rank: int):
+    """Load the attached 4-bit base once through transformers + peft + bitsandbytes."""
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
-    source = str(model_path) if model_path else model_id
-    quant = None
-    if model_path is not None:
-        meta = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
-        quant = dict(meta.get("quantization_config") or {})
-        if quant.get("load_in_4bit") is not True:
-            raise RuntimeError(
-                f"the staged base has no 4-bit quantization_config (keys: {sorted(quant)}), so a "
-                "stock load would need full-precision weights the mount does not hold")
-        # fp16 compute overflows on Gemma 4 activations, so force bf16 the same
-        # way the Unsloth loader does; everything else comes from the checkpoint.
-        quant["bnb_4bit_compute_dtype"] = "bfloat16"
-        quant.pop("quant_method", None)
-        print(f"quantisation from the mount: {quant}")
-        quant = BitsAndBytesConfig(**quant)
+    source = str(model_path)
+    meta = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
+    quant = dict(meta.get("quantization_config") or {})
+    if quant.get("load_in_4bit") is not True:
+        raise RuntimeError(
+            f"the attached base has no 4-bit quantization_config (keys: {sorted(quant)}); "
+            "refusing to download or load a different model")
+    # fp16 compute overflows on Gemma 4 activations, so force bf16. Everything
+    # else comes from this attached checkpoint's quantisation config.
+    quant["bnb_4bit_compute_dtype"] = "bfloat16"
+    quant.pop("quant_method", None)
+    print(f"quantisation from the mount: {quant}")
+    quant = BitsAndBytesConfig(**quant)
 
-    local = _local_rank()
-    device_map = local if local is not None else "auto"
-    if local is not None:
-        print(f"DDP rank {local}: pinning the whole model to cuda:{local} (no sharding)")
+    device_map = "auto"
     model = AutoModelForCausalLM.from_pretrained(
         source, quantization_config=quant, device_map=device_map)
     devices = {str(p.device) for p in model.parameters()}
@@ -650,52 +569,8 @@ def load_torch_model(model_path: Path | None, model_id: str, rank: int):
     print("chunked-head loss path (load-time check): "
           + ("available" if backbone is not None else
              "UNAVAILABLE - the full forward will materialize all logits"))
-    return model, load_tokenizer(model_path, model_id)
+    return model, load_tokenizer(model_path)
 
-
-def release_gpus() -> None:
-    """Drop cached blocks and report free memory, so the next loader starts clean.
-
-    A loader that raises part way through has already taken GPU memory, and the
-    fallback loader would otherwise fail on an out-of-memory error that is not
-    its fault. Printing the free memory makes that visible in the log.
-    """
-    import gc  # noqa: E402
-    import torch  # noqa: E402
-
-    gc.collect()
-    torch.cuda.empty_cache()
-    if torch.cuda.is_available():
-        free = [torch.cuda.mem_get_info(i)[0] / 1024 ** 3 for i in range(torch.cuda.device_count())]
-        print('free per GPU now:', ' '.join(f'{f:.1f} GiB' for f in free))
-
-
-def init_distributed() -> None:
-    """Initialize torchrun's NCCL group before probes so ranks share each rung decision."""
-    import torch
-    import torch.distributed as dist
-
-    local_rank = os.environ.get("LOCAL_RANK")
-    if local_rank is not None:
-        torch.cuda.set_device(int(local_rank))
-    world_size = int(os.environ.get("WORLD_SIZE", "1"))
-    if world_size > 1 and not dist.is_initialized():
-        dist.init_process_group(backend="nccl", init_method="env://")
-
-
-def agree_on_success(problem: str | None) -> str | None:
-    """Return failure on every DDP rank if any peer failed the current stage."""
-    import torch
-    import torch.distributed as dist
-
-    if not dist.is_available() or not dist.is_initialized() or dist.get_world_size() <= 1:
-        return problem
-    status = torch.tensor([int(problem is None)], dtype=torch.int32,
-                          device=torch.device("cuda", torch.cuda.current_device()))
-    dist.all_reduce(status, op=dist.ReduceOp.MIN)
-    if not int(status.item()) and problem is None:
-        return "another DDP rank failed this stage"
-    return problem
 
 
 def rung_order(max_len: int) -> list[int]:
@@ -740,24 +615,6 @@ def budget_bytes() -> int:
     free, _ = torch.cuda.mem_get_info()
     cached = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
     return int(free) + int(max(0, cached))
-
-
-def share_bytes(value: int, highest: bool) -> int:
-    """Unify one per-rank number over DDP ranks: MAX for a need, MIN for a budget.
-
-    Every rank has to pick the same rung, and the rank with the least room is
-    the one that decides whether it fits, so a budget is the minimum across
-    ranks and a measured peak the maximum.
-    """
-    import torch
-    import torch.distributed as dist
-
-    if not dist.is_available() or not dist.is_initialized() or dist.get_world_size() <= 1:
-        return int(value)
-    box = torch.tensor([int(value)], dtype=torch.int64,
-                       device=torch.device("cuda", torch.cuda.current_device()))
-    dist.all_reduce(box, op=dist.ReduceOp.MAX if highest else dist.ReduceOp.MIN)
-    return int(box.item())
 
 
 def predicted_need(measured: list[tuple[int, int]], seq: int) -> int | None:
@@ -872,7 +729,7 @@ def reclaim_exception(exc) -> None:
                 pending.append(nxt)
 
 
-def _probe_rung(backend: str, model, batch: dict) -> float:
+def _probe_rung(model, batch: dict) -> float:
     """One real training forward+backward, returning the loss.
 
     A separate function on purpose: its frame holds `loss`, the hidden states
@@ -883,8 +740,6 @@ def _probe_rung(backend: str, model, batch: dict) -> float:
 
     device = staging_device(model)
     batch = {k: v.to(device) for k, v in batch.items()}
-    if backend == "unsloth":
-        batch["mm_token_type_ids"] = torch.zeros_like(batch["input_ids"])
     model.train()
     with torch.autocast("cuda", dtype=torch.bfloat16):
         loss = chunked_causal_loss(model, batch)
@@ -899,8 +754,8 @@ def _probe_rung(backend: str, model, batch: dict) -> float:
     return value
 
 
-def preflight(backend: str, model, batch: dict | None):
-    """Run one real forward+backward, then make every rank agree on the result."""
+def preflight(model, batch: dict | None):
+    """Run one real forward+backward before Trainer exists."""
     import gc
 
     import torch
@@ -909,8 +764,8 @@ def preflight(backend: str, model, batch: dict | None):
     if batch is not None:
         report_memory("before forward")
         try:
-            value = _probe_rung(backend, model, batch)
-            print(f"pre-flight ({backend}): forward+backward loss {value:.4f}")
+            value = _probe_rung(model, batch)
+            print(f"pre-flight: forward+backward loss {value:.4f}")
             report_memory("after backward + optimizer headroom")
         except Exception as exc:  # OOM and model-specific failures both reject this rung
             problem = f"{type(exc).__name__}: {exc}"
@@ -919,24 +774,22 @@ def preflight(backend: str, model, batch: dict | None):
         model.zero_grad(set_to_none=True)
     gc.collect()
     torch.cuda.empty_cache()
-    return agree_on_success(problem)
+    return problem
 
 
-def probe_and_measure(backend: str, model, batch: dict) -> tuple[str | None, int]:
+def probe_and_measure(model, batch: dict) -> tuple[str | None, int]:
     """preflight(), plus the peak this rung really needed, in bytes.
 
     That peak is what the guard predicts for every rung above this one, so it is
-    measured around the real forward+backward (optimizer headroom probe
-    included) and shared as a maximum across DDP ranks: the rank that needs the
-    most is the one the rung has to fit.
+    measured around the real forward+backward, including optimizer headroom.
     """
     import torch
 
     torch.cuda.reset_peak_memory_stats()
     baseline = int(torch.cuda.memory_allocated())
-    problem = preflight(backend, model, batch)
+    problem = preflight(model, batch)
     need = int(torch.cuda.max_memory_allocated()) - baseline
-    return problem, share_bytes(max(0, need), highest=True)
+    return problem, max(0, need)
 
 
 def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
@@ -1449,9 +1302,9 @@ def resumable_checkpoint(out_dir: Path, recipe: dict, data: dict | None = None) 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default=None,
-                    help="an HF id or a local directory; default: the staged base under "
-                         f"/kaggle/input, else {DEFAULT_MODEL}")
+    ap.add_argument("--model", type=Path, default=None,
+                    help="local directory for the attached 4-bit base; default: find it under "
+                         "/kaggle/input (or use SFT_MODEL_DIR)")
     ap.add_argument("--data", type=Path, default=DEFAULT_DATA)
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--tools-json", type=Path, default=None,
@@ -1459,19 +1312,13 @@ def main() -> None:
     ap.add_argument("--max-seq-len", type=int, default=8192)
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
-                    help="comma-separated LoRA targets; default q_proj,v_proj (7-projection "
-                         "rank-16 is the full recipe, q/v rank-8 is the VRAM diet)")
+                    help="comma-separated LoRA targets; default q_proj,v_proj")
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--save-steps", type=int, default=25)
     ap.add_argument("--resume", action="store_true", help="continue from the newest checkpoint-*")
-    ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--smoke", action="store_true", help="1 example, 1 short step (still needs a GPU)")
-    ap.add_argument("--backend", choices=("auto", "unsloth", "torch"), default="auto",
-                    help="auto tries unsloth, verifies forward+backward at descending sequence lengths, else falls back "
-                         "to transformers + peft + bitsandbytes")
     args = ap.parse_args()
     try:
         _targets = parse_target_modules(args.target_modules)
@@ -1480,55 +1327,23 @@ def main() -> None:
     TARGET_MODULES[:] = _targets
     print(f"lora targets: {sorted(TARGET_MODULES)}")
 
-    if args.smoke:
-        # Still needs a GPU: Unsloth and bitsandbytes 4-bit loading have no CPU
-        # path. This just makes the run a single short step on that GPU.
-        args.limit = 1
-        args.epochs = 1.0
-        args.max_seq_len = 1024  # the default ladder then probes 1024 and 512
-
-    model_path = Path(args.model) if args.model else find_local_model()
-    print(f"base: {model_path or DEFAULT_MODEL}")
-    if model_path:
-        report_base_dir(model_path)
+    model_path = args.model or find_local_model()
+    if model_path is None:
+        ap.error(f"base dataset {MODEL_DATASET} not attached; attach it under /kaggle/input")
+    print(f"base: {model_path}")
+    report_base_dir(model_path)
 
     print(f"trainer script revision: {SCRIPT_REVISION}")
-    order = {"auto": ("unsloth", "torch"), "unsloth": ("unsloth",), "torch": ("torch",)}[args.backend]
-    # Imported here so --help and py_compile work without torch/unsloth. Unsloth
-    # has to come first or it applies only part of its patches, so import it
-    # before transformers when it is the loader we are about to try.
-    if order[0] == "unsloth":
-        import unsloth  # noqa: F401
     from transformers import Trainer, TrainingArguments
 
-    init_distributed()
-    examples = load_examples(args.data, args.limit)
+    examples = load_examples(args.data)
     if not examples:
         sys.exit(f"no examples in {args.data}")
     tools = load_tools(args.tools_json)
 
     model = tokenizer = None
-    rows = None
-    for attempt, candidate in enumerate(order, start=1):
-        print(f"---- loader {attempt}/{len(order)}: {candidate}")
-        load_problem = None
-        try:
-            if candidate == "unsloth":
-                model, tokenizer = load_unsloth_model(
-                    str(model_path) if model_path else DEFAULT_MODEL, args.max_seq_len, args.rank)
-            else:
-                model, tokenizer = load_torch_model(model_path, DEFAULT_MODEL, args.rank)
-        except Exception as exc:  # noqa: BLE001 - synchronize the failure before trying another loader
-            load_problem = f"{type(exc).__name__}: {exc}"
-            print(f"  could not load: {load_problem}")
-            model = tokenizer = None
-            release_gpus()
-        load_problem = agree_on_success(load_problem)
-        if load_problem:
-            if model is not None:
-                model = tokenizer = None
-                release_gpus()
-            continue
+    try:
+        model, tokenizer = load_torch_model(model_path, args.rank)
         if tokenizer.pad_token_id is None:
             tokenizer.pad_token = tokenizer.eos_token
         model.config.use_cache = False  # required for gradient checkpointing training
@@ -1541,33 +1356,16 @@ def main() -> None:
             # inputs, so the cheapest way to learn that seq N does not fit is to
             # never run it: predict the peak from the rungs already measured and
             # stop here instead (see affordable).
-            budget = share_bytes(budget_bytes(), highest=False)
+            budget = budget_bytes()
             if not affordable(measured, rung, budget):
                 print(f"  rung {rung} needs ~{predicted_need(measured, rung) / 1024 ** 3:.2f} GiB "
                       f"of the {budget / 1024 ** 3:.2f} GiB left; not probing it")
                 break
-            build_problem = None
-            try:
-                rows, skipped, truncated = build_rows(examples, tokenizer, tools, rung)
-            except Exception as exc:
-                build_problem = f"{type(exc).__name__}: {exc}"
-                rows, skipped, truncated = [], [], 0
-            if build_problem is None and rows:
-                try:
-                    batch = preflight_batch(rows, tokenizer.pad_token_id, args.batch_size)
-                except Exception as exc:
-                    build_problem = f"{type(exc).__name__}: {exc}"
-                    batch = None
-            else:
-                batch = None
-            build_problem = agree_on_success(
-                build_problem or (None if batch is not None else "no rows/batch at this rung"))
+            rows, skipped, truncated = build_rows(examples, tokenizer, tools, rung)
+            batch = preflight_batch(rows, tokenizer.pad_token_id, args.batch_size)
             print(f"sequences at {rung}: {len(rows)} built, {len(skipped)} skipped, "
                   f"{truncated} prompt-left-truncated")
-            if build_problem:
-                print(f"  cannot probe rung {rung}: {build_problem}")
-                continue
-            problem, need = probe_and_measure(candidate, model, batch)
+            problem, need = probe_and_measure(model, batch)
             if problem is None:
                 print(f"  rung {rung} peak {need / 1024 ** 3:.2f} GiB above baseline")
                 measured.append((rung, need))
@@ -1580,7 +1378,7 @@ def main() -> None:
         # still covers. v16/v17 re-probed the winner here instead, which is how a
         # measured winner became "no rung passed" -- a failed probe holds its
         # graph, so every attempt shrank the budget it was checking against.
-        chosen_rung = pick_rung(measured, share_bytes(budget_bytes(), highest=False))
+        chosen_rung = pick_rung(measured, budget_bytes())
         if chosen_rung is not None and rows_rung != chosen_rung:
             # Only reachable after a higher rung failed, which leaves that rung's
             # rows behind: training one rung's rows at another rung's length is
@@ -1589,19 +1387,18 @@ def main() -> None:
             print(f"sequences at {chosen_rung}: {len(rows)} built, {len(skipped)} skipped, "
                   f"{truncated} prompt-left-truncated")
         if chosen_rung is None:
-            print("  no rung passed forward+backward; dropping this loader")
-            model = tokenizer = None
-            release_gpus()
-            continue
+            sys.exit("no sequence length passed the training forward+backward preflight")
+        if rows_rung != chosen_rung:
+            rows, skipped, truncated = build_rows(examples, tokenizer, tools, chosen_rung)
+            print(f"sequences at {chosen_rung}: {len(rows)} built, {len(skipped)} skipped, "
+                  f"{truncated} prompt-left-truncated")
         args.max_seq_len = chosen_rung
-        print(f"  pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences")
+        print(f"pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences")
         report_memory(f"chosen rung {chosen_rung}")
-        backend_used = candidate
-        break
-    else:
-        sys.exit("no loader completed a training forward+backward at any rung; see the module docstring")
+    except Exception as exc:
+        sys.exit(f"training setup/preflight failed before Trainer: {type(exc).__name__}: {exc}")
 
-    out_dir = args.out_dir / backend_used
+    out_dir = args.out_dir / "torch"
     out_dir.mkdir(parents=True, exist_ok=True)
     trainer = make_chunked_trainer(Trainer)(
         model=model,
@@ -1649,18 +1446,11 @@ def main() -> None:
     trainer.train(resume_from_checkpoint=checkpoint)
 
     final = args.out_dir / "final_adapter"
-    # Under `accelerate launch` every rank reaches this line, and a second
-    # writer would race rank 0 on the same ~500 MB file. Rank 0 saves; the
-    # others have gradients themself (DDP keeps them in sync), so letting
-    # exactly one rank write is correct, not a compromise.
-    if int(os.environ.get("LOCAL_RANK", "0")) == 0:
-        model.save_pretrained(str(final))
-        tokenizer.save_pretrained(str(final))
-        print(f"\nwrote adapter to {final}")
-        print(f"  -> copy adapter_model.safetensors + adapter_config.json into submission/adapters/main_lora/")
-        print(f"  -> then uncomment the `adapter:` line in submission/agent.yaml")
-    else:
-        print(f"\nrank {os.environ['LOCAL_RANK']}: trained; rank 0 writes {final}")
+    model.save_pretrained(str(final))
+    tokenizer.save_pretrained(str(final))
+    print(f"\nwrote adapter to {final}")
+    print(f"  -> copy adapter_model.safetensors + adapter_config.json into submission/adapters/main_lora/")
+    print(f"  -> then uncomment the `adapter:` line in submission/agent.yaml")
 
 
 if __name__ == "__main__":

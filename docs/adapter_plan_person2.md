@@ -68,11 +68,10 @@ resolve them (both shipped adapters read 1/10 locally while hidden moved
 
 1. Attach (pinned): competition, wheelhouse, **latest**
    `gemma4-devagent-sft-data`, base-model dataset, `gemma4-devagent-submission`.
-2. Cell D: print `SCRIPT_REVISION` (expect `v21-resume-gate`), dataset
-   sha256/size, `N prompt-left-truncated` count.
-3. Train (DDP cell; single-GPU Cell F fallback). Expect ~1–2 h for ~150–180
-   examples.
-4. Cell Q must read `REAL` (all `lora_B` non-zero); Cell R fingerprint must
+2. Run Cell F-pre, then Cell F once. Do not GPU-smoke-test or rerun Cell F:
+   even a short run reloads the 31B base. The retired DDP route measured about
+   3h20 of repeated model loading for roughly 9 minutes of training.
+3. Cell Q must read `REAL` (all `lora_B` non-zero); Cell R fingerprint must
    be `220 tensors / r=8` (or the new count if chunks added) — record full
    sha256. Any `stale_checkpoints/` move is the recipe guard working; do not
    bypass it.

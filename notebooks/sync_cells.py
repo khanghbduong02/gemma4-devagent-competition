@@ -9,7 +9,7 @@ Each cell exists in three places and they drift silently:
 
 There are two notebooks, because there are two kinds of session:
 
-    notebooks/gemma-4-developer-agent-lora-sft.ipynb              training (D/F/P/Q)
+    notebooks/gemma-4-developer-agent-lora-sft.ipynb              training (F/P/Q)
     notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb   serving (A/C/D/E/R)
 
 The serving notebook became a target on 2026-10-11, after Cell R was fixed in
@@ -48,21 +48,20 @@ PASTE_DOC = ROOT / 'notebooks' / 'CELLS_TO_PASTE.md'
 TRAINING = ROOT / 'notebooks' / 'gemma-4-developer-agent-lora-sft.ipynb'
 SERVING = ROOT / 'notebooks' / 'gemma-4-developer-agent-khang-duong-adapter.ipynb'
 NOTEBOOKS = (TRAINING, SERVING)
+RETIRED_CELLS = {
+    TRAINING: {
+        'lora-sft-cell-d': "# Retired: the four-process run spent about 3h20 loading the same base model\n# for roughly 9 minutes of training. Do not run; use Cell F once instead.\n",
+        'lora-sft-cell-p': "# Retired diagnostic: this Unsloth-only probe ran extra model forwards.\n# Cell F now uses the single transformers + peft loader; do not run this cell.\n",
+    },
+}
 
 # heading is the exact paste-doc heading line; notebook + cell_id are where the
 # cell has to appear for an import to carry it (None only for a cell no session
 # runs); after is the cell a cell added by --write follows.
 CELLS = [
-    {'file': CELLS_DIR / 'train_lora_ddp_cell.py',
-     'heading': '## Cell D - Train under DDP (one process per L4)',
-     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-d'},
     {'file': CELLS_DIR / 'train_lora_sft.py',
      'heading': '## Cell F - Train the LoRA adapter (stage 1 SFT)',
      'notebook': TRAINING, 'cell_id': 'lora-sft-cell-f'},
-    {'file': CELLS_DIR / 'probe_attention_dims.py',
-     'heading': '## Cell P - Probe: why does SDPA see a >4-dim key?',
-     'notebook': TRAINING, 'cell_id': 'lora-sft-cell-p',
-     'after': 'lora-sft-cell-f'},
     {'file': CELLS_DIR / 'check_adapter.py',
      'heading': '## Cell Q - Check an adapter you already trained',
      'notebook': TRAINING, 'cell_id': 'lora-sft-cell-q'},
@@ -81,9 +80,6 @@ CELLS = [
     {'file': CELLS_DIR / 'diagnose_traces.py',
      'heading': '## Cell E - Diagnostics cell',
      'notebook': SERVING, 'cell_id': '17df7418'},
-    {'file': CELLS_DIR / 'measure_adapter_kv.py',
-     'heading': '## Cell B - Gate 1 - measure the LoRA deployment cost',
-     'notebook': None, 'cell_id': None},
 ]
 
 # The one cell that is not hand-written: it is Cell F's checker, verbatim, plus
@@ -321,6 +317,17 @@ def build(check_only: bool) -> list[str]:
     doc = read(PASTE_DOC)
     note(doc.count('\r\n') == doc.count('\n') and '\r' not in doc.replace('\r\n', ''), 'paste doc is all-CRLF')
 
+    if not check_only:
+        for book, retired in RETIRED_CELLS.items():
+            for cell in books[book]['cells']:
+                replacement = retired.get(cell.get('id'))
+                if replacement is not None and cell.get('cell_type') == 'code':
+                    cell['source'] = replacement.splitlines(keepends=True)
+                    if replacement.endswith('\n'):
+                        cell['source'].append('')
+                    note(True, f'{book.name}: retired executable cell {cell["id"]}; '
+                              f'{len(cell.get("outputs") or [])} output(s) kept')
+
     derived = derive()
     if not check_only:
         write(DERIVED, derived)
@@ -448,10 +455,9 @@ def build(check_only: bool) -> list[str]:
                  f'{path.name} rewritten and still round-trips')
 
     note(fences == len(CELLS), f'{fences} of {len(CELLS)} cell blocks are in the paste doc')
-    # The training notebook's cell order is part of the doc too: a cell added by
-    # --write lands where 'after' says, then a hand-move drifts the running order
-    # and nobody notices until a session runs the cells top to bottom.
-    want_order = ['lora-sft-md', 'lora-sft-prelude', 'lora-sft-cell-d',
+    # The training notebook's cell order is part of the doc too: a hand-move
+    # drifts the running order and nobody notices until a session runs top-down.
+    want_order = ['lora-sft-md', 'lora-sft-prelude',
                   'lora-sft-cell-f', 'lora-sft-cell-p', 'lora-sft-cell-q']
     got_order = [c.get('id') for c in books[TRAINING]['cells']]
     note(got_order == want_order,

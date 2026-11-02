@@ -4,8 +4,8 @@ Post-trained Gemma 4 agent for autonomous software engineering (repo
 navigation, bug fixing, patch generation), built for the
 [Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent).
 
-This repo contains only the **submission-shaped** agent config, prompts,
-skills, and supporting scripts. It does not contain the model weights,
+This repo contains only the **submission-shaped** agent config, prompts and
+supporting scripts. It does not contain the model weights,
 competition dataset, or the `swegemma`/`adk-submission`/`adk-eval-core`
 harness packages — see below for where those live.
 
@@ -30,8 +30,7 @@ large, non-versioned assets:
     │   ├── configs/sampling.yaml
     │   ├── prompts/{system.md, analyzer.md}
     │   ├── sub_agents/code_analyzer.yaml
-    │   ├── adapters/{main_lora, tool_lora}/   # gitignored .safetensors
-    │   └── skills/repo_navigation/
+    │   └── adapters/{main_lora, tool_lora}/   # gitignored .safetensors
     ├── training/                   # SFT / RL scripts (not part of the zip)
     ├── eval/                       # local eval helper scripts (not part of the zip)
     ├── notebooks/                  # exported Kaggle notebooks
@@ -118,7 +117,7 @@ fails at the verification cell instead of silently re-running the old prompts.
 
 | Content | In git? |
 |---|---|
-| `submission/` (agent.yaml, prompts, skills, subagent configs) | Yes |
+| `submission/` (agent.yaml, prompts, adapter config, eval config) | Yes |
 | `training/`, `eval/`, `scripts/` | Yes |
 | LoRA adapter weights (`.safetensors`) | No — gitignored; use Git LFS if you want them versioned |
 | Base model weights | No — fetched via `scripts/download_model.*` into `gemma4-workspace/` |
