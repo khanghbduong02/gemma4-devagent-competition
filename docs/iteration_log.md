@@ -2241,3 +2241,20 @@ ten tasks, and its target is mechanical (block count and wall time, which the
 diagnostics read directly). It is not evidence that more edits resolve: 6 of 10
 tasks already produced a patch and 4 of those were wrong, so the next lever
 after this one is edit quality (data), not budget.
+
+**Published:** the v29 tree is the newest submission dataset version (v28 by
+count; v27 was the previous publish), status `ready`, and its download matches
+the working tree byte for byte: `prompts/system.md` 14,818 B / sha256
+`7bd9b25a450c7d27`, `configs/sampling.yaml` 1,433 B / `ed767b3348053552`
+(`thinking_budget: 1536`), `agent.yaml`, both configs, the analyzer files and
+the v27 adapter (43,859,880 B, sha256 `df330ef...`); `skills/` is absent from
+the published tree. `RUN_TAG` is `v29-think`, so this run cannot reuse the
+`v28-pace` checkpoints.
+
+**Next:** re-point the serving notebook's Data panel to that newest version and
+run the same pinned 10 tasks. Read the diagnostics cell's `s/call`, per-task
+wall time and empty-patch columns first - the mechanical target is that no task
+adds a >=1000-token block of more than ~50 s, and that the four tasks which
+died searching in v28 get their edits in. Resolved count on ten tasks cannot
+resolve this change; only the hidden score can, so spend the day's submission
+only if the block/wall numbers move.

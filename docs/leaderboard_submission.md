@@ -47,7 +47,8 @@ scored 0.13 bundle before, and on that paired subset v28 is **identical** to it
 the prompt is not the lever. Tables in
 [iteration_log.md](iteration_log.md#2026-11-01---v28-measured-on-the-pinned-hold-out-the-clock-is-thinking-not-calls).
 
-**v29 bundle (next, not yet published or scored): cap the thought block.** The
+**v29 bundle (published as the newest dataset version, not yet run or scored):
+cap the thought block.** The
 same traces priced the clock properly: generation runs at 25-36 tokens/s, a
 normal call costs 1.5-5 s, and **41% of all task time sat inside 11 single
 thought blocks** of up to 136 s. On the four no-edit tasks two such blocks were
