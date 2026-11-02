@@ -54,18 +54,20 @@ passes `encoding='utf-8'` explicitly: on 2026-10-20 a rename script that
 every non-ASCII output byte, and only a byte-compare against the raw return
 caught it.
 
-## The trainer ships via the dataset, not the notebook
-Cell F loads `train_lora_sft.py` from the attached SFT dataset
-(`/kaggle/input/.../gemma4-devagent-sft-data/training/`), so a notebook-only
-update never reaches training. After committing a trainer fix: refresh the
-(gitignored) payload copy at `training/data/training/train_lora_sft.py`,
-publish a new dataset version (`kaggle datasets version -p training/data
---dir-mode zip`, subfolder needs zip mode), confirm status `ready` and the new
-file size, and tell the user to attach the latest version — Kaggle pins
-dataset versions, and a stale re-run burns a whole session silently.
+## The trainer is inline in Cell F; the standalone copy must match
+`notebooks/cells/train_lora_sft.py` is Cell F's source verbatim. The notebook
+runs that code and imports no trainer from `/kaggle/input`, so a trainer change
+reaches training only after the cell source is edited, `python
+notebooks/sync_cells.py --write` is run, and the notebook is committed. The
+standalone `training/train_lora_sft.py` mirrors the cell for offline checks and
+`tests/test_lora_preflight.py` executes both, so a one-sided edit fails there.
+The SFT dataset still supplies `sft_train.jsonl`, the hold-out and the
+manifest; republish it only when that data changes. The retired Cell D copied a
+trainer from the attached dataset, and a published trainer copy is no longer
+executed.
 
 Two datasets, two sessions, never mixed up. `gemma4-devagent-sft-data` is
-training input (trainer + 102 examples + hold-out + manifest) and goes in the
+training input (the examples + hold-out + manifest) and goes in the
 training notebook only; the scored session attaches the competition, the
 wheelhouse, `gemma4-devagent-submission` and the Gemma model instance, and never
 the SFT set. A pinned id is not the dataset's current version: the serving
