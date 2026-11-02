@@ -2258,3 +2258,64 @@ adds a >=1000-token block of more than ~50 s, and that the four tasks which
 died searching in v28 get their edits in. Resolved count on ten tasks cannot
 resolve this change; only the hidden score can, so spend the day's submission
 only if the block/wall numbers move.
+## 2026-11-02 - v29 measured: the cap cut the monologue, not the call count
+
+Returned `v29-think` on the ten pinned hold-out tasks. The mount is proven, not
+assumed: Cell A printed `thinking_budget 1536`, Cell R the 220-tensor `r=8`
+adapter (`df330ef...`), and the copied `prompts/system.md` / `configs/sampling.yaml`
+hash to `7bd9b25a...` / `ed767b33...` (14,818 / 1,433 B) - the v29 publish.
+
+| task | v28 calls/wall/patch | v29 calls/wall/patch | what changed |
+|---|---|---|---|
+| fastapi_15023 | 15 / 252 s / none | 17 / 251 s / 1449 B | first edit landed |
+| fastapi_15280 | 12 / 221 s / none | 20 / 184 s / none | now dies at the 20-call cap |
+| fastapi_15588 | 17 / 184 s / 973 B | 20 / 280 s / 2803 B | repeat-edit storm, 12 failed edits |
+| fastapi_15589 | 23 / 205 s / 5358 B | 16 / 276 s / none | largest patch lost, no edit attempted |
+| fastapi_15661 | 15 / 178 s / none | 16 / 280 s / 1572 B | first edit landed |
+| rich_3676 | 25 / 249 s / **R** | 20 / 154 s / 1259 B | resolution lost |
+| rich_3934 | 9 / 204 s / 816 B | 19 / 277 s / 290 B | later, smaller |
+| rich_4070 | 5 / 77 s / 1428 B | 17 / 278 s / 1502 B | now spends the whole clock |
+| rich_4077 | 24 / 143 s / **R** | 20 / 212 s / 423 B | still **R** |
+| rich_4079 | 21 / 240 s / none | 20 / 125 s / none | now dies at the 20-call cap |
+
+**The cap did what the traces asked for.** The largest single step fell from
+4,136 tokens / 136 s to at most 1,988 completion tokens (the 1,536 thinking cap
+plus the action), and no task spent 55-85% of its clock inside one block any
+more. Two of the four tasks that died searching in v28 (`fastapi_15023`,
+`fastapi_15661`) submitted an edit; non-empty patches rose 6/10 -> 7/10 and
+empty patches fell 4/10 -> 3/10.
+
+**The freed time did not come back, and that is the finding.** The same ten
+tasks made 185 calls in 2,316 s of agent time, against 166 calls in 1,953 s in
+v28 - mean call time *rose* 11.8 -> 12.5 s, and five tasks still ended at the
+4.5-minute clock. Resolved fell 2/10 -> 1/10 (`rich_3676` lost, `rich_4077`
+kept). The empties also changed cause: `fastapi_15280` and `rich_4079` now stop
+at the **20-call cap** (184 s and 125 s) with nothing edited, and
+`fastapi_15589` - v28's largest patch, 5,358 B - spent its whole clock and 16
+calls without ever attempting an edit.
+
+**What the model ignored.** The 2-`read_file` cap (actual counts 10, 11, 2, 9,
+11, 11, 6, 6, 3, 9) and "first edit in call 2" (first edit at calls 11, 23, 3,
+-, 15, 10, 2, 4, 6, -) were both ignored in most tasks. `fastapi_15588` burned
+**16 `edit_file` calls, 12 of them failed and 8 byte-identical**, on an
+`old_string` that never matched. The binding constraints are now the 20-call
+budget and failure recovery, and three prompt rewrites (iteration 6, v28, v29)
+have failed to change call composition - so the next move there is a hard
+harness/tool rule, not more prose.
+
+**Decision.** The pre-registered spend rule fires partially: the empty-patch
+count moved (4 -> 3), so 2026-11-02's one submission goes to this bundle rather
+than to another unmeasured prompt edit. The local 1/10 vs 2/10 cannot resolve a
+one-task swing; the hidden score is the A/B. Reading bands: **>= 0.13** keep the
+cap and move to data; **0.10-0.12** the cap is neutral, so the next change is
+tooling/data; **<= 0.083** revert the cap before anything else. If that last band
+fires, the first target is the repeat-edit storm (an identical failing
+`edit_file` must not be legal), not another instruction telling the model to stop.
+
+**Ingest.** The return replaced the serving notebook's cell sources and all 44
+outputs survived (Cell D keeps its 34, including the ten diagnostics rows);
+`sync_cells --write` adopted the freshly assigned ids to the registered ones and
+the plain pass is clean. The returned notebook's
+`metadata.kaggle.dataSources` still lists `21325104` even though the session
+mounted the v29 build: Kaggle keeps the imported pin in the download, so a
+return's pin is not evidence of what ran - Cell A's budget assert is.

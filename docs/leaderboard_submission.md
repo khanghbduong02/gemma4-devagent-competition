@@ -47,18 +47,27 @@ scored 0.13 bundle before, and on that paired subset v28 is **identical** to it
 the prompt is not the lever. Tables in
 [iteration_log.md](iteration_log.md#2026-11-01---v28-measured-on-the-pinned-hold-out-the-clock-is-thinking-not-calls).
 
-**v29 bundle (published as the newest dataset version, not yet run or scored):
-cap the thought block.** The
-same traces priced the clock properly: generation runs at 25-36 tokens/s, a
-normal call costs 1.5-5 s, and **41% of all task time sat inside 11 single
-thought blocks** of up to 136 s. On the four no-edit tasks two such blocks were
-55-85% of the 4.5-minute clock. `thinking_budget` therefore drops **4096 ->
-1536** (thoughts stay on), which is above every block the two resolved tasks
-used (max 1276) and caps one block at ~48 s. Adapter, prompts' rules, and both
-budgets are otherwise untouched. Judge it on the diagnostics cell's wall-clock
-and block columns first: the mechanical target is fewer tasks ending at 273-276
-s with nothing edited.
-
+**v29 bundle was measured on 2026-11-02: the thought cap works, the freed time
+went into more calls.** Mounted from the newest submission dataset (Cell A
+`thinking_budget 1536`; mounted `system.md`/`sampling.yaml` hash to the v29
+publish), `v29-think` on the ten pinned hold-out tasks cut the largest single
+step from 4,136 tokens / 136 s to at most 1,988 tokens, and two of the four
+tasks that died searching in v28 submitted an edit (`fastapi_15023`,
+`fastapi_15661`); non-empty patches rose 6/10 -> 7/10 and empty patches fell
+4/10 -> 3/10. But the time did not come back: 185 calls in 2,316 s of agent time
+against v28's 166 calls in 1,953 s (mean 11.8 -> 12.5 s), five tasks still hit
+the clock, and **resolved fell 2/10 -> 1/10** (`rich_3676` lost, `rich_4077`
+kept). The empties changed cause: `fastapi_15280` and `rich_4079` now stop at the
+**20-call cap** (184 s, 125 s, nothing edited), and `fastapi_15589` lost its
+5,358-byte patch with no edit attempted at all. The prompt's 2-read cap and
+edit-in-call-2 rules were ignored, and `fastapi_15588` spent 16 `edit_file`
+calls, 12 failed and 8 identical. Ten tasks cannot resolve a one-task swing, so
+the hidden score is the A/B; the empty count moved, which is the pre-registered
+spend condition. **Bands: >= 0.13 keep the cap and move to data; 0.10-0.12 the
+cap is neutral and the next change is tooling/data; <= 0.083 revert the cap and
+make a repeated failing edit illegal, not more prose.** Per-task table and ingest
+notes in
+[iteration_log.md](iteration_log.md#2026-11-02---v29-measured-the-cap-cut-the-monologue-not-the-call-count).
 **Status 2026-10-13: the adapter swap is spent and scored - ref 57125085,
 `COMPLETE`, public **0.13**, up from iteration 10's 0.10. This is the previous
 hidden baseline. The pre-registered decision rule in

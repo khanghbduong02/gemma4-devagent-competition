@@ -74,7 +74,11 @@ the SFT set. A pinned id is not the dataset's current version: the serving
 notebook's `metadata.kaggle.dataSources` was captured on 2026-10-10, when the
 newest submission version was 15 (the scored 820-tensor bundle), while the
 trained adapter landed as version 16 — so an import that is not re-pointed
-serves the old adapter and burns a submission with no error anywhere. No endpoint
+serves the old adapter and burns a submission with no error anywhere. The reverse trap appeared on 2026-11-02: the v29 return still carried
+`21325104` even though that session mounted the v29 build (Cell A printed `1536`,
+and the mounted `system.md`/`sampling.yaml` hashed to the publish), so a returned
+notebook's pin is not evidence of what ran either - only the in-session Cell A
+assert is. No endpoint
 found so far exposes a dataset version id (`datasets/view` lists versions with
 dates and notes but no ids; the by-number and by-id paths 404), so re-pointing is
 a manual click in the session's Data panel. The fingerprint Cell R prints is what
