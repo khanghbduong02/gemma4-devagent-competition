@@ -1,5 +1,25 @@
 # Submitting the trained adapter to the real leaderboard
 
+**Latest score (recorded 2026-11-03): ref `57898202`, `COMPLETE`, public 0.08**
+for the v29 bundle (thinking cap 1536, 20 calls / 4.5 min, adapter on). That is
+the lowest pre-registered band - "revert the cap" - and it is also below the
+0.10 the base model scored in iteration 10, so the reading is not "the cap cost
+a task" but "the starved configuration is below the plain model". Across six
+submissions the platform has never separated one bundle from another: 0.10,
+0.13, 0.12, 0.10, 0.12, 0.08 - every pair within ~3 of the 58 public tasks. One
+task is 0.017, the public top is 0.24 (14 tasks) and ~15% of tasks flip between
+identical passes, so no bundle change can promise a higher number.
+
+**v30 is published (2026-11-03) and is the next candidate** - the first bundle
+built from the public record instead of from our own prose. Dataset version
+`bokhangnghunh/gemma4-devagent-submission` (15 KB, **no `adapters/`**), base
+model, 28 tool calls, 5.5 min, 80 turns, 240 s command timeout, thinking 4096,
+8,444-byte prompt, first edit by call 6, `submit_patch` by call 22, at most two
+test runs. Cell R defaults to `ARM = 'base'`; Cell A's pins moved with it, so
+mounting the stale v29 dataset fails at Cell A instead of serving 1536/20/4.5
+again. Change table, public evidence and the three reading bands are in
+[iteration_log.md](iteration_log.md#2026-11-03---v29-scored-008-the-lowest-band-fired-and-the-six-submission-record-says-the-budget-was-the-lever).
+
 **Latest training run: completed 2026-10-27.** The returned training notebook
 records trainer revision `v27-local-only`, 181 examples, 23 training steps, and
 Cell Q's `REAL` verdict. The resulting adapter SHA-256 is

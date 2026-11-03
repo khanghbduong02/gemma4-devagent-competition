@@ -184,7 +184,7 @@ patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
 
 # v28: a fresh tag, so a second attempt in the same session cannot silently reuse
 # trained-v27 checkpoints (the loop below skips any task with a saved detail).
-RUN_TAG = 'v29-think'
+RUN_TAG = 'v30-budget28'
 HOLDOUT_SAMPLE = [
     'fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'fastapi_15280', 'fastapi_15023',
     'rich_4077', 'rich_4070', 'rich_4079', 'rich_3934', 'rich_3676',

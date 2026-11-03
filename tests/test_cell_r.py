@@ -215,7 +215,7 @@ def patched_source(arm: str = 'adapter') -> str:
         ("INPUT = Path('/kaggle/input')", f"INPUT = Path(r'{INPUT}')"),
         ("Path('/kaggle/working')", f"Path(r'{workdir}')"),
         ("Path('/tmp/_bundle_setup')", f"Path(r'{tmpdir}')"),
-        ("\nARM = 'adapter'", f"\nARM = {arm!r}"),
+        ("\nARM = 'base'", f"\nARM = {arm!r}"),
     ]:
         assert src.count(old) == 1, f'{old!r} appears {src.count(old)} times'
         src = src.replace(old, new)

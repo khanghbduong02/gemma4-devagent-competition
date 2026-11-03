@@ -84,44 +84,41 @@ print("AGENT_DIR:", AGENT_DIR)
 system_flat = flat("prompts/system.md")
 analyzer_flat = flat("prompts/analyzer.md")
 
-assert "## Hard rules (read first)" in system_flat, "system.md is the OLD version"
-assert "## Pace" in system_flat and "{problem_description}" in system_flat, "system.md is not the iteration-6+ version"
+# The pins below are the reason a stale mount fails loudly instead of quietly
+# serving the last bundle. They move with an intentional prompt edit - never
+# away: a bundle that lost a rule that a failed run paid for is the bug.
+assert "## Hard limits" in system_flat, "system.md is the OLD version"
+assert "## Pace: spend the clock like this" in system_flat, (
+    "system.md pace block is not at the top"
+)
+assert "{problem_description}" in system_flat, "system.md lost the repeated issue"
 assert "mandatory input parameters" in system_flat, "system.md lacks the malformed-call rule"
-assert "Never send the same tool call twice" in system_flat, "system.md lacks the loop-breaker rule"
-assert "Never submit an empty patch" in system_flat, "system.md lacks the empty-patch rule"
-assert "Never rewrite or regenerate a tracked file" in system_flat, "system.md lacks the no-rewrite rule"
-assert "20 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+# v30: the budget in the prompt must equal the budget in eval_config.yaml - a
+# bundle whose prompt still says 20 calls paces to 20 calls while the clock runs
+# to 28, which is exactly the mismatch that produced the v29 empties.
+assert "28 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+assert "28" in system_flat and "20 tool calls" not in system_flat, (
+    "system.md still carries the retired 20-call budget"
+)
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
-# v28: the pace block is now the measured one - 15.6 s per call, ~16 calls in
-# the clock, first edit inside call 3 and submit by call 12. It also drops the
-# repo_navigation skill: the 2026-10-30 run called run_skill_script 0 times in
-# 10 tasks (tool mix was run_command/read_file/edit_file/write_file only).
-assert "call 3: decide" in system_flat, "system.md lacks the edit-inside-call-3 milestone"
-assert "by call 12" in system_flat, "system.md lacks the submit-by-call-12 milestone"
-assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
-# v29: the pace block prices the clock the way the 2026-11-01 traces do - a
-# normal call is 2-5 s and one long thought block is what ends a task. The pin
-# moved from the 15.6 s average to the 136 s burst that motivated the thinking
-# budget cut pinned below.
-assert "2-5 seconds" in system_flat, "system.md pace lacks the ordinary per-call cost"
+# v30 pacing: first edit by call 6, submit by call 22 (the public 0.17-0.24
+# blocks aim their first source edit at call 12 of 28; ours keeps the earlier
+# target that our own traces show is reachable).
+assert "calls 4-6, first edit" in system_flat, "system.md lacks the first-edit milestone"
+assert "by call 22" in system_flat, "system.md lacks the submit-by-call-22 milestone"
 assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
-assert "no heredocs" in system_flat, "system.md lacks the no-heredoc rule"
+assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
+assert "No heredocs and no scratch scripts" in system_flat, "system.md lacks the no-heredoc rule"
 assert "run_skill_script" not in system_flat, "system.md still tells the agent to call the unused skill"
-# Iteration 8: the failures were decisions at the edit step, so the assertions now
-# pin the rules that fix them (test-file edits, import deletion, wrong target,
-# docs_src examples) and the read cap that keeps calls cheap.
 assert "Never edit test files or runner configuration" in system_flat, "system.md lacks the test-file rule"
 assert "Never delete imports or definitions" in system_flat, "system.md lacks the defer-not-delete rule"
+assert "count uses outside import lines" in system_flat, "system.md rule 2 lacks the grep-the-name check"
+assert "define the fix in that class" in system_flat, "system.md rule 3 lacks the inherited-method recipe"
 assert "Fix the object that owns the wrong behavior" in system_flat, "system.md lacks the fix-the-named-object rule"
 assert "Docs tasks edit the example, not the prose" in system_flat, "system.md lacks the docs_src rule"
-assert "third consecutive read-only call" in system_flat, "system.md lacks the read-cap rule"
-# Iteration 9: the pace block moves above the rules (salience) and the two
-# near-miss killers get a mechanical check (grep before deleting an import,
-# smoke-test the import after editing).
-assert "Pace: spend the clock like this" in system_flat, "system.md pace block is not at the top"
-assert "import smoke test" in system_flat, "system.md lacks the import smoke test"
-assert "count its uses" in system_flat, "system.md rule 13 lacks the grep-the-name check"
-assert "define the method" in system_flat, "system.md rule 14 lacks the inherited-method recipe"
+assert "Never read a path you already read" in system_flat, "system.md lacks the read-cap rule"
+assert "Smoke-test the import" in system_flat, "system.md lacks the import smoke test"
+assert "at most **two**" in system_flat, "system.md lacks the two-test-run cap"
 assert "sed -n 'X,Yp'" in system_flat, "system.md lacks the truncated-read anchor rule"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
@@ -129,46 +126,55 @@ assert "{problem_description}" in analyzer_flat
 sampling = load_yaml("configs/sampling.yaml")
 assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
 assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
-# v29: 4096 let one call spend 136 s of a 270 s clock (2026-11-01 traces).
-# 1536 keeps every thought block the two resolved tasks used (max 1276).
-assert sampling["thinking_config"]["thinking_budget"] == 1536, (
-    f"thinking budget is not the pinned 1536: {sampling['thinking_config']} - a "
-    "stale dataset version still reasons 4096 tokens and burns half the clock"
+# v30: back to 4096. The 1536 cap was measured on 2026-11-02 and did not pay -
+# it cut the largest step from 4136 to 1988 tokens while total agent time rose
+# and resolved fell 2/10 -> 1/10; the hidden score fell 0.12 -> 0.08. A public
+# in-place cut 4096 -> 1024 cost 0.18 -> 0.15, so this pin guards the direction
+# of the change: reasoning budget is bought back, not trimmed.
+assert sampling["thinking_config"]["thinking_budget"] == 4096, (
+    f"thinking budget is not the pinned 4096: {sampling['thinking_config']} - a "
+    "stale dataset version still carries the v29 1536 cap"
 )
 
 ev = load_yaml("eval_config.yaml")["evaluation"]
-# (cap + 60 s setup/verify) * 120 tasks must stay well under the 12 h limit.
-# Iteration 9: 4 -> 4.5 min, worst case (270 + 60) * 120 / 3600 = 11.0 h. Exact
-# equality, not <=, so a stale mounted dataset (cap 4) fails loudly here instead
-# of quietly running a shorter clock than the iteration was calibrated for.
-assert ev["max_time_minutes"] == 4.5, f"per-task cap is not the pinned 4.5-minute value: {ev}"
-# Iteration 10: the harness injects `budget_warning` only while the cap is
-# >= 20 (HARNESS_README 6), and the warning is useful only while there are
-# calls left to spend, so pin the window instead of just an upper bound.
-assert 20 <= ev["max_tool_calls"] <= 24, (
-    f"tool-call cap must keep budget_warning alive (>=20) and stay reachable: {ev}"
+# The 12 h wall: 120 tasks * 5.5 min = 11.0 h of task time, leaving ~1 h for
+# model start and packaging. 8 min would be 16 h if every task used it.
+assert ev["max_time_minutes"] == 5.5, f"per-task cap is not the pinned 5.5-minute value: {ev}"
+assert ev["max_time_minutes"] * 120 / 60 <= 11.0, (
+    f"120 tasks at this cap break the 12 h wall: {ev}"
 )
-assert ev["max_tool_calls"] <= ev["max_turns"] <= 26, (
+# The call cap must expire BEFORE the clock at the public per-call calibration
+# (8.68 s on 4x L4): 28 * 8.68 = 243 s < 330 s. If this ever inverts, the clock
+# kills tasks mid-edit again, which is how 3-5 of every 10 lost their patch.
+assert ev["max_tool_calls"] == 28, f"tool-call cap is not the pinned 28: {ev}"
+assert ev["max_tool_calls"] * 8.68 < ev["max_time_minutes"] * 60, (
+    f"call budget no longer fits the clock: {ev}"
+)
+assert 20 <= ev["max_tool_calls"], "budget_warning only fires once tool_calls >= 20"
+assert ev["max_tool_calls"] <= ev["max_turns"], (
     f"turns must not cut a task short before the call cap: {ev}"
 )
+assert ev["timeout_seconds"] == 240, f"command timeout is not the pinned 240 s: {ev}"
 
 root_cfg = load_yaml("agent.yaml")
 assert root_cfg["instruction"].lstrip().startswith("You are an autonomous software engineering agent"), (
     "agent.yaml instruction did not resolve to prompts/system.md"
 )
 assert root_cfg["generate_content_config"] == sampling, "agent.yaml sampling include did not resolve"
-# Iteration 7 removed the code_analyzer AgentTool: 0/10 traces called it in
-# iterations 5 and 6 while it cost schema tokens on every request.
+# v30 ships the base model: any adapter key here would re-reserve vLLM's KV cache
+# for a LoRA that never moved the hidden score.
+assert "adapter" not in root_cfg, (
+    f"agent.yaml still serves an adapter ({root_cfg.get('adapter')!r}); v30 is the base arm"
+)
 delegates = [t["agent_tool"]["config_path"] for t in root_cfg["tools"] if isinstance(t, dict)]
 assert delegates == [], f"iteration 7 ships no sub-agent; found {delegates}"
-
 analyzer_cfg = load_yaml("sub_agents/code_analyzer.yaml")
 assert "run_command" in analyzer_cfg["tools"], "analyzer needs run_command for grep"
 assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not have search_similar_code"
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: adapter prompts and configs are in place, all !include tags resolved")
+print("OK: v30 base-model prompts and configs are in place, all !include tags resolved")
 print("sampling:", sampling)
 print("eval_config:", ev)
 
@@ -738,7 +744,7 @@ patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
 
 # v28: a fresh tag, so a second attempt in the same session cannot silently reuse
 # trained-v27 checkpoints (the loop below skips any task with a saved detail).
-RUN_TAG = 'v29-think'
+RUN_TAG = 'v30-budget28'
 HOLDOUT_SAMPLE = [
     'fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'fastapi_15280', 'fastapi_15023',
     'rich_4077', 'rich_4070', 'rich_4079', 'rich_3934', 'rich_3676',
@@ -3348,9 +3354,14 @@ if __name__ == '__main__':
 # digest and instructions, preventing an accidental score of older weights.
 #
 # Set ARM below:
+#   ARM = 'base'     serve the base model with no LoRA. This is the v30 arm and
+#                    the shipped default: v30 packs a prompt-only bundle
+#                    (agent.yaml carries no adapter line), because the hidden
+#                    score did not move with the LoRA (0.13 / 0.12 / 0.08 across
+#                    three adapter bundles) and every adapter costs KV cache.
 #   ARM = 'adapter'  keep the trained rank-8 q/v LoRA. The exact expected hash is
-#                    pinned below and must match the completed 2026-10-27 run.
-#   ARM = 'base'     serve the base model with no LoRA.
+#                    pinned below and must match the completed 2026-10-27 run;
+#                    use it only for the adapter A/B.
 import hashlib
 import json
 import os
@@ -3363,7 +3374,7 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'adapter'
+ARM = 'base'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')

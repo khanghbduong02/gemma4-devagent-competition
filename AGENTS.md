@@ -167,6 +167,19 @@ platform ref (`kaggle competitions submissions <comp>`, which also gives the
 `publicScore`/status and, with `submission-limits`, whether the day's quota
 was spent) - never a score from memory or a screenshot alone.
 
+## The budget is the lever; the prose is not
+Three prompt rewrites (iteration 6, v28, v29) were measured against the pinned
+hold-out and none changed call composition, while the public record on the same
+competition names the per-task budget as the difference between 0.08 and 0.24:
+28 tool calls, ~5.5-8 minutes, thinking 4096, no adapter. Before editing
+`prompts/system.md` again, price the change in calls and seconds. The call cap
+must expire before the clock at the public calibration (28 x 8.68 s = 243 s of a
+330 s task), 120 tasks x 5.5 min = 11.0 h must stay under the 12 h wall, and
+`prompts/system.md` states the same numbers as `eval_config.yaml` - a prompt
+that says 20 calls while the config allows 28 paces the agent to 20.
+`tests/...` aside, `notebooks/cells/verify_prompts.py` pins both numbers and
+Cell A fails loudly on a stale mount.
+
 ## Talk: every reply ends with numbered steps
 The user wants step-by-step guidance, not just a status report. Every
 substantive reply closes with what to do next as explicit numbered steps

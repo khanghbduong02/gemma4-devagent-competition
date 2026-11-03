@@ -8,9 +8,14 @@
 # digest and instructions, preventing an accidental score of older weights.
 #
 # Set ARM below:
+#   ARM = 'base'     serve the base model with no LoRA. This is the v30 arm and
+#                    the shipped default: v30 packs a prompt-only bundle
+#                    (agent.yaml carries no adapter line), because the hidden
+#                    score did not move with the LoRA (0.13 / 0.12 / 0.08 across
+#                    three adapter bundles) and every adapter costs KV cache.
 #   ARM = 'adapter'  keep the trained rank-8 q/v LoRA. The exact expected hash is
-#                    pinned below and must match the completed 2026-10-27 run.
-#   ARM = 'base'     serve the base model with no LoRA.
+#                    pinned below and must match the completed 2026-10-27 run;
+#                    use it only for the adapter A/B.
 import hashlib
 import json
 import os
@@ -23,7 +28,7 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'adapter'
+ARM = 'base'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')

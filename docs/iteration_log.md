@@ -2319,3 +2319,111 @@ the plain pass is clean. The returned notebook's
 `metadata.kaggle.dataSources` still lists `21325104` even though the session
 mounted the v29 build: Kaggle keeps the imported pin in the download, so a
 return's pin is not evidence of what ran - Cell A's budget assert is.
+
+## 2026-11-03 - v29 scored 0.08: the lowest band fired, and the six-submission record says the budget was the lever
+
+**The score.** Kaggle ref `57898202`, `COMPLETE` at 06:30 on 2026-11-02, public
+**0.08**. Quota was 0 used / 1 remaining when the ref was read, so the day's
+submission was spent exactly as planned and nothing is pending.
+
+**Which band fired.** The v29 rule was "**<= 0.083** revert the cap and make a
+repeated failing edit illegal, not more prose". 0.08 is that band. But the
+number also lands *below the base model's 0.10 from iteration 10*, and below
+the 0.12 the adapter bundle scored a week earlier, so the honest reading is
+bigger than the cap: the whole starved configuration - 20 calls, 4.5 minutes,
+thinking 1536 - is below what the plain model already did in October. A change
+that is "worth reverting" and a change that is "below the floor" call for
+different next steps, and this is the second.
+
+**The six-submission record.** Read together, the platform has never resolved a
+difference between our bundles:
+
+| ref | date | bundle | public |
+|---|---|---|---|
+| 57035315 | 2026-10-10 | iteration 10, base model | 0.10 |
+| 57125085 | 2026-10-13 | pruned rank-16 adapter swap | 0.13 |
+| 57328955 | 2026-10-17 | adapter + prompt v3 | 0.12 |
+| 57615865 | 2026-10-25 | adapter + prompt v5 | 0.10 |
+| 57730842 | 2026-10-28 | trained rank-8 adapter (v27) | 0.12 |
+| 57898202 | 2026-11-02 | v29 (cap 1536, 20 calls) | 0.08 |
+
+One visible task is 0.017 on the ~58-task public split, and the public
+leaderboard reports about 15% of tasks flipping between two identical passes.
+Every number above is within ~3 tasks of every other: across six submissions and
+six weeks of prompt work the platform has not separated one bundle from another.
+That is not "the last change was bad" - it is "none of the last six changes was
+measurable on its own", and it is the reason the next step is a different class
+of change rather than a seventh prompt edit.
+
+**Why the leaders are at 0.24 and we are at 0.08-0.13.** Checked against the
+public record on 2026-11-03 rather than against our own logs:
+
+- The public top is **0.24 = 14 tasks**; 0.22 is 13 tasks (48 teams), 0.12 is
+  ~7 tasks (218 teams). No public source shows a 0.29. So the gap from our best
+  (0.13 = 8 tasks) to the leader is **six tasks**, not a different league.
+- The bundles at 0.17-0.24 are **single-agent, prompt-only, no adapter**, and
+  they run `max_tool_calls: 28`, `max_time_minutes: 8`, `max_turns: 80`,
+  `timeout_seconds: 240`, `thinking_budget: 4096`. Ours ran 20 calls / 4.5 min /
+  thinking 1536. A public in-place cut of 4096 -> 1024 cost that bundle
+  0.18 -> 0.15, which is the same direction our 1536 cap moved us.
+- A public sweep that halved the call budget (50 -> 25) lost **14 of 129 tasks**;
+  the calls it removes are the read-only ones, and our traces show exactly that
+  starvation (first edit at calls 11, 23, 15, 10; two tasks never edited).
+- **Adapters do not show a gain anywhere public.** The one published 820-tensor
+  rank-16 LoRA - the same shape as ours - scored **0.0** with a repetition loop
+  and an empty patch; locally it was a wash against the base model (8/11 base
+  vs 6-7/11). Hosts confirmed LoRA memory comes out of the KV cache. Our mean
+  call cost is 11.8-12.5 s against the 8.68 s the public calibration prices on
+  the same L4s - a ~40% per-call tax, paid on every call of every task, for
+  weights that moved the score by nothing the platform can see.
+- Raising the caps is **not** free: the 12 h wall covers setup and generation,
+  and a 10 min / 60 call `eval_config.yaml` has already ended a run with a
+  notebook timeout that scores nothing.
+
+**v30 - what changed (published 2026-11-03, dataset version with no `adapters/`).**
+
+| knob | v29 | v30 |
+|---|---|---|
+| adapter | rank-8 LoRA, 220 tensors | **none** (base model) |
+| `max_tool_calls` | 20 | **28** |
+| `max_time_minutes` | 4.5 | **5.5** |
+| `max_turns` | 24 | **80** |
+| `timeout_seconds` | 120 | **240** |
+| `thinking_budget` | 1536 | **4096** |
+| `system.md` | 14,818 B | **8,444 B** |
+| first edit target | call 2-3 | **call 6** |
+| `submit_patch` target | call 12 | **call 22** |
+| test runs | "closest test" | **at most two** |
+
+The prompt keeps every rule our own failed runs paid for (test files, imports,
+wrong target, docs_src, no whole-file rewrite, no heredoc, malformed call,
+identical call, empty patch) and drops the prose that quantified our own past
+runs - three rewrites of that prose were ignored in the traces. Cell R now
+defaults to `ARM = 'base'`; the adapter arm and its hash pin stay for an A/B.
+Cell A's pins move with the bundle (28 calls, 5.5 min, 4096, `## Hard limits`,
+"calls 4-6, first edit", "by call 22"), so mounting the stale v29 dataset now
+fails loudly at Cell A instead of quietly serving 1536/20/4.5 again.
+
+**Bands for the v30 score (pre-registered, one submission).**
+
+- **>= 0.13 (8+ tasks)**: the budget/prompt recipe is worth at least the best
+  adapter bundle and the base arm is not a loss. Next: keep this config and
+  spend the GPU days on data (the ranked list in
+  [training_plan.md](training_plan.md)), not on another prompt rewrite.
+- **0.10-0.12 (6-7 tasks)**: the base arm at a real 28-call budget equals the
+  adapter bundles. That closes the weights question - our LoRA is worth ~0 -
+  and the next change is the untested combination: the same v30 budget with the
+  adapter back on (`ARM = 'adapter'`), which is the only clean A/B of weights
+  under a fixed budget we have left.
+- **<= 0.083 (<= 5 tasks)**: the base arm at 28 calls is still not better than
+  0.08. Then the prompt+config surface is exhausted, and the next candidate is
+  a public scored bundle adopted **verbatim** as a floor (0.18-0.22 published
+  `system.md` + configs), to be modified only after it reproduces its own score.
+
+**A guarantee is not available, and saying so is part of the record.** 1 task =
+0.017, 15% of tasks flip between identical runs, and a byte-identical ZIP has
+scored 0.01 and 0.18 in the same week on this competition. No bundle change can
+promise a higher number; what can be promised is that v30 changes the two things
+the public evidence names as the difference between 0.08 and 0.24 - the call and
+time budget, and the KV cache the adapter was spending - instead of editing the
+prose that three measured runs ignored.
