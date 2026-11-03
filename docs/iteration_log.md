@@ -2438,3 +2438,52 @@ promise a higher number; what can be promised is that v30 changes the two things
 the public evidence names as the difference between 0.08 and 0.24 - the call and
 time budget, and the KV cache the adapter was spending - instead of editing the
 prose that three measured runs ignored.
+
+### The v30 local read (2026-11-03, `results/eval_details_v30-budget28`)
+
+Ten pinned hold-out tasks, vLLM 0.19.1 at tp=4, base model, `LoRA off`, nothing
+from `adapters/` served. The bundle that ran is the published one: Cell A printed
+`max_time_minutes: 5.5`, `max_tool_calls: 28`, `thinking_budget: 4096`, and
+`prompts/system.md` at 8,444 B.
+
+| | v29 (20 calls / 4.5 min / 1536) | v30 (28 calls / 5.5 min / 4096) |
+|---|---|---|
+| resolved | 1/10 | **0/10** |
+| non-empty patch | 7/10 | **9/10** |
+| clock-outs | 5/10 | **4/10** |
+| tool calls | 185 | **222** |
+| task seconds | 2,316 | **2,807** |
+| s per call | 12.5 | 12.6 |
+| patches that ran a test | - | **1/10** |
+
+Nine patches and no resolves is a different failure than v29's empty patches, and
+the traces say why:
+
+- **The first edit lands late.** First edit by call: 26, 29, 4, 10, 13, 9, 2, 6,
+  3, 18 - median 11, against a prompt that says calls 4-6. v30's prose asked for
+  it and got the same behaviour as every earlier rewrite: call composition does
+  not move with prompt text.
+- **Nothing is verified.** `pytest` appears in one trace out of ten (call 10 of
+  `fastapi_15588`). The other nine submitted an unrun edit.
+- **A scratch file can be the whole patch.** `rich_4077` wrote a `repro.py` at
+  the repo root and submitted a 14-line patch containing only that file;
+  `rich/file_proxy.py` was never touched and the graded test still fails. The
+  patch is the workspace diff, so a debugging script inside the repo becomes the
+  submission.
+- `fastapi_15280` spent all 28 calls reading, edited once, and was cut by the
+  clock with an empty patch. `fastapi_15023`'s patch is truncated mid-line
+  (`yield line.`), and its graded collection died on
+  `ModuleNotFoundError: inline_snapshot` - a sandbox confound, not our patch.
+
+At our measured 12.6 s a call, 28 calls need 353 s and the clock allows 330, so
+the clock expires before the call cap - the opposite of the rule this project
+runs on. Raising the cap is not available: 120 tasks x 7 min is 14 h against the
+12 h wall, and Cell A pins 5.5 for that reason. Cutting to 24 calls would put the
+cap back in front of the clock and is the cheapest untried budget change.
+
+The decision to submit anyway is deliberate and follows the standing rule: a
+local read is a floor, not an A/B, and 0/10 against 1/10 is one task. v30 is the
+first bundle whose shape matches the public 0.17-0.24 record - base model, 28
+calls, thinking 4096, no adapter memory out of the KV cache - so the hidden delta
+on this arm is the only measurement that can tell us whether the shape or the
+weights were the problem.

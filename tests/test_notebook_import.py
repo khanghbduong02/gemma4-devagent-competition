@@ -38,9 +38,12 @@ SERVING = Path('notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb')
 EXPECTED_SOURCES = [
     {'sourceType': 'competition', 'sourceId': 149921},
     {'sourceType': 'datasetVersion', 'sourceId': 20645374},
-    # Submission dataset gets a new version after the adapter payload is refreshed;
-    # Kaggle's source id here is version-specific and must match that published version.
-    {'sourceType': 'datasetVersion', 'sourceId': 21325104},
+    # Submission dataset gets a new version after the bundle is refreshed; Kaggle's
+    # source id here is version-specific and must match that published version.
+    # 21642806 is the v30 (base-model, 28-call) version: the 2026-11-03 return
+    # names it, and that session's own Cell A printed the v30 pins for the mount,
+    # which is the proof the pin only records as a selection.
+    {'sourceType': 'datasetVersion', 'sourceId': 21642806},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

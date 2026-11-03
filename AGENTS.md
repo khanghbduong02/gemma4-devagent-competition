@@ -81,7 +81,11 @@ notebook's pin is not evidence of what ran either - only the in-session Cell A
 assert is. No endpoint
 found so far exposes a dataset version id (`datasets/view` lists versions with
 dates and notes but no ids; the by-number and by-id paths 404), so re-pointing is
-a manual click in the session's Data panel. The fingerprint Cell R prints is what
+a manual click in the session's Data panel. The returned notebook names the
+version that was selected in its `metadata.kaggle.dataSources` - the 2026-11-03
+v30 return carries `21642806` - but a selection is not proof of the mount: only
+the in-session Cell A output is, which is why `tests/test_notebook_import.py`
+pins the id and Cell A pins the contents. The fingerprint Cell R prints is what
 proves which version arrived: 220 tensors / `r=8` / sha256 `b2e2f270...` is
 version 16, 820 tensors / `r=16` is version 15.
 
