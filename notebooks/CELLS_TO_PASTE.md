@@ -522,6 +522,122 @@ shutil.rmtree(PROBE_SUB, ignore_errors=True)
 print('\nDone. The main vLLM cell can now start on port 8000.')
 ```
 
+## Cell S - Start vLLM with the arm the bundle actually holds
+
+- **Where it goes:** Right AFTER `## Cell A` and before `## 5. Run Phase 1`, replacing the notebook's own "## 4. Start vLLM Server" cell.
+- **New or replaces:** Replaces that cell (registered as cell `41440d7b`).
+- **When to run:** Once per session, after `## Cell R` and `## Cell A` pass. Every later cell talks to this server.
+- **What it does:** Starts the vLLM server for the declared model and - since v30 - sizes the LoRA reservation from what the bundle holds. The old cell always passed `enable_lora=True, max_loras=8, max_lora_rank=128`, reserving KV cache for slots nothing uses; a prompt-only bundle now starts with LoRA off, an adapter bundle reserves one slot at the rank its `adapter_config.json` declares. It prints `LoRA off: ...` or `LoRA on: N adapter(s) ...` before starting, so the log says which arm is served.
+
+```python
+import json
+import litellm
+import re
+import torch
+from adk_submission import VllmConfig, VllmServer, discover_adapters
+from swegemma.config import ALLOWED_ADAPTER_EXTENSIONS
+# 2026-10-09: this cell used to die here with
+#   ModuleNotFoundError: No module named 'swegemma.models.discovery'
+# while the two imports above it (adk_submission, swegemma.config) worked and
+# the 2026-10-07 arm-A session started vLLM from this exact cell. The module
+# is present in some wheelhouse builds of swegemma and absent in others, so
+# it is now optional: the check it did is a one-line read of agent.yaml and
+# is repeated below when it is missing. Do not remove the fallback.
+try:
+    from swegemma.models.discovery import validate_single_declared_model
+except ModuleNotFoundError:
+    validate_single_declared_model = None
+
+litellm.drop_params = True
+
+TARGET_MODEL_NAME = 'gemma-4-31b-it-qat-w4a16-ct'
+MODEL_PATH = Path('/kaggle/input/models/google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2')
+INFERENCE_API_KEY = 'EMPTY'
+
+# Validate single base model and discover any PEFT LoRA adapters in the submission directory
+if validate_single_declared_model is not None:
+    declared_model = validate_single_declared_model(AGENT_DIR)
+else:
+    # agent.yaml declares the served model at top level (`model: gemma-4-...`).
+    # Line scan, not yaml.safe_load: agent.yaml uses the harness's `!include`
+    # tag, and safe_load has no constructor for it.
+    _declared = re.findall(
+        r'(?m)^model:\s*([^\s#]+)',
+        (Path(AGENT_DIR) / 'agent.yaml').read_text(encoding='utf-8'),
+    )
+    assert len(_declared) == 1, f'agent.yaml must declare exactly one model, found {_declared}'
+    declared_model = _declared[0]
+    print(f'swegemma.models.discovery is missing in this session; agent.yaml declares {declared_model!r}')
+# v30 ships a prompt-only bundle, so there is nothing to discover: skip the
+# call entirely rather than trusting it with an empty adapters/ tree. With
+# adapter files present it runs exactly as before, and a failure there stays
+# loud (a silent [] would serve the base model during an adapter A/B).
+adapter_files = sorted(Path(AGENT_DIR).glob('adapters/*/adapter_model.safetensors'))
+if adapter_files:
+    adapters = discover_adapters(str(AGENT_DIR), adapter_extensions=ALLOWED_ADAPTER_EXTENSIONS)
+else:
+    adapters = []
+    print('no adapters/ in this bundle:', AGENT_DIR)
+
+gpu_count = torch.cuda.device_count() if torch.cuda.is_available() else 1
+tp_size = 4 if gpu_count >= 4 else (2 if gpu_count >= 2 else 1)
+
+print(f'MODEL_PATH exists: {MODEL_PATH.exists()}')
+if not MODEL_PATH.exists():
+    print('Searching for the actual mounted path...')
+    for p in Path('/kaggle/input').rglob('config.json'):
+        if 'gemma' in str(p).lower():
+            print(' →', p.parent)
+
+# v30: size the LoRA reservation from what the bundle actually holds. The hosts
+# confirmed vLLM takes LoRA memory out of the KV cache, yet this cell reserved
+# 8 slots at rank 128 for every bundle - including a prompt-only one. With no
+# adapters it now starts vLLM with LoRA off and passes no sizing at all, so the
+# whole KV cache stays with the model; with an adapter it reserves one slot at
+# the rank that adapter_config.json declares.
+lora_rank = 0
+for cfg_file in sorted(Path(AGENT_DIR).glob('adapters/*/adapter_config.json')):
+    try:
+        declared = json.loads(cfg_file.read_text(encoding='utf-8')).get('r')
+        lora_rank = max(lora_rank, int(declared or 0))
+    except (ValueError, OSError) as exc:
+        print('could not read', cfg_file, repr(exc))
+lora_kwargs = {}
+if adapters:
+    lora_kwargs = {'enable_lora': True,
+                   'max_loras': max(1, len(adapters)),
+                   'max_lora_rank': lora_rank or 128}
+    print(f'LoRA on: {len(adapters)} adapter(s), '
+          f'max_loras={lora_kwargs["max_loras"]}, max_lora_rank={lora_kwargs["max_lora_rank"]}')
+else:
+    print('LoRA off: the bundle carries no adapters, so no KV cache is reserved for slots')
+
+vllm_cfg = VllmConfig(
+    model=str(MODEL_PATH),
+    port=8000,
+    host='127.0.0.1',
+    tool_call_parser='gemma4',
+    reasoning_parser='gemma4',
+    max_model_len=32768,
+    dtype='bfloat16' if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else 'auto',
+    gpu_memory_utilization=0.90,
+    enable_auto_tool_choice=True,
+    tensor_parallel_size=tp_size,
+    startup_timeout=60 * 20,
+    **lora_kwargs,
+)
+server_instance = VllmServer(vllm_cfg, adapter_manifest=adapters)
+server_instance.start()
+print(f'vLLM server started on {server_instance.base_url} (tp={tp_size})')
+
+# Register model and LoRA adapter aliases for Google ADK
+models = server_instance.create_model_registry(
+    aliases=[declared_model, TARGET_MODEL_NAME],
+    model_prefix='openai/',
+    api_key=INFERENCE_API_KEY,
+)
+```
+
 ## Cell C - Preserve previous results
 
 - **Where it goes:** Right BEFORE the eval cell, and only if a `results/` folder from an earlier run already exists in this session.

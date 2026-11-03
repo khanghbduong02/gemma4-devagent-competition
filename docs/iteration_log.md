@@ -2404,6 +2404,17 @@ Cell A's pins move with the bundle (28 calls, 5.5 min, 4096, `## Hard limits`,
 "calls 4-6, first edit", "by call 22"), so mounting the stale v29 dataset now
 fails loudly at Cell A instead of quietly serving 1536/20/4.5 again.
 
+The adapter was still being paid for in a second place: the notebook's vLLM cell
+hardcoded `enable_lora=True, max_loras=8, max_lora_rank=128`, so even a
+prompt-only bundle reserved eight rank-128 LoRA slots out of the KV cache before
+a single token was generated. That cell now sizes the reservation from the bundle
+it is serving - LoRA off when `adapters/` is empty, one slot at the rank its
+`adapter_config.json` declares otherwise - and prints `LoRA off: ...` or
+`LoRA on: N adapter(s) ...` before the server starts, so the log names the arm.
+It is registered as **Cell S** (`notebooks/cells/start_vllm.py`, cell
+`41440d7b`) from now on, which means the change is importable from this repo
+instead of a hand edit in the Kaggle editor.
+
 **Bands for the v30 score (pre-registered, one submission).**
 
 - **>= 0.13 (8+ tasks)**: the budget/prompt recipe is worth at least the best
