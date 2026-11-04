@@ -93,6 +93,15 @@ assert "## Pace: spend the clock like this" in system_flat, (
 )
 assert "{problem_description}" in system_flat, "system.md lost the repeated issue"
 assert "mandatory input parameters" in system_flat, "system.md lacks the malformed-call rule"
+assert "its LAST argument never arrived" in system_flat, (
+    "system.md rule 8 no longer says a malformed call lost its last argument"
+)
+assert "35 malformed" in system_flat, (
+    "system.md rule 8 lost the measured escalation evidence"
+)
+assert "switch to `write_file` with the whole file" in system_flat, (
+    "system.md rule 8 has no escape from a repeatedly failing edit_file"
+)
 # v30: the budget in the prompt must equal the budget in eval_config.yaml - a
 # bundle whose prompt still says 20 calls paces to 20 calls while the clock runs
 # to 28, which is exactly the mismatch that produced the v29 empties.
@@ -108,7 +117,11 @@ assert "calls 4-6, first edit" in system_flat, "system.md lacks the first-edit m
 assert "by call 22" in system_flat, "system.md lacks the submit-by-call-22 milestone"
 assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
 assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
-assert "No heredocs and no scratch scripts" in system_flat, "system.md lacks the no-heredoc rule"
+assert "No heredocs, and no scratch files at all" in system_flat, "system.md lacks the no-heredoc rule"
+assert "reproduction script you leave behind" not in system_flat
+assert "the patch the grader applies" in system_flat, (
+    "system.md rule 10 no longer says a scratch file becomes the patch"
+)
 assert "run_skill_script" not in system_flat, "system.md still tells the agent to call the unused skill"
 assert "Never edit test files or runner configuration" in system_flat, "system.md lacks the test-file rule"
 assert "Never delete imports or definitions" in system_flat, "system.md lacks the defer-not-delete rule"
@@ -174,7 +187,9 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: v30 base-model prompts and configs are in place, all !include tags resolved")
+print("OK: v31 prompts and configs are in place, all !include tags resolved - "
+      "v31 = v30 + the malformed-call escalation (rule 8) and no-scratch-file "
+      "(rule 10) fixes for the 2026-11-03 traces")
 print("sampling:", sampling)
 print("eval_config:", ev)
 
@@ -860,7 +875,7 @@ patch_src_layout_shadowing(data_dir=globals().get('DATA_DIR'))
 
 # v28: a fresh tag, so a second attempt in the same session cannot silently reuse
 # trained-v27 checkpoints (the loop below skips any task with a saved detail).
-RUN_TAG = 'v30-budget28'
+RUN_TAG = 'v31-patch-hygiene'
 HOLDOUT_SAMPLE = [
     'fastapi_15661', 'fastapi_15588', 'fastapi_15589', 'fastapi_15280', 'fastapi_15023',
     'rich_4077', 'rich_4070', 'rich_4079', 'rich_3934', 'rich_3676',
@@ -1079,6 +1094,14 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?/)|(^|/)test_[^/]*\.py$|(^|/)conftest\.p
 # test after the edits; the count says whether that step happened at all.
 SMOKE_RE = re.compile(r"-c.{0,8}\b(from|import)\b")
 
+# v31 check: the patch is the workspace diff, so a scratch script the agent
+# leaves in the repo ships as the submission - v30 lost one task whose entire
+# patch was a `repro.py` that never touched the bug. Count what was written
+# that was never meant to be shipped.
+SCRATCH_RE = re.compile(
+    r"^(?:repro|scratch|tmp|temp|check|try|debug|probe)[\w\-]*\.(?:py|txt|md)$", re.I
+)
+
 
 def patch_stats(patch):
     """Line counts plus the iteration-8 checks: deleted imports, test-file paths."""
@@ -1106,6 +1129,7 @@ print(f"{'task':<18}{'steps':>6}{'calls':>7}{'edit_fail':>10}{'cmd_err':>8}"
       f"{'dup_calls':>10}{'repeat_run':>11}{'edits':>7}{'git_reset':>10}"
       f"{'submitted':>10}{'tokens':>10}")
 
+run_malformed = run_scratch = 0
 for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     t = json.load(open(path))
     steps = t["steps"]
@@ -1116,6 +1140,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     submitted = False
     failed_previews = []
     malformed = empty_search = 0
+    scratch_writes = []
     first_edit = None
     read_calls = test_edits = call_no = 0
     import_smokes = 0
@@ -1140,6 +1165,9 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
                     target = str(args.get("filepath") or args.get("file_path") or args.get("path") or "")
                 if TEST_PATH_RE.search(target):
                     test_edits += 1
+                base = target.replace("\\", "/").rsplit("/", 1)[-1]
+                if SCRATCH_RE.match(base) and not TEST_PATH_RE.search(target):
+                    scratch_writes.append(target)
             cmd = json.dumps(args, default=str)
             if name == "run_command" and SMOKE_RE.search(cmd):
                 import_smokes += 1
@@ -1191,12 +1219,19 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print("   analyzer prompt loaded ([analyzer v5] seen in trace):", "[analyzer v5]" in json.dumps(t, default=str))
 
     print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
+    print(f"   SCRATCH files written into the repo (they ship in the patch): {scratch_writes or 'none'}")
+    run_malformed += malformed
+    run_scratch += len(scratch_writes)
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
     if len(failed_previews) > 4:
         print(f"   ... and {len(failed_previews) - 4} more failed edits")
 
 print("=" * 90)
+print(f"v31 patch-hygiene check: {run_malformed} malformed tool calls, "
+      f"{run_scratch} scratch files written into the repo "
+      "(v30 baseline: 38 malformed in 269 calls; 6/10 tasks wrote one, 2/10 "
+      "submitted only that)")
 
 # Per-task outcome from the checkpoint files written by the eval cell
 details_dir = None

@@ -70,10 +70,17 @@ submission, and 0.17 is the base model's only number.
 
 ## What is left on the table
 
-0.24 - 0.17 is 0.07, about four tasks, and the next lever has to be one that
-changes what the agent does per task, not one that changes its weights. At 12.6 s
-a call, 28 calls need 353 s and the clock allows 330, so the clock still expires
-before the call cap - the inverse of the public calibration, where the cap fires
-first and the agent stops cleanly. Dropping to 24 calls (302 s) puts the cap back
-in front of the clock at no wall-clock cost: 120 tasks x 5.5 min is 11.0 h of the
-12 h budget, unchanged.
+0.24 - 0.17 is 0.07, about four tasks, and the next lever has to change what the
+agent does per task - not its weights, and not its budget. The budget question is
+settled by the traces: `rich_4070` made **41 tool calls under a 28-call cap** and
+`fastapi_15023` made 32, so the cap does not enforce itself, and cutting it to 24
+would have changed neither task.
+
+What the 269 calls do show is two tool defects: **38 calls rejected for a missing
+argument** (14% of the run, concentrated in one 35-call repeat loop that ended a
+task with an empty patch) and **10 scratch files written inside the repo** by 6 of
+the 10 tasks, two of which then submitted nothing but that file. v31 - published
+2026-11-04, v30 plus a malformed-call escalation in rule 8 and a no-scratch-files
+rule 10 - targets exactly those, and Cell E now counts both per run. The change and
+its pre-registered decision rule are in
+[iteration_log.md](iteration_log.md#2026-11-04---v31-the-v30-traces-name-two-tool-defects-worth-fixing-and-the-cap-is-not-one).

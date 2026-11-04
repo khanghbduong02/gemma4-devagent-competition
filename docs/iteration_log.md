@@ -2531,3 +2531,74 @@ where the cap fires first and the agent stops cleanly. 24 calls needs 302 s and
 puts the cap back in front of the clock at unchanged wall time (120 x 5.5 min =
 11.0 h of the 12 h budget, and Cell A's 5.5 min pin still holds). That is the
 cheapest untried single change on the arm that just scored 0.17.
+
+## 2026-11-04 - v31: the v30 traces name two tool defects worth fixing, and the cap is not one
+
+v30 scored 0.17 on a bundle that reads its own failures. The 2026-11-03 traces
+(`results/traces/*.json`, 10 tasks, 269 tool calls) were re-read call by call, and
+two defects are mechanical rather than a matter of self-discipline:
+
+| | count | where |
+|---|---|---|
+| tool calls rejected as `mandatory input parameters are not present` | **38 of 269 (14%)** | `rich_4070` 34, `fastapi_15023` 4 |
+| scratch `.py` files written inside the repo | **10, in 6 of 10 tasks** | `rich_3934` 4, `rich_4079` 3, `rich_4077` 2, `fastapi_15589` 1 |
+
+`rich_4070` is the whole case for the first row: call 8's edit **succeeded**, then
+calls 9-43 were 35 identical `edit_file` calls whose `old_string` never arrived.
+Each came back with the same error, each cost ~7 s of model time, and the task
+ended at the 330 s clock with a 41-call trace, no `submit_patch` and an empty
+patch. Prompt rule 8 said "re-issue it once" and the model re-issued it 35 times -
+the rule named the error but gave no exit.
+
+The second row is why `rich_4077` scored zero: its graded patch was a single new
+`repro.py`, 14 lines, and `rich/file_proxy.py` was never touched. The patch is the
+workspace diff, so anything left in the repo *is* the submission - rule 10 said
+"`rm` scratch files before submitting", which assumes a submit step that 4 of 10
+tasks never reached.
+
+**What v31 changes** (published 2026-11-04 as a new version of
+`bokhangnghunh/gemma4-devagent-submission`, 6 files, 16,010 B, no `adapters/`):
+
+- rule 8 now names the mechanism (the call was cut off and its **last** argument
+  never arrived), demands a *shorter* retry (1-3 line anchor), and, if the shorter
+  call also fails, forbids `edit_file` on that file for the rest of the task in
+  favour of `write_file` with the whole file. The 35-call case is in the rule.
+- rule 10 is now "no scratch files at all": test behaviour with one
+  `python3 -c "..."` command, and if a file is created anyway, `rm` it in the very
+  next call - not "before submitting".
+- `prompts/system.md` 8,444 -> 9,163 B; nothing else in the bundle changed
+  (28 calls / 5.5 min / 80 turns / 240 s / 4096 / `ARM = 'base'`).
+- Cell A pins both new rules and now prints `OK: v31 ...` so the mount names its
+  own arm; `eval_details` moves to `eval_details_v31-patch-hygiene`.
+- Cell E counts both defects itself: a per-task `SCRATCH files written` line and a
+  run summary `v31 patch-hygiene check: N malformed tool calls, M scratch files`.
+  Run against the v30 traces it reproduces the table above exactly, so the next
+  run reports whether the fix landed without anyone re-reading 269 calls.
+
+**What was considered and rejected:** cutting `max_tool_calls` 28 -> 24 so the cap
+would expire before the clock. The traces kill that argument - `rich_4070` made 41
+tool calls under a 28 cap and `fastapi_15023` 32, so the cap does not enforce
+itself and a smaller number would not have changed either task. The budget stays.
+
+**A publish trap this session hit.** `kaggle datasets version -p submission`
+uploaded the untracked local `submission/adapters/` (43 MB twice, with its `old/`
+copy) because they exist on disk and are only gitignored. That version would still
+have run the base arm - Cell R deletes `adapters/` when `ARM = 'base'` - but it is
+not the bundle the docs describe. Publish from a staging directory holding exactly
+the six shipped files (`agent.yaml`, `eval_config.yaml`, `prompts/*`, `configs/*`,
+`sub_agents/*`, plus `dataset-metadata.json` for the CLI to read), which is
+`.freebuff/staging/v31` this time. Verified with `datasets files`: six files, no
+`adapters/`, `prompts/system.md` 9,163 B.
+
+**Decision rule for the next score, written before it lands.** v30 is the arm:
+0.17. v31 differs from it only in the two rules above.
+
+- **>= 0.20** - the patch-hygiene fix paid; keep the arm and spend the next change
+  on the remaining pacing defect (first edit at call 11 median, `pytest` in 1 of 10
+  tasks), which no prose rewrite has moved yet.
+- **0.14 - 0.20** - neutral, within the ~3-task noise band. Keep the rules (they
+  cannot cost a task: they only remove calls that return errors and files that
+  should not ship) and look for a lever outside the prompt.
+- **<= 0.14** - two tasks below the arm. Re-point the session at the v30 dataset
+  version and re-measure before touching anything else; that version's six files
+  are unchanged and recoverable.

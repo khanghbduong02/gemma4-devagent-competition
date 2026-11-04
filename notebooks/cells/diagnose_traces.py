@@ -27,6 +27,14 @@ TEST_PATH_RE = re.compile(r"(^|/)(tests?/)|(^|/)test_[^/]*\.py$|(^|/)conftest\.p
 # test after the edits; the count says whether that step happened at all.
 SMOKE_RE = re.compile(r"-c.{0,8}\b(from|import)\b")
 
+# v31 check: the patch is the workspace diff, so a scratch script the agent
+# leaves in the repo ships as the submission - v30 lost one task whose entire
+# patch was a `repro.py` that never touched the bug. Count what was written
+# that was never meant to be shipped.
+SCRATCH_RE = re.compile(
+    r"^(?:repro|scratch|tmp|temp|check|try|debug|probe)[\w\-]*\.(?:py|txt|md)$", re.I
+)
+
 
 def patch_stats(patch):
     """Line counts plus the iteration-8 checks: deleted imports, test-file paths."""
@@ -54,6 +62,7 @@ print(f"{'task':<18}{'steps':>6}{'calls':>7}{'edit_fail':>10}{'cmd_err':>8}"
       f"{'dup_calls':>10}{'repeat_run':>11}{'edits':>7}{'git_reset':>10}"
       f"{'submitted':>10}{'tokens':>10}")
 
+run_malformed = run_scratch = 0
 for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     t = json.load(open(path))
     steps = t["steps"]
@@ -64,6 +73,7 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     submitted = False
     failed_previews = []
     malformed = empty_search = 0
+    scratch_writes = []
     first_edit = None
     read_calls = test_edits = call_no = 0
     import_smokes = 0
@@ -88,6 +98,9 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
                     target = str(args.get("filepath") or args.get("file_path") or args.get("path") or "")
                 if TEST_PATH_RE.search(target):
                     test_edits += 1
+                base = target.replace("\\", "/").rsplit("/", 1)[-1]
+                if SCRATCH_RE.match(base) and not TEST_PATH_RE.search(target):
+                    scratch_writes.append(target)
             cmd = json.dumps(args, default=str)
             if name == "run_command" and SMOKE_RE.search(cmd):
                 import_smokes += 1
@@ -139,12 +152,19 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
     print("   analyzer prompt loaded ([analyzer v5] seen in trace):", "[analyzer v5]" in json.dumps(t, default=str))
 
     print(f"   MALFORMED tool calls (missing required args): {malformed} | EMPTY search_similar_code results: {empty_search}")
+    print(f"   SCRATCH files written into the repo (they ship in the patch): {scratch_writes or 'none'}")
+    run_malformed += malformed
+    run_scratch += len(scratch_writes)
     for pv in failed_previews[:4]:
         print("   failed edit old_string:", pv)
     if len(failed_previews) > 4:
         print(f"   ... and {len(failed_previews) - 4} more failed edits")
 
 print("=" * 90)
+print(f"v31 patch-hygiene check: {run_malformed} malformed tool calls, "
+      f"{run_scratch} scratch files written into the repo "
+      "(v30 baseline: 38 malformed in 269 calls; 6/10 tasks wrote one, 2/10 "
+      "submitted only that)")
 
 # Per-task outcome from the checkpoint files written by the eval cell
 details_dir = None

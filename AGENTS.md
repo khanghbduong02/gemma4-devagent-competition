@@ -99,7 +99,13 @@ but each attempt re-uploads 39 MB). And a version that reports `Ready` is not
 immediately downloadable: `404 ... DownloadDataset` for a few minutes is
 expected, not a broken publish. Third trap (2026-10-20): without
 `--dir-mode zip`, `datasets version -p <dir>` prints `Skipping folder:` per
-subfolder mid-log yet still creates the version — grep the log for it.
+subfolder mid-log yet still creates the version — grep the log for it. Fifth trap (2026-11-04): pointing `-p` at `submission/` uploads the
+untracked local `submission/adapters/` as well - 43 MB, twice, `old/` included -
+because gitignore does not stop the uploader. Publish from a staging directory
+holding exactly the six shipped files (`agent.yaml`, `eval_config.yaml`,
+`prompts/*`, `configs/*`, `sub_agents/*`, plus `dataset-metadata.json` for the
+CLI to read), then prove it with `datasets files`: six files, no `adapters/`,
+and `prompts/system.md` the size you just wrote.
 Fourth data point the same day: `datasets download` 404ing for ~40 minutes
 across three fresh versions while the SFT set downloads fine is dataset-side;
 `datasets files` proving the tree is the fallback evidence, with the
@@ -185,6 +191,10 @@ must expire before the clock at the public calibration (28 x 8.68 s = 243 s of a
 that says 20 calls while the config allows 28 paces the agent to 20.
 `tests/...` aside, `notebooks/cells/verify_prompts.py` pins both numbers and
 Cell A fails loudly on a stale mount.
+The call cap is *soft*: `rich_4070` ran 41
+tool calls under a 28-call cap on 2026-11-03 and `fastapi_15023` ran 32, so the
+cap never cuts a task short and no budget change can be justified by "the cap
+fires before the clock". The clock is the only hard stop.
 
 ## Talk: every reply ends with numbered steps
 The user wants step-by-step guidance, not just a status report. Every
