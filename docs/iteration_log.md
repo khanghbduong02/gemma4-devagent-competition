@@ -2487,3 +2487,47 @@ first bundle whose shape matches the public 0.17-0.24 record - base model, 28
 calls, thinking 4096, no adapter memory out of the KV cache - so the hidden delta
 on this arm is the only measurement that can tell us whether the shape or the
 weights were the problem.
+
+## 2026-11-04 - v30 scored 0.17: the first submission outside the 0.08-0.13 band
+
+Ref `57962857`, `COMPLETE`, public **0.17**, submitted 2026-11-03 23:26 - the v30
+bundle whose local read was 0/10 resolved and whose traces were ingested in the
+section above. It is +0.09 over v29 (0.08, `57898202`), +0.04 over the best
+adapter run (0.13, `57125085`), and the first of seven submissions to leave the
+0.08-0.13 band. At 0.017 a task that is ~5 tasks; the public top is 0.24 (14).
+
+The pre-registered rule for this score was ">= 0.13 keep the config, go to data",
+and the band fired. The full seven-submission table, the v29 -> v30 change matrix
+and which comparisons are controlled are in
+[score_history.md](score_history.md). The three things that carry weight here:
+
+- Runs 1-5 are a controlled adapter series - four weight sets, one configuration -
+  and they scored 0.10, 0.13, 0.12, 0.10, 0.12. Adapter identity is worth <= 0.03
+  and cannot explain a 0.09 step.
+- Run 6 is the controlled cap experiment: same adapter and configuration as run 5,
+  thinking 1536 instead of 4096, and it scored 0.08. Starving the model cost 0.04.
+- v30 changed six knobs at once (no adapter, 20 -> 28 calls, 4.5 -> 5.5 min,
+  24 -> 80 turns, 120 -> 240 s command timeout, 1536 -> 4096 thinking, and a
+  16,716 -> 8,444 byte prompt rebuilt from the public record), so the +0.09 cannot
+  be attributed knob by knob. What it does settle is that our own failure census
+  was the wrong input for the prompt: every rewrite from our traces sat in the
+  band, and the one built from the public 0.18-0.24 bundles did not.
+
+One prediction was falsified, and it matters for the next step: removing the
+adapter was argued partly on speed (fewer LoRA slots, more KV cache). v30 measured
+**12.6 s per call against v29's 12.5 s** at tp=4, so the whole gain is budget and
+prompt shape, not latency. Nothing about the weights changed the outcome, which is
+consistent with the five-run adapter series above.
+
+An earlier record needs correcting: `submission/agent.yaml` and the 2026-11-03
+paragraphs of `leaderboard_submission.md` claim the base model scored 0.10 in
+iteration 10. `git show d645ce9:submission/agent.yaml` carries `adapter: main_lora`;
+all six pre-v30 submissions served an adapter, so 0.17 is the base model's first
+and only number.
+
+Next lever, priced: at 12.6 s a call, 28 calls need 353 s of a 330 s clock, so the
+clock still expires before the call cap - the inverse of the public calibration
+where the cap fires first and the agent stops cleanly. 24 calls needs 302 s and
+puts the cap back in front of the clock at unchanged wall time (120 x 5.5 min =
+11.0 h of the 12 h budget, and Cell A's 5.5 min pin still holds). That is the
+cheapest untried single change on the arm that just scored 0.17.

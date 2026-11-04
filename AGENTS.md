@@ -167,7 +167,9 @@ score lands, read the decision rule that was written down for it
 ([training_plan.md](docs/training_plan.md), "Decision rule for the result") and
 report which band fired - at 0.13 that is "moved, by the smallest margin the
 rule resolves", not a win of unknown size. Record every score with its
-platform ref (`kaggle competitions submissions <comp>`, which also gives the
+platform ref in [docs/score_history.md](docs/score_history.md) - one row per
+submission: ref, arm, adapter, budget, thinking, prompt size, what changed - so
+the next session compares against a table instead of a memory (`kaggle competitions submissions <comp>`, which also gives the
 `publicScore`/status and, with `submission-limits`, whether the day's quota
 was spent) - never a score from memory or a screenshot alone.
 

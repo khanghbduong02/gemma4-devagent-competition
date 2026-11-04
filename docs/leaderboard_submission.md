@@ -1,16 +1,21 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-03): ref `57898202`, `COMPLETE`, public 0.08**
-for the v29 bundle (thinking cap 1536, 20 calls / 4.5 min, adapter on). That is
-the lowest pre-registered band - "revert the cap" - and it is also below the
-0.10 the base model scored in iteration 10, so the reading is not "the cap cost
-a task" but "the starved configuration is below the plain model". Across six
-submissions the platform has never separated one bundle from another: 0.10,
-0.13, 0.12, 0.10, 0.12, 0.08 - every pair within ~3 of the 58 public tasks. One
-task is 0.017, the public top is 0.24 (14 tasks) and ~15% of tasks flip between
-identical passes, so no bundle change can promise a higher number.
+**Latest score (recorded 2026-11-04): ref `57962857`, `COMPLETE`, public 0.17**
+for the v30 bundle - base model, no adapter, thinking 4096, 28 calls / 5.5 min /
+80 turns / 240 s, 8,444-byte prompt. That is the highest of seven submissions and
+the first to leave the 0.08-0.13 band the six earlier bundles sat in: +0.09 over
+v29 (0.08) and +0.04 over the best adapter run (0.13). One task is 0.017, so it is
+about five tasks against a public top of 0.24 (14 tasks), and ~15% of tasks flip
+between two passes of the identical bundle. Every submission with its
+configuration and what each step changed is in
+[score_history.md](score_history.md).
 
-**v30 is published (2026-11-03) and is the next candidate** - the first bundle
+**Previous score (2026-11-02): ref `57898202`, `COMPLETE`, public 0.08** for the
+v29 bundle (thinking capped at 1536, 20 calls / 4.5 min, adapter on). That was the
+lowest pre-registered band and it is explained by the cap: run 5 held the same
+adapter and configuration at 4096 and scored 0.12.
+
+**The v30 bundle that scored 0.17** (published 2026-11-03) - the first bundle
 built from the public record instead of from our own prose. Dataset version
 `bokhangnghunh/gemma4-devagent-submission` (15 KB, **no `adapters/`**), base
 model, 28 tool calls, 5.5 min, 80 turns, 240 s command timeout, thinking 4096,

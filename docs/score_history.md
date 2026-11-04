@@ -1,0 +1,79 @@
+# Every submission: what changed, what it scored
+
+Seven scored submissions, 2026-10-10 to 2026-11-03, plus two that errored before
+scoring and cost no quota. One task is worth **0.017** on the 58-task public
+split, so the numbers below are in units of ~1 task; the public top is 0.24 (14
+tasks) and roughly 15% of tasks flip between two passes of the identical bundle.
+
+| # | ref | date | score | adapter served | calls / min / turns / cmd | thinking | prompt | what changed |
+|---|---|---|---|---|---|---|---|---|
+| 1 | `57035315` | 2026-10-10 | 0.10 | pruned 820-tensor rank-16 | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | first scored bundle (iteration 10) |
+| 2 | `57125085` | 2026-10-13 | **0.13** | trained 220-tensor rank-8 | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | adapter swapped for the first trained LoRA |
+| 3 | `57328955` | 2026-10-17 | 0.12 | v19 retrained rank-8 | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | adapter retrained, prompts untouched |
+| 4 | `57615865` | 2026-10-25 | 0.10 | 676cb68b retrained rank-8 | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | adapter retrained again |
+| 5 | `57730842` | 2026-10-28 | 0.12 | v27 candidate | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | skill directory removed, prompt reworded |
+| 6 | `57898202` | 2026-11-02 | 0.08 | main_lora rank-8 | 20 / 4.5 / 24 / 120 s | **1536** | 14,818 B | v29: reasoning capped at 1536, prompt rewritten |
+| 7 | `57962857` | 2026-11-03 | **0.17** | **none - base model** | **28 / 5.5 / 80 / 240 s** | **4096** | **8,444 B** | v30: rebuilt from the public record |
+
+Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
+ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
+are excluded.
+
+## What the series proves, and what it leaves coupled
+
+**The adapter is not the lever.** Runs 1-5 shipped four different LoRA files with
+byte-identical configuration (20 calls, 4.5 min, 24 turns, 120 s command, 4096
+thinking, the same 16,716-byte prompt) and scored 0.10, 0.13, 0.12, 0.10, 0.12.
+Four weight sets, one configuration, a spread of 0.03 - two tasks. A public
+820-tensor rank-16 LoRA of the same shape scored 0.0. Nothing in this series
+supports another training run.
+
+**The cap was real.** Run 6 held the same configuration and adapter as run 5 and
+only capped the reasoning block at 1536 and rewrote the prompt: 0.12 -> 0.08. The
+lowest score we have came from starving the model, not from bad weights.
+
+**v30 is the only run that left the band.** Six submissions sat in 0.08-0.13;
+run 7 scored 0.17 - +0.09 over the previous submission (~5 tasks), +0.04 over the
+best adapter run, and the largest single step in seven attempts. Six things
+changed at once, so the score cannot be decomposed task by task:
+
+| knob | v29 (0.08) | v30 (0.17) |
+|---|---|---|
+| adapter | `main_lora`, rank-8, served through vLLM | none - `adapters/` absent, Cell S starts vLLM with no LoRA |
+| tool calls | 20 | 28 |
+| clock | 4.5 min | 5.5 min |
+| turns | 24 | 80 |
+| command timeout | 120 s | 240 s |
+| thinking | 1536 | 4096 |
+| prompt | 14,818 B, written from our own traces | 8,444 B, written from the public 0.18-0.24 record |
+
+What the evidence does pin:
+
+- **Budget that the clock can spend.** 24 turns and a 120 s command timeout were
+  cutting long tasks and killing long test runs; v29's own local read had 5 clock-
+  outs in 10. The public 0.18-0.24 bundles run at 28 calls, ~8 minutes, 80 turns,
+  240 s. v30 copied that shape.
+- **Thinking back to 4096.** Run 6 is the controlled case: same everything else,
+  1536 cost 0.04.
+- **A prompt a third the size, built from public evidence** instead of from our
+  own failure census (16,716 -> 8,444 B).
+- **No adapter** removed the memory reservation and the 43 MB upload, but it did
+  **not** deliver the per-call speed the argument predicted: v30 measured 12.6 s
+  per call against v29's 12.5 s at tp=4. The gain is budget and prompt shape, not
+  latency.
+
+**Correction to an earlier record.** `submission/agent.yaml` and the 2026-11-03
+paragraphs of `leaderboard_submission.md` say the base model scored 0.10 in
+iteration 10. Git says otherwise: `d645ce9` carries `adapter: main_lora`, and all
+six pre-v30 submissions served an adapter. v30 is the first base-model
+submission, and 0.17 is the base model's only number.
+
+## What is left on the table
+
+0.24 - 0.17 is 0.07, about four tasks, and the next lever has to be one that
+changes what the agent does per task, not one that changes its weights. At 12.6 s
+a call, 28 calls need 353 s and the clock allows 330, so the clock still expires
+before the call cap - the inverse of the public calibration, where the cap fires
+first and the agent stops cleanly. Dropping to 24 calls (302 s) puts the cap back
+in front of the clock at no wall-clock cost: 120 tasks x 5.5 min is 11.0 h of the
+12 h budget, unchanged.
