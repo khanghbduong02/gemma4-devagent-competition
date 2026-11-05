@@ -1,9 +1,12 @@
 # Every submission: what changed, what it scored
 
 Seven scored submissions, 2026-10-10 to 2026-11-03, plus two that errored before
-scoring and cost no quota. One task is worth **0.017** on the 58-task public
-split, so the numbers below are in units of ~1 task; the public top is 0.24 (14
-tasks) and roughly 15% of tasks flip between two passes of the identical bundle.
+scoring and cost no quota.
+Every attempt - submissions, local reads, and the arms that were never submitted
+- is in [experiments.md](experiments.md).
+One task is worth **0.017** on the 58-task public split, so the numbers below are
+in units of ~1 task; the public top is 0.24 (14 tasks) and roughly 15% of tasks
+flip between two passes of the identical bundle.
 
 | # | ref | date | score | adapter served | calls / min / turns / cmd | thinking | prompt | what changed |
 |---|---|---|---|---|---|---|---|---|
