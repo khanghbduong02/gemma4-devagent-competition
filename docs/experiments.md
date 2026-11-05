@@ -283,8 +283,10 @@ next*, written in the same shape the agent produces at run time.
 - **the translation of a diff into calls** - `edit_file` per file, `write_file`
   for new files, `submit_patch()` last. The competition gives a patch; the agent
   has to emit calls, so the patch is rewritten into the calls that produce it;
-- **a replay check** - all 129 tasks attempted, 105 survived, because a diff that
-  does not apply to its own starting code cannot teach anything;
+- **a replay check** - every emitted call is applied to the task's own starting
+  code before the row is written, so a diff that would not apply never becomes a
+  lesson. Three patches over the 40,000-character cap were chunked back in, and
+  the final split is 105 train + 24 hold-out, nothing skipped;
 - **row `meta`** - patch sha256, call count, per-file edit counts, `verified`;
 - **76 rows we rolled out ourselves** - the first calls of a run that really did
   solve the task, plus the call the agent actually made next. The only rows not
