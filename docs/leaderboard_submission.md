@@ -1,6 +1,15 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-04): ref `57962857`, `COMPLETE`, public 0.17**
+**Latest score (recorded 2026-11-05): ref `58005205`, `COMPLETE`, public 0.13**
+for the v31 bundle - v30 plus two tool-hygiene rules, base model, thinking 4096,
+28 calls / 5.5 min / 80 turns / 240 s, 9,163-byte prompt. That is 0.04 below the
+0.17 arm and lands on the best adapter run, so the pre-registered third band
+fired (`<= 0.14`): **do not add another change next - re-point the session at the
+v30 version and repeat it**, because ~15% of tasks flip between passes and one
+score per arm cannot rank the two. The reasoning and the exact follow-up are in
+[iteration_log.md](iteration_log.md).
+
+**Previous score (2026-11-03): ref `57962857`, `COMPLETE`, public 0.17**
 for the v30 bundle - base model, no adapter, thinking 4096, 28 calls / 5.5 min /
 80 turns / 240 s, 8,444-byte prompt. That is the highest of seven submissions and
 the first to leave the 0.08-0.13 band the six earlier bundles sat in: +0.09 over
@@ -10,7 +19,7 @@ between two passes of the identical bundle. Every submission with its
 configuration and what each step changed is in
 [score_history.md](score_history.md).
 
-**Ready to submit (published and run 2026-11-05): v31**, dataset version
+**Scored 0.13 (was "ready to submit"): v31**, dataset version
 source id `21695033`, 16,010 B bundle, `prompts/system.md` 9,163 B - v30 with two
 rules rewritten from the 2026-11-03 traces (rule 8: a rejected call is one whose
 last argument was cut off, retry shorter, then switch to `write_file`; rule 10: no

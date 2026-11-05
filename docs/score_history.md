@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Seven scored submissions, 2026-10-10 to 2026-11-03, plus two that errored before
+Eight scored submissions, 2026-10-10 to 2026-11-05, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -17,10 +17,27 @@ flip between two passes of the identical bundle.
 | 5 | `57730842` | 2026-10-28 | 0.12 | v27 candidate | 20 / 4.5 / 24 / 120 s | 4096 | 16,716 B | skill directory removed, prompt reworded |
 | 6 | `57898202` | 2026-11-02 | 0.08 | main_lora rank-8 | 20 / 4.5 / 24 / 120 s | **1536** | 14,818 B | v29: reasoning capped at 1536, prompt rewritten |
 | 7 | `57962857` | 2026-11-03 | **0.17** | **none - base model** | **28 / 5.5 / 80 / 240 s** | **4096** | **8,444 B** | v30: rebuilt from the public record |
+| 8 | `58005205` | 2026-11-05 | 0.13 | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31: v30 + malformed-call escalation (rule 8) + no-scratch-files (rule 10) |
 
 Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
 ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
 are excluded.
+
+**v31 gave back most of v30's gain: 0.13** (ref `58005205`, `COMPLETE`,
+2026-11-05). The pre-registered third band fired - `<= 0.14`, "two tasks below
+the arm, re-point the session at the v30 dataset version and re-measure before
+touching anything else". It is 2.4 tasks below v30's 0.17, and it lands exactly
+on the best adapter run (0.13, 2026-10-13). So the eight scores now read 0.10,
+0.13, 0.12, 0.10, 0.12, 0.08, 0.17, 0.13.
+
+That band boundary is doing a lot of work on very little signal. The same table's
+opening note says ~15% of tasks flip between two passes of the identical bundle -
+about 0.15 - so 0.17 and 0.13 cannot be told apart from one submission each, and
+the two rules v31 added were supposed to be free ("they cannot cost a task: they
+only remove calls that return errors and files that should not ship"). Either
+they were not free, or the arm moved by noise. One more submission settles
+neither question; a repeat of the v30 arm does, which is why the band's action is
+a re-measure rather than a ninth idea.
 
 ## What the series proves, and what it leaves coupled
 

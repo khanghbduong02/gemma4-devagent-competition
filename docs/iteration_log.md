@@ -2653,3 +2653,41 @@ moved.
 **Status:** v31 is published (`prompts/system.md` 9,163 B) and its score is the
 only open question. The pre-registered bands above it were written before the run
 and still apply; do not let 2/10 replace them.
+
+## 2026-11-05 - v31 scored 0.13: the third band fired, and its action is a v30 re-measure
+
+Ref `58005205`, `COMPLETE`, public **0.13**, submitted 2026-11-05 01:34 for the
+v31 bundle (`21695033` mounted, `prompts/system.md` 9,163 B, base model, 28 calls
+/ 5.5 min / 80 turns / 240 s, thinking 4096). Quota after it: 1 submission today,
+0 remaining, 8 lifetime - so nothing is pending and nothing else can be sent
+until tomorrow.
+
+**The band.** The rule written before this run (2026-11-04, above) had three:
+`>= 0.20` paid, `0.14 - 0.20` neutral, `<= 0.14` "two tasks below the arm -
+re-point the session at the v30 dataset version and re-measure before touching
+anything else". 0.17 - 0.13 = 0.04, about 2.4 tasks at 0.017/task. **The third
+band fired.**
+
+**What that does and does not mean.** It does not mean the two rules were wrong:
+rule 8 and rule 10 were justified by the v30 traces (38 malformed calls, 10
+scratch files) and removing a rejected call or a stray `repro.py` cannot cost a
+task by construction. It does mean the arm cannot be distinguished from v30 at
+this measurement resolution. The same docs note that ~15% of tasks flip between
+two passes of the identical bundle - ~0.15, larger than the 0.04 gap - so one
+submission per arm cannot rank 0.17 against 0.13. 0.13 is also exactly the best
+adapter run (2026-10-13) and inside the 0.08-0.13 band six bundles occupied, which
+is what a return to the series' centre looks like.
+
+**The action, taken literally.** Re-point the serving session's submission
+dataset at the **v30** version (published 2026-11-03, the 0.17 arm: 8,444-byte
+`prompts/system.md`, 16,010 B bundle, no `adapters/`), run it unchanged, and
+submit that. A v30 repeat that scores ~0.17 says the v31 rules cost the tasks and
+the next arm reverts them; one that scores ~0.13 says v30's 0.17 was the draw and
+the real baseline is 0.12-0.13, which changes every band written since 2026-11-03.
+Either result is worth more than a ninth prompt idea, and it is the only way to
+buy information with one submission.
+
+The version number to select is not recorded anywhere machine-readable (the CLI
+has no version listing and `datasets/view` omits ids), so the selection is by
+date in the Data panel, confirmed by Cell A printing the prompt size: 8,444 B is
+v30, 9,163 B is v31.
