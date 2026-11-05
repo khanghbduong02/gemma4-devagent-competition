@@ -250,36 +250,59 @@ contradicted that.
 
 ## 5. The training data: what the LoRA actually saw
 
-The competition's `tasks.jsonl` ships a gold `patch` for 129 tasks beside
-`problem_statement`, `test_patch` and `base_commit`, so the supervised set needed
-no rollouts - only a faithful replay of the prompt the harness really sends.
+Three words first, because everything below is these three:
 
-### How one example is made
+- **SFT (supervised fine-tuning)** - teaching by worked examples. Show the model
+  a job and the answer a good agent gave, and nudge it toward that answer. No
+  exploration, no score in the loop.
+- **LoRA** - the thing being nudged. We do not retrain Gemma's billions of
+  weights; we train one small add-on file beside the frozen model. Every
+  "adapter" in this record is that file: the one we shipped is 43,827,200 bytes,
+  220 tensors. Delete it and you have plain Gemma 4 back.
+- **gold patch** - the answer key. `tasks.jsonl` ships, for 129 tasks, the exact
+  diff that makes that repo's tests pass.
+
+So the dataset is 181 pairs of *what the agent reads* and *what it should do
+next*, written in the same shape the agent produces at run time.
+
+### How one row is made
 
 `training/export_sft.py` writes three turns per task:
 
-1. **system** - `submission/prompts/system.md` **verbatim**, `{problem_description}`
-   placeholder still in it, because that byte string is what the harness passes
-   (sha256 `a53c8e31...`, rechecked on every export).
-2. **user** - the harness's opening prompt (`HARNESS_README` 5.2): repository,
-   statement, hints, the budget read from `submission/eval_config.yaml`, the
-   instructions block captured from a returned trace (sha256 `4e17c536...`), the
-   code-graph section when that repo has a graph, and the workspace layout.
-3. **assistant** - one turn of `write_file` / `edit_file` calls that replay the
-   gold patch, then `submit_patch()`. No tool results: the gold patch is the
-   outcome, not a recorded trajectory.
+1. **The rulebook.** `submission/prompts/system.md` **verbatim** - the
+   `{problem_description}` placeholder is still inside it, because that byte
+   string is what the harness sends (sha256 `a53c8e31...`).
+2. **The job.** The harness's real opening message: repo, bug report, hints, the
+   budget read from `submission/eval_config.yaml`, the instructions block
+   captured from a returned trace (sha256 `4e17c536...`), the code-graph section
+   when that repo has a graph, and the file layout.
+3. **The answer.** One turn of `write_file` / `edit_file` calls that replay the
+   gold patch, then `submit_patch()`. There are no simulated tool results: the
+   patch is the outcome we want the agent to produce, not a transcript of a run.
+4. **The check.** Every edit is replayed against the task's own snapshot before
+   the row is written, so `verified: true` means "this diff applies to the code
+   the agent actually starts from" - true for 181 of 181 rows. Patches over
+   40,000 characters are dropped.
 
-Every edit is replayed against the task's own snapshot before the row is
-written, so `verified: true` means "this target applies to the state the agent
-actually starts from" - true for 181 of 181 rows. Patches over 40,000 characters
-are dropped.
+### One row, in plain words: `fastapi_15030`
 
-### The worked example: `fastapi_15030`, 25,624-character gold patch
+> You are the developer agent. Here is your rulebook. Here is the repo, the bug
+> report, and your budget: 28 tool calls. Act.
+>
+> *What we want back:* add `docs_src/server_sent_events/tutorial001_py310.py`,
+> change `fastapi/routing.py` in eight places, and so on across nine files -
+> eighteen calls, then `submit_patch()`.
 
-- system turn 16,692 chars; user turn 7,213 (a median row is 24,242 chars in
-  total, the largest 57,001); assistant target 18 tool calls over 9 files, 5 new.
-- the shape of that turn, trimmed to one call - note `content` is empty and the
-  `arguments` are a JSON *string*, which is what the harness parses:
+That is a 24,242-character median row (largest 57,001): a 16,692-character
+rulebook, a 7,213-character job, and the calls. No screenshots, no score, no
+"good job" - just the job and the moves that solved it.
+
+### The same row as the file stores it
+
+The last turn is a list, and each entry is one call: `name` is the tool, and
+`arguments` is its input as a JSON **string**, not a dict - that string is what
+the harness parses, so teaching it the wrong shape is what makes a call
+malformed.
 
 ```json
 {"role": "assistant", "content": "", "tool_calls": [
@@ -289,21 +312,28 @@ are dropped.
   {"type": "function", "function": {"name": "submit_patch", "arguments": "{}"}}]}
 ```
 
-A large patch becomes `edit_file` calls against existing files (`fastapi/routing.py`
-took 8 edits) and `write_file` for new ones, and the row records that split:
-`"files": [{"path": "fastapi/sse.py", "is_new": true, "edits": 1, "write_file_fallback": true}, ...]`.
+A large patch becomes `edit_file` calls against existing files
+(`fastapi/routing.py` took 8 edits) and `write_file` for new ones, and the row
+records that split: `"files": [{"path": "fastapi/sse.py", "is_new": true,
+"edits": 1, "write_file_fallback": true}, ...]`.
 
 ### What went into the four training rounds
 
 | set | rows | what it is |
 |---|---|---|
-| gold-patch examples (`iter12-sft-v3`) | 105 | one per task, the diff replayed as tool calls |
-| trajectory prefixes (`trajectory-prefix-v1`) | 76 | a real run's first k turns plus the turn it actually produced next, from `fastapi_14851/14873/14786` and `requests_6644` |
+| gold-patch examples (`iter12-sft-v3`) | 105 | the answer key for one task, rewritten as the calls that produce it |
+| trajectory prefixes (`trajectory-prefix-v1`) | 76 | the first few calls of a run that *did* solve the task, plus the call it made next - from `fastapi_14851/14873/14786` and `requests_6644` |
 | hold-out (`sft_holdout.jsonl`) | 24 | fastapi 13 / rich 8 / requests 2 / httpx 1, frozen at iteration 9, never trained on |
 
-Trained as 181 rows, 23 steps, rank 8 over q/v: 220 tensors, 43,827,200 bytes,
-`df330efd...`, shipped as dataset version 16. It did not move the leaderboard -
-the four retrains all sit inside the 0.03 band (§10).
+The hold-out is the guard against memorising: 24 tasks withheld so we could tell
+whether the model learned *the shape of a fix* or just *the answers*. Trained as
+181 rows, 23 steps, rank 8 over q/v: 220 tensors, 43,827,200 bytes, `df330efd...`,
+shipped as dataset version 16.
+
+It did not move the leaderboard - the four retrains all sit inside the 0.03 band
+(§10). Training on more of the same did not help because the data was never the
+missing piece: the agent was being scored on a prompt and a budget (§4), and no
+weight file can change either.
 
 ### The two things the data got wrong
 
