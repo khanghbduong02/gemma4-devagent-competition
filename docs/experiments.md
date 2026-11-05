@@ -12,6 +12,30 @@ Companion documents: [`score_history.md`](score_history.md) (submissions only),
 
 ---
 
+## The short version
+
+Twenty-four attempts, seven scored submissions, one sentence: **changing what
+the agent is told and what it is allowed to spend moved the score by 0.09;
+changing the model's weights moved it by 0.03.**
+
+| what changed | local read | leaderboard |
+|---|---|---|
+| four LoRA retrains at one config (runs 1-5) | 1/10 every time, the same task | 0.10 / 0.13 / 0.12 / 0.10 / 0.12 |
+| six budget knobs + rebuilt prompt + rules (v30) | 0/10 | **0.17** |
+| two repaired rules on top of v30 (v31) | 2/10 | not submitted yet |
+| thinking 4096 -> 1536 (run 6) | 2/10 | 0.08 |
+
+Three things follow, and they are the whole lesson:
+
+- **The local read cannot rank submissions.** v30 read 0/10 and scored our best
+  0.17; v28 read 2/10 and was never submitted.
+- **The token budget is the lever.** 28 calls / 5.5 min / full thinking is worth
+  more than any prompt wording we tried, and cutting thinking to 1536 cost 0.04.
+- **Tool-call hygiene is the second lever.** v31's two rules cut malformed calls
+  38 -> 6 and took the local read 0/10 -> 2/10. Its score is pending.
+
+---
+
 ## 1. How to read the two numbers
 
 **The submission score** is the only A/B. Kaggle re-runs the submitted notebook
@@ -224,7 +248,81 @@ contradicted that.
 
 ---
 
-## 5. Trajectory collection: iterations 11-15
+## 5. The training data: what the LoRA actually saw
+
+The competition's `tasks.jsonl` ships a gold `patch` for 129 tasks beside
+`problem_statement`, `test_patch` and `base_commit`, so the supervised set needed
+no rollouts - only a faithful replay of the prompt the harness really sends.
+
+### How one example is made
+
+`training/export_sft.py` writes three turns per task:
+
+1. **system** - `submission/prompts/system.md` **verbatim**, `{problem_description}`
+   placeholder still in it, because that byte string is what the harness passes
+   (sha256 `a53c8e31...`, rechecked on every export).
+2. **user** - the harness's opening prompt (`HARNESS_README` 5.2): repository,
+   statement, hints, the budget read from `submission/eval_config.yaml`, the
+   instructions block captured from a returned trace (sha256 `4e17c536...`), the
+   code-graph section when that repo has a graph, and the workspace layout.
+3. **assistant** - one turn of `write_file` / `edit_file` calls that replay the
+   gold patch, then `submit_patch()`. No tool results: the gold patch is the
+   outcome, not a recorded trajectory.
+
+Every edit is replayed against the task's own snapshot before the row is
+written, so `verified: true` means "this target applies to the state the agent
+actually starts from" - true for 181 of 181 rows. Patches over 40,000 characters
+are dropped.
+
+### The worked example: `fastapi_15030`, 25,624-character gold patch
+
+- system turn 16,692 chars; user turn 7,213 (a median row is 24,242 chars in
+  total, the largest 57,001); assistant target 18 tool calls over 9 files, 5 new.
+- the shape of that turn, trimmed to one call - note `content` is empty and the
+  `arguments` are a JSON *string*, which is what the harness parses:
+
+```json
+{"role": "assistant", "content": "", "tool_calls": [
+  {"type": "function", "function": {"name": "write_file", "arguments":
+   "{\"filepath\": \"docs_src/server_sent_events/tutorial001_py310.py\",
+     \"content\": \"from collections.abc import AsyncIterable, Iterable\n\nfrom fastapi import FastAPI\n...\"}"}},
+  {"type": "function", "function": {"name": "submit_patch", "arguments": "{}"}}]}
+```
+
+A large patch becomes `edit_file` calls against existing files (`fastapi/routing.py`
+took 8 edits) and `write_file` for new ones, and the row records that split:
+`"files": [{"path": "fastapi/sse.py", "is_new": true, "edits": 1, "write_file_fallback": true}, ...]`.
+
+### What went into the four training rounds
+
+| set | rows | what it is |
+|---|---|---|
+| gold-patch examples (`iter12-sft-v3`) | 105 | one per task, the diff replayed as tool calls |
+| trajectory prefixes (`trajectory-prefix-v1`) | 76 | a real run's first k turns plus the turn it actually produced next, from `fastapi_14851/14873/14786` and `requests_6644` |
+| hold-out (`sft_holdout.jsonl`) | 24 | fastapi 13 / rich 8 / requests 2 / httpx 1, frozen at iteration 9, never trained on |
+
+Trained as 181 rows, 23 steps, rank 8 over q/v: 220 tensors, 43,827,200 bytes,
+`df330efd...`, shipped as dataset version 16. It did not move the leaderboard -
+the four retrains all sit inside the 0.03 band (§10).
+
+### The two things the data got wrong
+
+1. **The prompt was rebuilt instead of captured.** Until 2026-10-14 the system
+   turn, the instructions block and the layout framing were reconstructed from
+   prose, and all three were wrong on 102/102 examples: the harness passes
+   `system.md` verbatim (placeholder included), section 5 is `## Instructions:`
+   with different text, and the statement is printed unmodified. Diffing a
+   returned trace's `source: system` / `source: user` steps caught it; both
+   blocks are now pinned by sha256 and the export refuses to run if they drift.
+2. **More prefixes from one task are not more data.** The 55-prefix round
+   (2026-10-20) came from exactly three fastapi traces and moved nothing, so the
+   mint pass was narrowed to resolved, diverse runs - the next round added 21
+   prefixes and still landed inside the noise. Training on the same tasks again
+   is where this line of work stops.
+
+---
+
+## 6. Trajectory collection: iterations 11-15
 
 Purpose was not scoring; it was to harvest traces that a *resolved* task could
 teach from. The gate: a run may mint a training row only when the task resolved
@@ -248,7 +346,7 @@ This is the bottleneck behind "the budget is the lever, data is the wall": at a
 
 ---
 
-## 6. Pacing: v28 and v29, and the arithmetic we had to retract
+## 7. Pacing: v28 and v29, and the arithmetic we had to retract
 
 **v28** (2026-11-01, `v28-pace`, ten pinned tasks): **2/10 resolved**
 (`rich_3676`, `rich_4077`), 6/10 non-empty, **4/10 with no edit at all - all four
@@ -289,7 +387,7 @@ series, and it says: **do not starve the reasoning budget.**
 
 ---
 
-## 7. v30: the rebuild that left the band
+## 8. v30: the rebuild that left the band
 
 v30 (2026-11-03) changed six things at once, on purpose, copying the shape of the
 public 0.18-0.24 bundles instead of our own failure census:
@@ -330,7 +428,7 @@ list.
 
 ---
 
-## 8. v31: the surgical repair, and what it actually fixed
+## 9. v31: the surgical repair, and what it actually fixed
 
 v31 (2026-11-04/05) changed exactly two prompt rules, from the v30 traces above.
 Nothing else in the bundle moved: base model, 28 calls / 5.5 min / 80 turns /
@@ -378,7 +476,7 @@ re-point at the v30 dataset version and re-measure.
 
 ---
 
-## 9. What every arm had in common, and what that proves
+## 10. What every arm had in common, and what that proves
 
 1. **Weights are worth ≤0.03.** Five LoRA runs at one config scored
    0.10/0.13/0.12/0.10/0.12, and the local read did not move at all - 1/10 with the
@@ -400,7 +498,7 @@ re-point at the v30 dataset version and re-measure.
    30 minutes) was never submitted. A local A/B cannot resolve 0.03, which is why
    no submission has ever been gated on one.
 
-## 10. The failure modes we paid for, ranked
+## 11. The failure modes we paid for, ranked
 
 | # | failure | example | cost |
 |---|---|---|---|
@@ -415,7 +513,7 @@ re-point at the v30 dataset version and re-measure.
 | 9 | invented files | iter 0/2: `scripts/release.py`, `scripts/prepare_release.py` | a whole task |
 | 10 | env gaps in the sandbox | iter 3: `inline_snapshot`, `httpbin` fixtures | not ours |
 
-## 11. What we have not tried
+## 12. What we have not tried
 
 - **Rule 8 generalised to `write_file`.** Six of v31's remaining six rejected
   calls are that one hole. Cheapest known fix, one edit.
@@ -432,7 +530,7 @@ re-point at the v30 dataset version and re-measure.
 
 ---
 
-## 12. Where the numbers live
+## 13. Where the numbers live
 
 | question | file |
 |---|---|
