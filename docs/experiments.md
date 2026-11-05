@@ -265,6 +265,36 @@ Three words first, because everything below is these three:
 So the dataset is 181 pairs of *what the agent reads* and *what it should do
 next*, written in the same shape the agent produces at run time.
 
+### Given, versus added
+
+**Given** (we did not make any of this):
+
+- the tasks - `repo`, `base_commit`, `problem_statement`, `hints_text`,
+  `test_patch` and the gold `patch`, 129 of them, in the competition's
+  `tasks.jsonl`;
+- the code each task starts from, in the competition's snapshot tar;
+- the harness's opening message. We captured it from a returned trace rather than
+  writing one, because a rebuilt prompt is a different prompt (§5, below).
+
+**Added** (everything else in a row):
+
+- **our rulebook as the system turn** - `submission/prompts/system.md`, 9,163
+  bytes of it, unchanged and unsubstituted;
+- **the translation of a diff into calls** - `edit_file` per file, `write_file`
+  for new files, `submit_patch()` last. The competition gives a patch; the agent
+  has to emit calls, so the patch is rewritten into the calls that produce it;
+- **a replay check** - all 129 tasks attempted, 105 survived, because a diff that
+  does not apply to its own starting code cannot teach anything;
+- **row `meta`** - patch sha256, call count, per-file edit counts, `verified`;
+- **76 rows we rolled out ourselves** - the first calls of a run that really did
+  solve the task, plus the call the agent actually made next. The only rows not
+  derived from the answer key;
+- **the 24-task hold-out** and the manifest (counts, budget, sha256s), so the set
+  is reproducible and memorising is detectable.
+
+What is *not* in there: invented tasks, rewritten bug reports, synthetic tests.
+Every row traces to one of the 129 official tasks.
+
 ### How one row is made
 
 `training/export_sft.py` writes three turns per task:
