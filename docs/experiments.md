@@ -191,7 +191,7 @@ counts 10, 11, 2, 9, 11, 11, 6, 6, 3, 9 against a cap of 2.
 
 ---
 
-## 4. The adapter era: four weight sets, one configuration
+## 4. The adapter era: five LoRA runs, one configuration
 
 The shape stayed fixed across all four training runs: rank 8 over q/v, 220
 tensors, 43,827,200 payload bytes - what changed was the data they were trained on
@@ -201,9 +201,9 @@ The final adapter (trained 2026-10-27, trainer revision `v27-local-only`) record
 `220 tensors / r=8 / df330efd...`
 (`df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`).
 
-Runs 1-5 shipped four different LoRA files at **byte-identical configuration**
-(20 calls / 4.5 min / 24 turns / 120 s / thinking 4096 / the same 16,716-byte
-prompt):
+Runs 1-5 all served a LoRA at **byte-identical configuration** (20 calls / 4.5 min
+/ 24 turns / 120 s / thinking 4096 / the same 16,716-byte prompt); what varied was
+the weight file, and in run 5 the prompt and the skills directory:
 
 | run | adapter | local | hidden |
 |---|---|---|---|
@@ -213,7 +213,7 @@ prompt):
 | 4 | 676cb68b retrained rank-8 | 1/10 | 0.10 |
 | 5 | v27 candidate (skills removed) | 1/10 | 0.12 |
 
-**Four weight sets, one local number, a hidden spread of 0.03 = two tasks.** A
+**Five runs, one local number, a hidden spread of 0.03 = two tasks.** A
 public 820-tensor rank-16 LoRA of the same shape scored 0.0. The local read was
 identical (1/10, the same task `rich_4077`) for both the 820-tensor and the
 220-tensor adapter, which is what a floor looks like.
@@ -381,8 +381,10 @@ re-point at the v30 dataset version and re-measure.
 
 ## 9. What every arm had in common, and what that proves
 
-1. **Weights are worth ≤0.03.** Four adapters, one config, 0.10/0.13/0.12/0.10/0.12,
-   one local number. Training again on the same 181 rows is not a lever.
+1. **Weights are worth ≤0.03.** Five LoRA runs at one config scored
+   0.10/0.13/0.12/0.10/0.12, and the local read did not move at all - 1/10 with the
+   same single task resolved - between the 820-tensor and the 220-tensor file.
+   Training again on the same data is not a lever.
 2. **Starving thinking costs 0.04.** Run 5 → run 6 is a controlled A/B: same
    adapter, same config, 1536 instead of 4096.
 3. **Prompt prose does not change call composition.** Six rewrites (iterations
