@@ -2602,3 +2602,54 @@ the six shipped files (`agent.yaml`, `eval_config.yaml`, `prompts/*`, `configs/*
 - **<= 0.14** - two tasks below the arm. Re-point the session at the v30 dataset
   version and re-measure before touching anything else; that version's six files
   are unchanged and recoverable.
+
+## 2026-11-05 - v31 local read: the malformed-call rule held, the scratch-file rule did not
+
+The v31 return (`21695033` mounted; Cell A printed the v31 label, Cell R `arm
+'base'` with no `adapters/` in the mounted bundle - the clean republish verified
+in-session). Nothing in this section is a score: the hidden number is the only
+A/B, and per the 10-task calibration a local read cannot resolve 0.03.
+
+| | v30 | v31 |
+|---|---|---|
+| resolved with non-empty patch | 0/10 | **2/10** |
+| malformed tool calls | 38 / 269 | **6 / 220** |
+| scratch files written into the repo | 10 (6 tasks) | 7 (3 tasks) |
+| clock timeouts | 4 | **2** |
+| empty patches | 9/10 | 3/10 |
+| mean per call | 12.6 s | **10.0 s** |
+| mean per task | 281 s | **221 s** |
+
+**Rule 8 worked where it applies.** `rich_4070` - the task that spent 35 calls on
+one malformed `edit_file` and never submitted - made 29 calls, 0 malformed, 11
+edits, and submitted 4,549 chars at call 29. It still failed (13 import lines
+deleted from `rich/console.py`, so the sandbox could not import it), but the loop
+that ate its budget is gone, and the run's malformed count fell by 84%.
+
+**Rule 8 does not cover `write_file`.** The 6 remaining malformed calls are one
+task, `fastapi_15661`: 6 back-to-back identical `write_file` calls with an
+incomplete argument, 338 s, empty patch, task lost. The escalation in rule 8 is
+worded for `edit_file`, and the model moved the same defect to the other writer.
+The next arm's first edit should generalise it: after one rejected call to
+*mutating* tool, shorten it, and after two, stop using that tool for the file.
+
+**Rule 10 did not hold.** 7 scratch files in 3 tasks: `fastapi_15589` (3, but it
+still submitted 2,284 chars of real patch and only timed out), `rich_3934` (3, and
+its graded patch was `repro.py` again - the same zero as v30), and `rich_4077`
+(1 `repro.py`, yet it scored: its 324-char `rich/file_proxy.py` edit is the other
+resolved task). The rule asks the model to `rm` a file after writing it; both
+failing tasks wrote the file, *ran* it as their test, and then ran out of clock.
+The instruction that would actually work is to put the test script outside the
+repo - `/tmp/probe.py` never appears in the workspace diff, so there is nothing to
+remember to delete.
+
+**Two tasks now resolve, so the next arm is not a rescue.** `rich_3676` (28 calls,
+1,762 chars) and `rich_4077` (17 calls, 324 chars) both pass. `rich_4079` and
+`fastapi_15280` still produced nothing: 28 calls each, 16 and 15 of them
+`run_command`, one edit apiece - they spend the budget investigating, which is the
+same "first edit at call 30" pacing defect v30 showed and no prompt rewrite has
+moved.
+
+**Status:** v31 is published (`prompts/system.md` 9,163 B) and its score is the
+only open question. The pre-registered bands above it were written before the run
+and still apply; do not let 2/10 replace them.

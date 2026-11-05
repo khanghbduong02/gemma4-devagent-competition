@@ -40,10 +40,10 @@ EXPECTED_SOURCES = [
     {'sourceType': 'datasetVersion', 'sourceId': 20645374},
     # Submission dataset gets a new version after the bundle is refreshed; Kaggle's
     # source id here is version-specific and must match that published version.
-    # 21642806 is the v30 (base-model, 28-call) version: the 2026-11-03 return
-    # names it, and that session's own Cell A printed the v30 pins for the mount,
-    # which is the proof the pin only records as a selection.
-    {'sourceType': 'datasetVersion', 'sourceId': 21642806},
+    # 21695033 is the v31 (base-model, 28-call, rule 8/10 rewrite) version: the
+    # 2026-11-05 return names it, and that session's own Cell A printed the v31
+    # label for the mount, which is the proof the pin only records as a selection.
+    {'sourceType': 'datasetVersion', 'sourceId': 21695033},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

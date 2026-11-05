@@ -10,6 +10,18 @@ between two passes of the identical bundle. Every submission with its
 configuration and what each step changed is in
 [score_history.md](score_history.md).
 
+**Ready to submit (published and run 2026-11-05): v31**, dataset version
+source id `21695033`, 16,010 B bundle, `prompts/system.md` 9,163 B - v30 with two
+rules rewritten from the 2026-11-03 traces (rule 8: a rejected call is one whose
+last argument was cut off, retry shorter, then switch to `write_file`; rule 10: no
+scratch files in the repo at all). Everything else is byte-identical to the 0.17
+arm: base model, 28 calls / 5.5 min / 80 turns / 240 s, thinking 4096, `ARM =
+'base'`. Its 2026-11-05 run resolved **2/10** locally (v30: 0/10) with malformed
+calls 38 -> 6, clock timeouts 4 -> 2 and 10.0 s per call, and Cell A printed the
+v31 label for the mount. That local read is a floor, not the A/B - the bands
+written before the run are in
+[iteration_log.md](iteration_log.md#2026-11-04---v31-the-v30-traces-name-two-tool-defects-worth-fixing-and-the-cap-is-not-one).
+
 **Previous score (2026-11-02): ref `57898202`, `COMPLETE`, public 0.08** for the
 v29 bundle (thinking capped at 1536, 20 calls / 4.5 min, adapter on). That was the
 lowest pre-registered band and it is explained by the cap: run 5 held the same

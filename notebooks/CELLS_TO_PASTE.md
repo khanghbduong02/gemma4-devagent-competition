@@ -1230,8 +1230,8 @@ for path in sorted(glob.glob(f"{RESULTS_DIR}/traces/*.json")):
 print("=" * 90)
 print(f"v31 patch-hygiene check: {run_malformed} malformed tool calls, "
       f"{run_scratch} scratch files written into the repo "
-      "(v30 baseline: 38 malformed in 269 calls; 6/10 tasks wrote one, 2/10 "
-      "submitted only that)")
+      "(v30: 38 malformed in 269 calls, 10 scratch files; v31: 6 in 220, still "
+      "7 scratch files - only the first rule held)")
 
 # Per-task outcome from the checkpoint files written by the eval cell
 details_dir = None
