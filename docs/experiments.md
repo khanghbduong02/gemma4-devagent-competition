@@ -297,6 +297,10 @@ next*, written in the same shape the agent produces at run time.
 What is *not* in there: invented tasks, rewritten bug reports, synthetic tests.
 Every row traces to one of the 129 official tasks.
 
+One mismatch to note: the rows carry the **20-call** budget `eval_config.yaml` had
+at export time, not the 28-call budget the agent runs with now. Re-export before
+any future retrain, or the examples teach a budget that no longer exists.
+
 ### How one row is made
 
 `training/export_sft.py` writes three turns per task:
