@@ -3,8 +3,7 @@
 One page per question: what we changed, what the local read was, what the
 leaderboard said, and what the traces showed. Seven scored submissions, two
 failed ones that cost no quota, more than twenty local evaluation runs and four
-training runs
-between 2026-10-09 and 2026-11-05.
+training runs, between 2026-10-09 and 2026-11-05.
 
 Companion documents: [`score_history.md`](score_history.md) (submissions only),
 [`iteration_log.md`](iteration_log.md) (chronological, with the full evidence),
@@ -35,10 +34,10 @@ runs at 4-5.5 minutes and 20-28 calls. The table below marks the config, because
 
 | local read era | sample | calls | clock | comparable with |
 |---|---|---|---|---|
-| iterations 0-2 | 2 tasks | 50 | 30 min | nothing - 2 tasks |
+| iterations 0-2 | 2 tasks | not enforced | - | nothing - 2 tasks |
 | iteration 3 | 10 tasks (wide) | 50 | 30 min | nothing later |
 | iterations 5-6 | 10 mixed tasks | 100 | 5 min / 4 min | each other |
-| iterations 7-9 | 10 mixed tasks | 30 | 4.5 min | each other |
+| iterations 7-9 | 10 mixed tasks | 30 | 4-4.5 min | each other |
 | iteration 10 onward | 10 pinned hold-out | 20 | 4.5 min | v28, v29 |
 | v30, v31 | 10 pinned hold-out | 28 | 5.5 min | each other |
 
