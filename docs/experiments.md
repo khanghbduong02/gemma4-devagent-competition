@@ -224,6 +224,17 @@ The final adapter (trained 2026-10-27, trainer revision `v27-local-only`) record
 `220 tensors / r=8 / df330efd...`
 (`df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`).
 
+**Read "23 steps" as zero training, not as a small run.** 181 rows at batch 1 with
+gradient accumulation 8 is 23 optimizer steps *per epoch*, and `EPOCHS` was 1.0 -
+one pass, 23 updates on a rank-8 adapter over q/v at lr 2e-4. That is not a weak
+fine-tune, it is a no-op: five different weight files each trained for 23 steps
+and all five landed in the same 0.03 band because none of them had moved far from
+the base weights. So "the data was never the missing piece" (§5) is only half the
+story - the data also never got a chance to be read more than once. On 2026-11-06
+the trainer went to `EPOCHS = 4.0` (~92 steps, revision `v28-epochs4`), the only
+change, so that the next adapter run is the first one that can show a training
+effect at all.
+
 Runs 1-5 all served a LoRA at **byte-identical configuration** (20 calls / 4.5 min
 / 24 turns / 120 s / thinking 4096 / the same 16,716-byte prompt); what varied was
 the weight file, and in run 5 the prompt and the skills directory:
@@ -364,7 +375,10 @@ records that split: `"files": [{"path": "fastapi/sse.py", "is_new": true,
 The hold-out is the guard against memorising: 24 tasks withheld so we could tell
 whether the model learned *the shape of a fix* or just *the answers*. Trained as
 181 rows, 23 steps, rank 8 over q/v: 220 tensors, 43,827,200 bytes, `df330efd...`,
-shipped as dataset version 16.
+shipped as dataset version 16. That 23 is one epoch, not a schedule (§4), so the
+shipped adapter is the base model with a rounding error on top of it. It is
+reported here rather than quietly rewritten because it changes what "the data did
+not help" is allowed to mean: the data has still never been seen twice.
 
 It did not move the leaderboard - the four retrains all sit inside the 0.03 band
 (§10). Training on more of the same did not help because the data was never the

@@ -166,7 +166,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v27-local-only"
+SCRIPT_REVISION = "v28-epochs4"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -1313,7 +1313,7 @@ def main() -> None:
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
                     help="comma-separated LoRA targets; default q_proj,v_proj")
-    ap.add_argument("--epochs", type=float, default=1.0)
+    ap.add_argument("--epochs", type=float, default=4.0)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--grad-accum", type=int, default=8)
     ap.add_argument("--lr", type=float, default=2e-4)
@@ -1394,6 +1394,11 @@ def main() -> None:
                   f"{truncated} prompt-left-truncated")
         args.max_seq_len = chosen_rung
         print(f"pre-flight PASSED at seq {chosen_rung}; training {len(rows)} sequences")
+        # 181 rows / (1 x 8) = 23 steps per epoch, so EPOCHS = 1.0 was a single
+        # pass and looked like a schedule in the log. State the arithmetic.
+        steps_per_epoch = max(1, -(-len(rows) // (args.batch_size * args.grad_accum)))
+        print(f"optimizer steps: {steps_per_epoch}/epoch x {args.epochs:g} epochs = "
+              f"{int(steps_per_epoch * args.epochs)} total")
         report_memory(f"chosen rung {chosen_rung}")
     except Exception as exc:
         sys.exit(f"training setup/preflight failed before Trainer: {type(exc).__name__}: {exc}")

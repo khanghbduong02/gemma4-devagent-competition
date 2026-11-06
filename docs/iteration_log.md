@@ -2691,3 +2691,63 @@ The version number to select is not recorded anywhere machine-readable (the CLI
 has no version listing and `datasets/view` omits ids), so the selection is by
 date in the Data panel, confirmed by Cell A printing the prompt size: 8,444 B is
 v30, 9,163 B is v31.
+
+## 2026-11-06 - the adapter was never trained: 23 steps was one epoch, and the eval set cannot feed the data
+
+Everything here is preparation for the submission after v31's 0.13; nothing was
+submitted (quota 0 remaining on 2026-11-05) and no scored artifact changed.
+
+**The finding.** `training/data/manifest.json` and §4 of experiments.md both state
+"181 examples and 23 steps" as a property of the shipped adapter. It is an
+arithmetic consequence, not a budget: 181 rows at `BATCH_SIZE = 1` with
+`GRAD_ACCUM = 8` is 23 optimizer steps per epoch, and `EPOCHS = 1.0` meant exactly
+one pass. A rank-8 q/v adapter at lr 2e-4 that takes 23 updates has barely left
+its initialisation, which is why five separately trained weight files all scored
+inside 0.03 of each other - the flat series is a null result about *the data*, but
+it is not evidence that weights cannot help, because no adapter in this repo has
+ever been trained past its first pass.
+
+**Two confounds this exposes, both cheap to state and expensive to have missed:**
+
+1. **The adapter was never scored at the winning configuration.** Runs 1-6 all
+   served a LoRA at 20 calls / 4.5 min / 24 turns / 120 s and the 16,716-byte
+   prompt; the base model's 0.17 and 0.13 came at 28 / 5.5 / 80 / 240 and
+   8,444-9,163 B. Both off-diagonal cells of that 2x2 are empty, so "adapter
+   versus base" has never been measured at one configuration.
+2. **The training prompt is not the served prompt.** Every SFT row embeds
+   `submission/prompts/system.md` as it was at capture (16,716 B, sha256
+   `a53c8e31...`); serving has used 8,444 B (v30) and 9,163 B (v31, sha256
+   `9aec616a...`) since 2026-11-03. `export_sft.py` still pins `a53c8e31`, so a
+   re-export against the current prompt fails loudly by design. Re-capturing that
+   pin needs a trace from a v30/v31 run, and those traces are not in the returns
+   on disk (`.freebuff/backup/return-2026-11-05-v31/` holds only
+   `raw-return.ipynb`).
+
+**The change, one variable.** `EPOCHS = 1.0 -> 4.0` in Cell F and in the
+standalone mirror (`--epochs` default), `SCRIPT_REVISION` `v27-local-only ->
+v28-epochs4`, and the trainer now prints the step arithmetic at startup
+(`optimizer steps: 23/epoch x 4 epochs = 92 total`) so a log can never again show
+"181 examples, 23 steps" without saying what it means. Rank 8, q/v targets, lr
+2e-4, batch 1, accum 8 and the whole memory ladder are untouched: the point is to
+give the same recipe enough steps, not to add a second variable.
+
+**Why the dataset cannot simply be improved next.** All ten tasks in the v30 and
+v31 returns (`rich_3676`, `rich_4077`, `fastapi_15661`, `rich_4079`,
+`fastapi_15280`, `fastapi_15589`, `rich_3934`, ...) are in `sft_holdout.jsonl`.
+The evaluation set *is* the hold-out, so a resolved eval task is unmintable by
+construction, and the 76 prefix rows remain the only trajectory rows the repo can
+legitimately grow from traces of non-hold-out training tasks (`fastapi_14851`,
+`14873`, `14786`, `requests_6644`). Growing the data therefore needs an eval run
+over *training* task ids under the current prompt, not another tweak to the
+export.
+
+**Pre-registered rule for the retrained adapter.** Serve it at the v31
+configuration (`ARM = 'adapter'`, 28 calls / 5.5 min / 80 turns / 240 s, 9,163-byte
+prompt), so the comparison is the adapter at v31's settings against 0.13.
+
+- **>= 0.20** - training is the lever after all; keep the adapter and spend the
+  next change on the data (mint training-task traces).
+- **0.10 - 0.17** - inside the ~15% flip rate. Not a verdict: repeat the same arm
+  once before concluding anything, exactly as the v31 result taught.
+- **<= 0.08** - the adapter actively costs tasks (it did once, at 0.08, when
+  thinking was starved to 1536); drop it and stop retraining.

@@ -1585,9 +1585,17 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v27-local-only'
+SCRIPT_REVISION = 'v28-epochs4'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
-EPOCHS = 1.0
+# 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
+# one pass of 23 steps, and the five adapters that shipped took exactly that
+# many steps on different data - which is why they sat in one 0.03 hidden band.
+# A rank-8 q/v adapter trained for 23 steps at lr 2e-4 has barely left the base
+# weights, so those five scores measured the base model, not the data. 4 epochs
+# is ~92 steps: enough for the adapter to move, still minutes not hours, and it
+# keeps every other knob (rank, targets, lr, batch) exactly where the memory
+# ladder proved them.
+EPOCHS = 4.0
 BATCH_SIZE = 1
 GRAD_ACCUM = 8
 LR = 2e-4
@@ -3055,6 +3063,11 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print(f'  resume point: {checkpoint or "none (fresh run)"}')
 
     print('\n[5/6] train')
+    # The step count is the thing the previous four runs got wrong without
+    # saying so: 23 steps is one pass and reads like a real schedule in a log.
+    steps_per_epoch = max(1, -(-len(rows) // (BATCH_SIZE * GRAD_ACCUM)))
+    print(f'  optimizer steps: {steps_per_epoch}/epoch x {EPOCHS:g} epochs = '
+          f'{int(steps_per_epoch * EPOCHS)} total (was 23 at EPOCHS=1.0)')
     started = time.time()
     trainer = make_chunked_trainer(Trainer)(
         model=model,
