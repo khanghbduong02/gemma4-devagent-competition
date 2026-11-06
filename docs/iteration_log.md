@@ -2817,3 +2817,23 @@ session - and only a steady-state margin says whether the 60th one will also fit
 `SCRIPT_REVISION` is `v30-seq2k-expandable`. No submission quota was spent on this
 run: it died in training, and a failed training session is not a scored submission.
 
+## 2026-11-06 - the v27 return measures the probe's blind spot exactly
+
+The 2026-10-27 return (`v27-local-only`, `trained in 14683s (23 steps)` - the run
+that produced the adapter still being served, sha256 `df330efd...`) is the only run
+with a full rung table, and its numbers explain the OOM better than the traceback
+does. At the rung the ladder accepted, seq 8192, in that four-shard run:
+
+- the guard scored the peak as **12.52 GiB above baseline**, i.e.
+  `max_memory_allocated` minus baseline - the figure the ladder extrapolates from;
+- at that same moment the allocator already held **18.72 GiB reserved** on a
+  22.03 GiB card: 2.87 GiB sat in fragments the guard cannot see, and only 3.31 GiB
+  was actually free;
+- the failing training step then held **21.93 GiB** (20.97 GiB allocated), 5.8 GiB
+  above the probe's allocated peak and 3.2 GiB above its reserved peak.
+
+So a rung the ladder accepted had 3.2 GiB less headroom in steady state than the
+probe reported. That is what v30 measures reserved bytes for, and why 2048 (probe
+peak 3.21 GiB allocated, 7.46 GiB reserved) is the rung with margin rather than the
+rung that merely fits.
+
