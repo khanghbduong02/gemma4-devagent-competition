@@ -166,7 +166,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v28-epochs4"
+SCRIPT_REVISION = "v29-1gpu-seq2k"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -537,7 +537,10 @@ def load_torch_model(model_path: Path, rank: int):
     print(f"quantisation from the mount: {quant}")
     quant = BitsAndBytesConfig(**quant)
 
-    device_map = "auto"
+    # One GPU, not four: the 4-bit model is ~16.9 GiB and fits a single 22 GiB
+    # L4, so device_map="auto" sharded it "across 4 device(s)" for no capacity
+    # gain and paid a hand-off per layer per step (638 s/step, 2026-10-27).
+    device_map = {"": 0}
     model = AutoModelForCausalLM.from_pretrained(
         source, quantization_config=quant, device_map=device_map)
     devices = {str(p.device) for p in model.parameters()}
@@ -1309,7 +1312,7 @@ def main() -> None:
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--tools-json", type=Path, default=None,
                     help="JSON tool schema for apply_chat_template (capture from a trace)")
-    ap.add_argument("--max-seq-len", type=int, default=8192)
+    ap.add_argument("--max-seq-len", type=int, default=2048)
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
                     help="comma-separated LoRA targets; default q_proj,v_proj")

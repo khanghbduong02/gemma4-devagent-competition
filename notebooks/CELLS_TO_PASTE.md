@@ -1517,7 +1517,16 @@ MODEL_DATASET = 'mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit'
 # cell is meant to load. The template fixes the tokenization and the loss mask,
 # so a mount carrying a different one deserves a warning.
 SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413'
-MAX_SEQ_LEN = 8192
+# 2048, not 8192: the binding constraint is CLOCK, not card memory.
+# Measured 2026-10-27: 23 optimizer steps at seq 8192 took 14,683 s = 638 s
+# per step (8 accum micro-steps of ~78 s) on rows that run ~7-8k tokens. Four
+# epochs of that is ~16 h, past Kaggle's 12 h session wall - which the
+# 2026-11-06 run proved by passing 32,000 s at roughly step 50 of 92. The cap
+# is the lever that makes a real schedule fit: 181 rows x 4 epochs at 2048 is
+# ~4 h. build_sequence cuts the PROMPT at the front and keeps the assistant
+# turn whole, so a 2048 cap drops the oldest prompt text, never the loss
+# target.
+MAX_SEQ_LEN = 2048
 # Rungs the preflight descends when a full-length forward does not fit. The
 # cross-entropy loss is the memory wall at this vocab size: stock transformers
 # (4.x through 5.19) never chunks it -- ForCausalLMLoss does logits.float()
@@ -1585,14 +1594,14 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v28-epochs4'
+SCRIPT_REVISION = 'v29-1gpu-seq2k'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
 # many steps on different data - which is why they sat in one 0.03 hidden band.
 # A rank-8 q/v adapter trained for 23 steps at lr 2e-4 has barely left the base
 # weights, so those five scores measured the base model, not the data. 4 epochs
-# is ~92 steps: enough for the adapter to move, still minutes not hours, and it
+# is ~92 steps: enough for the adapter to move, ~4 h at the 2048 cap above, and it
 # keeps every other knob (rank, targets, lr, batch) exactly where the memory
 # ladder proved them.
 EPOCHS = 4.0
@@ -2656,7 +2665,12 @@ def load_torch_model(local_model: Path) -> tuple:
     print(f'  quantisation from the mount: {quant}')
     quant = BitsAndBytesConfig(**quant)
 
-    device_map = 'auto'
+    # One GPU, not four. The 4-bit model is ~16.9 GiB and fits a single 22 GiB
+    # L4, so device_map='auto' spread it "across 4 device(s)" (the 2026-10-27
+    # log) for no capacity gain and paid a shard hand-off on every layer of
+    # every forward and backward. Quota is session TIME, so the saving is a
+    # faster step, not more cards.
+    device_map = {'': 0}
     model = AutoModelForCausalLM.from_pretrained(
         source,
         quantization_config=quant,

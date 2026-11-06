@@ -2751,3 +2751,36 @@ prompt), so the comparison is the adapter at v31's settings against 0.13.
   once before concluding anything, exactly as the v31 result taught.
 - **<= 0.08** - the adapter actively costs tasks (it did once, at 0.08, when
   thinking was starved to 1536); drop it and stop retraining.
+
+## 2026-11-06 (later) - 638 s/step: the 4-epoch run could never finish, so cut the step, not the epochs
+
+Same day as the entry above, and it corrects it. The epochs change was right in
+principle and wrong in arithmetic: the returned 2026-10-27 training notebook's own
+log says `[23/23 3:54:19, Epoch 1/1]` and `trained in 14683s (23 steps)`, which is
+**638 s per optimizer step** - 8 accumulation micro-steps of ~78 s on rows that
+run 7-8k tokens. 92 steps is therefore ~16.3 h, past Kaggle's 12 h session wall.
+The 2026-11-06 session confirmed it the expensive way: past 32,000 s at roughly
+step 50 of 92, with no final adapter to show. "Still minutes not hours" was never
+computed from that log; it was assumed, and it burned a session.
+
+Two defects, one cause each:
+
+1. **Four-way sharding bought time, not capacity.** `device_map = 'auto'` spread
+   the model "across 4 device(s)" (2026-10-27 log) although the 4-bit base is
+   16.87 GiB and fits one 22 GiB L4. Every layer of every forward and backward
+   then paid a shard hand-off. The retired DDP Cell D's *four model loads* were a
+   different, already-removed defect; this was the remaining multi-GPU cost. The
+   fix is `device_map = {'': 0}`, one card, no hand-offs.
+2. **The ladder chose the longest rung because memory allowed it.** At 8192 the
+   card fit (sharded), so the ladder climbed there - the ladder optimises bytes,
+   and the term that ran out was the clock. `MAX_SEQ_LEN` 8192 -> 2048 fixes the
+   budget: `build_sequence` cuts the PROMPT at the front and keeps the assistant
+   turn whole, so the cap drops the oldest prompt text and never the loss target.
+
+Arithmetic for the new run: 181 rows x 4 epochs at 2048 is ~22 s per sample at the
+measured per-token cost, i.e. **~4 h**, inside one session with margin, and the
+ladder still proves the rung it trains on before Trainer starts. `SCRIPT_REVISION`
+is `v29-1gpu-seq2k`, so a log can tell this recipe from `v28-epochs4` without
+inference. The pre-registered rule above is unchanged - it is still an adapter arm
+served at the v31 configuration against 0.13.
+
