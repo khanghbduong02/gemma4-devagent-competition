@@ -660,6 +660,20 @@ def main() -> None:
                            ("budget_bytes", "predicted_need", "affordable",
                             "pick_rung", "probe_and_measure"))))
 
+    # The 2026-11-06 OOM asked for 336 MiB while 746 MiB sat reserved-but-
+    # unallocated, so two things have to stay true of both copies: the allocator
+    # is told to grow cached segments instead of leaving holes, and a rung's
+    # peak counts what the allocator RESERVED, not only what it handed out.
+    for label, path in (("script", ROOT / "training" / "train_lora_sft.py"),
+                        ("cell", ROOT / "notebooks" / "cells" / "train_lora_sft.py")):
+        text = path.read_text(encoding="utf-8")
+        checks.append((f"{label}: expandable segments are requested before any CUDA init",
+                       "PYTORCH_CUDA_ALLOC_CONF" in text
+                       and "expandable_segments:True" in text
+                       and text.index("PYTORCH_CUDA_ALLOC_CONF") < text.index("import torch")))
+        checks.append((f"{label}: a rung's peak is measured in reserved bytes too",
+                       "max_memory_reserved()" in text))
+
     # The probe must be proportional, and far below the 1 GiB blanket that
     # rejected good rungs.
     class Adapter:

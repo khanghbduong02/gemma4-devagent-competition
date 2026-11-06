@@ -97,6 +97,15 @@ import sys
 import time
 from pathlib import Path
 
+# Fragmentation is memory this run cannot use: the 2026-11-06 OOM died asking
+# for 336 MiB while 746 MiB sat reserved-but-unallocated on the card -- enough
+# bytes in total, none of them in a block torch could reuse. expandable_segments
+# lets a cached block grow into its neighbours instead. It only counts if it is
+# set before the first CUDA allocation, which is why it lives here at module
+# scope rather than next to the trainer; setdefault leaves an image that
+# already exports its own value alone.
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
+
 WORKING_DIR = Path('/kaggle/working')
 # INPUT_DIR is overridable so the input finders can be exercised off-Kaggle.
 INPUT_DIR = Path(os.environ.get('SFT_INPUT_DIR', '/kaggle/input'))
@@ -118,6 +127,12 @@ SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb
 # ~4 h. build_sequence cuts the PROMPT at the front and keeps the assistant
 # turn whole, so a 2048 cap drops the oldest prompt text, never the loss
 # target.
+# The same 2026-11-06 session then OOM'd inside a decoder MLP at seq 8192,
+# "Tried to allocate 336.00 MiB" -- exactly 8192 x 21504 x 2 bytes, the
+# down_proj input -- with 97 MiB free and 746 MiB reserved-but-unallocated on
+# the card. At 2048 that tensor is 84 MiB, so the cap is the OOM fix as much as
+# the clock fix: the ladder's probe measures ONE step and cannot see the steady
+# state or the fragments later steps leave behind, so its margin has to be wide.
 MAX_SEQ_LEN = 2048
 # Rungs the preflight descends when a full-length forward does not fit. The
 # cross-entropy loss is the memory wall at this vocab size: stock transformers
@@ -186,7 +201,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v29-1gpu-seq2k'
+SCRIPT_REVISION = 'v30-seq2k-expandable'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -1509,14 +1524,24 @@ def probe_and_measure(model, batch: dict) -> tuple[str | None, int]:
 
     That peak is what the guard predicts for every rung above this one, so it is
     measured around the real forward+backward, including optimizer headroom.
+
+    RESERVED, not allocated. The 2026-11-06 OOM is why: training died asking for
+    336 MiB with 746 MiB reserved-but-unallocated, and a peak read from
+    memory_allocated() scores those fragments as free budget. Cached bytes are
+    only free if a later allocation happens to fit one of the holes, which is
+    exactly what that allocation just failed to do -- so peak reserved is the
+    honest "what this rung costs". The allocated figure stays as a floor because
+    preflight()'s empty_cache() is allowed to touch the accumulated stats.
     """
     import torch
 
     torch.cuda.reset_peak_memory_stats()
-    baseline = int(torch.cuda.memory_allocated())
+    allocated_baseline = int(torch.cuda.memory_allocated())
+    reserved_baseline = int(torch.cuda.memory_reserved())
     problem = preflight(model, batch)
-    need = int(torch.cuda.max_memory_allocated()) - baseline
-    return problem, max(0, need)
+    allocated_need = int(torch.cuda.max_memory_allocated()) - allocated_baseline
+    reserved_need = int(torch.cuda.max_memory_reserved()) - reserved_baseline
+    return problem, max(0, allocated_need, reserved_need)
 
 
 # ---------------------------------------------------------------------------
@@ -1595,6 +1620,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print('  packages:  ', f'offline wheelhouse at {WHEELHOUSE}' if WHEELHOUSE
           else 'MISSING - attach the training wheelhouse')
     print('  cell revision:', SCRIPT_REVISION, '(must match the trainer log line)')
+    print('  allocator:  ', os.environ.get('PYTORCH_CUDA_ALLOC_CONF', '(default)'))
     if LOCAL_MODEL is None:
         sys.exit(f'ERROR: base dataset {MODEL_DATASET} is not attached. Attach it before using GPU quota.')
     if WHEELHOUSE is None:

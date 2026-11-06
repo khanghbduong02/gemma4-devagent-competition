@@ -85,6 +85,15 @@ import re
 import sys
 from pathlib import Path
 
+# Fragmentation is memory this run cannot use: the 2026-11-06 OOM died asking
+# for 336 MiB while 746 MiB sat reserved-but-unallocated on the card -- enough
+# bytes in total, none of them in a block torch could reuse. expandable_segments
+# lets a cached block grow into its neighbours instead. It only counts if it is
+# set before the first CUDA allocation, which is why it lives here at module
+# scope rather than next to the trainer; setdefault leaves an image that
+# already exports its own value alone.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA = REPO_ROOT / "training" / "data" / "sft_train.jsonl"
 DEFAULT_OUT = REPO_ROOT / "training" / "out"
@@ -166,7 +175,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v29-1gpu-seq2k"
+SCRIPT_REVISION = "v30-seq2k-expandable"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -785,14 +794,24 @@ def probe_and_measure(model, batch: dict) -> tuple[str | None, int]:
 
     That peak is what the guard predicts for every rung above this one, so it is
     measured around the real forward+backward, including optimizer headroom.
+
+    RESERVED, not allocated. The 2026-11-06 OOM is why: training died asking for
+    336 MiB with 746 MiB reserved-but-unallocated, and a peak read from
+    memory_allocated() scores those fragments as free budget. Cached bytes are
+    only free if a later allocation happens to fit one of the holes, which is
+    exactly what that allocation just failed to do -- so peak reserved is the
+    honest "what this rung costs". The allocated figure stays as a floor because
+    preflight()'s empty_cache() is allowed to touch the accumulated stats.
     """
     import torch
 
     torch.cuda.reset_peak_memory_stats()
-    baseline = int(torch.cuda.memory_allocated())
+    allocated_baseline = int(torch.cuda.memory_allocated())
+    reserved_baseline = int(torch.cuda.memory_reserved())
     problem = preflight(model, batch)
-    need = int(torch.cuda.max_memory_allocated()) - baseline
-    return problem, max(0, need)
+    allocated_need = int(torch.cuda.max_memory_allocated()) - allocated_baseline
+    reserved_need = int(torch.cuda.max_memory_reserved()) - reserved_baseline
+    return problem, max(0, allocated_need, reserved_need)
 
 
 def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
@@ -1312,6 +1331,12 @@ def main() -> None:
     ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--tools-json", type=Path, default=None,
                     help="JSON tool schema for apply_chat_template (capture from a trace)")
+    # 2048, not 8192: the binding constraint is CLOCK, not card memory (638 s
+    # per optimizer step at 8192 measured 2026-10-27 -> 92 steps is ~16 h).
+    # The cap is also the OOM fix: the 2026-11-06 run OOM'd inside a decoder
+    # MLP at 8192 asking for 336 MiB (= 8192 x 21504 x 2 B of down_proj input)
+    # with 97 MiB free and 746 MiB reserved-but-unallocated. At 2048 that
+    # tensor is 84 MiB.
     ap.add_argument("--max-seq-len", type=int, default=2048)
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
@@ -1337,6 +1362,7 @@ def main() -> None:
     report_base_dir(model_path)
 
     print(f"trainer script revision: {SCRIPT_REVISION}")
+    print(f"allocator: {os.environ.get('PYTORCH_CUDA_ALLOC_CONF', '(default)')}")
     from transformers import Trainer, TrainingArguments
 
     examples = load_examples(args.data)

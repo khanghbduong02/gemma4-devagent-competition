@@ -2784,3 +2784,36 @@ is `v29-1gpu-seq2k`, so a log can tell this recipe from `v28-epochs4` without
 inference. The pre-registered rule above is unchanged - it is still an adapter arm
 served at the v31 configuration against 0.13.
 
+## 2026-11-06 (OOM) - the probe passes one step; training ran fifty and died at 8192
+
+The 32,000-second session ended where the arithmetic said it must, but not the way
+it was expected: `OutOfMemoryError: Tried to allocate 336.00 MiB` inside a decoder
+MLP of the text backbone, during `trainer.train(resume_from_checkpoint=...)`. The
+number identifies the step exactly - 336.00 MiB is 8192 x 21504 x 2 bytes, the
+`down_proj` input of one block at **seq 8192**, batch 1. The ladder had climbed to
+the longest rung because memory (sharded) allowed it while the clock did not, and
+the probe that approved 8192 measured one forward+backward, not the steady state of
+50 accumulation micro-steps. The card reported 97 MiB free with **746 MiB reserved
+but unallocated**: enough bytes in total, none of them in a block torch could
+reuse.
+
+Three consequences, two of them code:
+
+1. **The cap is the OOM fix as much as the clock fix.** That tensor is 84 MiB at
+   2048 (4x smaller), and the whole activation bill drops with it. `MAX_SEQ_LEN =
+   2048` now bounds the ladder instead of 8192.
+2. **`PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`** is set at module scope,
+   before the first CUDA allocation, so a cached segment grows into its neighbours
+   instead of leaving holes. It is printed at startup (`allocator: ...`) so a log
+   proves it took effect.
+3. **A rung's peak is measured in RESERVED bytes, not allocated**
+   (`probe_and_measure`): the old measurement scored those 746 MiB of fragments as
+   free budget for every higher rung. `max_memory_allocated` stays as a floor in
+   case `preflight()`'s `empty_cache()` touches the accumulated stats.
+
+Lesson: one probe step is not a schedule. The preflight can prove a rung fits one
+step; only the per-token cost times the step count says whether 92 of them fit a
+session - and only a steady-state margin says whether the 60th one will also fit.
+`SCRIPT_REVISION` is `v30-seq2k-expandable`. No submission quota was spent on this
+run: it died in training, and a failed training session is not a scored submission.
+
