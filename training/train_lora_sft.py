@@ -204,7 +204,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v35-measured-overhead"
+SCRIPT_REVISION = "v36-trainer-step-visible"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -1466,6 +1466,12 @@ def training_arguments(TrainingArguments, out_dir: Path, args, *,
         save_steps=args.save_steps,
         save_total_limit=2,
         optim="paged_adamw_8bit",
+        # The probe and the step must checkpoint identically. _ensure_checkpointing
+        # turns it on at load, but the Trainer is what runs the step, and v35's log
+        # shows a step that cost 3.7 GiB more than the probe on the same rung - so
+        # the Trainer owns this setting now instead of inheriting it.
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={'use_reentrant': False},
         bf16=True,
         report_to="none",
         seed=3407,

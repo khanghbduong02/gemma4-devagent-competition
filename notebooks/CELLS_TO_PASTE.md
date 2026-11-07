@@ -1640,7 +1640,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v35-measured-overhead'
+SCRIPT_REVISION = 'v36-trainer-step-visible'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -2109,6 +2109,24 @@ def preflight_batch(rows: list[dict], pad_token_id: int, batch_size: int = 1) ->
 _LOSS_PATHS_REPORTED: set[str] = set()
 
 
+# Set only around the rehearsal's single step: the per-phase numbers in the
+# Trainer's own step are what separate "the prepare ate the card" from "the
+# backbone did" from "the head chunks did", and 92 steps of tracing would bury
+# the log instead.
+_STEP_TRACE = {'on': False}
+
+
+def _step_trace(tag: str) -> None:
+    if not _STEP_TRACE['on']:
+        return
+    import torch
+    gib = 1024 ** 3
+    print(f'  step memory [{tag}]: allocated '
+          f'{torch.cuda.memory_allocated() / gib:.2f} GiB, peak '
+          f'{torch.cuda.max_memory_allocated() / gib:.2f} GiB')
+
+
+
 def chunked_causal_loss(model, batch: dict):
     """Causal-LM loss that never materializes full-sequence fp32 logits.
 
@@ -2133,6 +2151,7 @@ def chunked_causal_loss(model, batch: dict):
     import torch.nn.functional as F
 
     labels = batch['labels']
+    _step_trace('loss entry')
     inputs = {k: v for k, v in batch.items() if k != 'labels'}
     rows = labels.shape[0]
     cols = labels.shape[1] - 1
@@ -2162,6 +2181,7 @@ def chunked_causal_loss(model, batch: dict):
         # LOSS_CHUNK positions at a time through the (tied) output embedding
         # holds the peak at ~268 MB whatever the sequence length.
         hidden = _backbone_hidden(backbone, inputs)
+        _step_trace('after backbone hidden')
         softcap = _final_logit_softcap(model)
         for b in range(rows):
             targets = labels[b, 1:]
@@ -2177,6 +2197,8 @@ def chunked_causal_loss(model, batch: dict):
                 term = F.cross_entropy(piece.view(-1, piece.shape[-1]), part,
                                        reduction='sum', ignore_index=-100)
                 total = term if total is None else total + term
+                if b == 0 and start == 0:
+                    _step_trace('after chunk 0 loss')
                 denom += int((part != -100).sum())
                 del piece
     else:
@@ -2462,6 +2484,12 @@ def training_arguments(TrainingArguments, checkpoint_dir: Path, *,
         save_steps=SAVE_STEPS,
         save_total_limit=2,
         optim='paged_adamw_8bit',
+        # The probe and the step must checkpoint identically. _ensure_checkpointing
+        # turns it on at load, but the Trainer is what runs the step, and v35's log
+        # shows a step that cost 3.7 GiB more than the probe on the same rung - so
+        # the Trainer owns this setting now instead of inheriting it.
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={'use_reentrant': False},
         bf16=True,
         report_to='none',
         seed=3407,
@@ -3087,8 +3115,18 @@ def step_memory_callback(TrainerCallback, steps: int = 2):
 
         def on_train_begin(self, args, state, control, **kwargs):
             import torch
+            model = kwargs.get('model')
+            if model is not None:
+                # The Trainer's own .to(device) brings the parked image tower
+                # back; the SFT data is text-only, so park it again before the
+                # first step and let the log show the drop.
+                park_vision_tower(model)
             self.baseline = int(torch.cuda.memory_reserved())
             torch.cuda.reset_peak_memory_stats()
+            print(f'  trainer begins: checkpointing '
+                  f'{getattr(model, "is_gradient_checkpointing", "unknown")}, '
+                  f'training {getattr(model, "training", "unknown")}')
+            report_memory('trainer begins')
             return control
 
         def on_step_end(self, args, state, control, **kwargs):
@@ -3353,6 +3391,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         torch.cuda.reset_peak_memory_stats()
         worked = True
         _LOSS_PATHS_REPORTED.clear()  # the Trainer's own path must print
+        _STEP_TRACE['on'] = True  # the next step's numbers are the ones nobody could see
         try:
             rehearsal.train()
         except Exception as exc:  # only an OOM is a rung problem, never a bug
@@ -3373,7 +3412,11 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             # A caught OOM keeps every Trainer frame, and with them the autograd
             # graph of the half-finished step -- the 3.76 GiB v32 never got back.
             # Same fix preflight needed in v14, for the same reason.
+            import traceback
+            for line in traceback.format_exc().splitlines()[-6:]:
+                print(f'    {line}')
             reclaim_exception(exc)
+        _STEP_TRACE['on'] = False
         del rehearsal
         model.zero_grad(set_to_none=True)
         gc.collect()

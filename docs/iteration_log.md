@@ -3043,3 +3043,36 @@ and a guard at `[4/6]` exits in two seconds when the kernel still holds more
 than 1 GiB. And the Trainer reports its own loss path now - the probe's earlier
 report suppressed it, and the v18 session was lost to exactly that invisible
 difference between the probe's path and training's.
+
+## v36 (2026-11-07): the ladder was right, the step is not the step the probe priced
+
+v35's run is the one that closed the ladder question. It skipped 1280 and 1024
+by arithmetic exactly as designed (`6.01` and `5.45` GiB predicted against
+`5.02` free), rehearsed 512 - the rung the probe priced at **1.27 GiB** - and
+died there with `33.12 MiB` free on a `64.00 MiB` request.
+
+`64.00 MiB` is `LOSS_CHUNK=64` rows of a 262144-wide fp32 head, i.e. the *first
+head chunk of the step*, not the request that caused anything. By the time it was
+made the card was already full, `4.92 GiB` above the same `16.77 GiB` baseline
+the probe started from. The probe and the step run the same
+`chunked_causal_loss` on the same rows at the same rung, so the 3.7 GiB between
+them is allocated by what the Trainer does to the model, not by the loss.
+
+Two things it does that the probe does not see:
+
+- `TrainingArguments` never asked for `gradient_checkpointing`, so the Trainer
+  ran the step on a model whose checkpointing it never claimed; only
+  `_ensure_checkpointing` at load had set it. v36 passes
+  `gradient_checkpointing=True` with `gradient_checkpointing_kwargs=
+  {'use_reentrant': False}`, so the step and the probe are bound to the same
+  setting by construction.
+- `accelerator.prepare` calls `model.to(device)`, which moves every parameter -
+  including the image tower `park_vision_tower` had put on CPU (`0.55 GiB`).
+  v36 parks it again in `on_train_begin`, before the first step, and prints the
+  drop.
+
+The step is now traced for the rehearsal only, so the next log states the phase
+instead of the ceiling: entry to the loss, after the backbone's hidden states,
+and after the first head chunk, each with allocated and peak. `trainer begins`
+prints the checkpointing flag and the model's train mode before step 1, and a
+rehearsal OOM prints the last six traceback frames so the failing op is named.
