@@ -2837,3 +2837,41 @@ probe reported. That is what v30 measures reserved bytes for, and why 2048 (prob
 peak 3.21 GiB allocated, 7.46 GiB reserved) is the rung with margin rather than the
 rung that merely fits.
 
+## 2026-11-06 (v30) - the guard's rung was right about the probe and wrong about the step
+
+The v30 session is the first one that ran the recipe it was written for: one GPU,
+`allocator: expandable_segments:True`, `across 1 device(s)`, `pre-flight PASSED at
+seq 1792`, 92 steps announced. It died on the first real training step: `Tried to
+allocate 448.00 MiB`, with 21.36 GiB allocated and only **91.65 MiB reserved but
+unallocated**. Fragmentation was fixed (746 MiB -> 92 MiB); the rung was not.
+
+The arithmetic is the finding. The ladder measured 1792 at **4.09 GiB above
+baseline** and accepted it against a 5.02 GiB budget (0.9 x 5.02 = 4.52). The
+Trainer's step then held 21.36 GiB and asked for 448 MiB more - **5.06 GiB**, 0.97
+more than the probe ever touched. Optimizer state, the eight-step accumulation
+window and the backward's recompute buffers only exist once `Trainer` does, and the
+probe runs before it exists, so no preflight could have seen them.
+
+Changes, all in `train_lora_sft.py` and its cell:
+
+- `TRAINER_STEP_RESERVE = 1.5 GiB` is added to every rung's measured peak in
+  `affordable` and `pick_rung`. At this card's 5.02 GiB budget that refuses 1536
+  (3.46 + 1.5 = 4.96 > 4.52) and lands on **1280** (2.91 + 1.5 = 4.41), where the
+  real step should need ~3.9 GiB and leave ~1.1.
+- `MAX_SEQ_LEN` 2048 -> 1536, so the ladder does not spend a probe on a rung the
+  reserve already rejects.
+- `step_memory_callback` prints the Trainer's own peak for its first two steps, so
+  the reserve becomes checkable against every log rather than a number only a
+  crash revealed.
+- Cell F-pre now ranks bundle candidates by `adapters/`,
+  `adapters/main_lora/adapter_config.json`, `skills/`, `configs/` and
+  `eval_config.yaml`, and refuses `sample_submission`. The failed session had
+  copied the competition's starter tree - the old fallback matched any path
+  containing "submission" and sorted alphabetically, so
+  `/kaggle/input/competitions/.../sample_submission` won. Its copy had no
+  `adapters/` and no `skills/`, and its `agent.yaml` had no `adapter:` line for
+  Cell F to enable.
+
+`SCRIPT_REVISION` is `v31-seq1280-reserve`. No submission quota was spent: the run
+died in training, and a failed session is not a scored submission.
+

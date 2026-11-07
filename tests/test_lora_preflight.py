@@ -612,12 +612,12 @@ def main() -> None:
     # at 512 and 2.28 GiB at 1024, batch 1, i.e. ~2.09 MB per token in the step
     # (the v16 numbers this test used before were deltas between poisoned
     # baselines, 60% low, and believing them is what let the ladder clear 1024
-    # for a training step that needed 4.63 GiB). Budget 4.85 GiB: the line calls
-    # 2048 at 4.42 GiB, so the guard refuses it and the rungs between 1024 and
-    # 2048 have to keep the loss within ~15% of the ceiling.
+    # for a training step that needed 4.63 GiB). Budget 5.02 GiB is the v30 card's
+    # own headroom: 22.03 GiB of L4, 16.78 GiB of loaded weights, and the driver's
+    # share. The line calls 2048 at 4.42 GiB, so the guard refuses it.
     gib = 1024 ** 3
     logged = [(512, int(1.21 * gib)), (1024, int(2.28 * gib))]
-    budget = int(4.85 * gib)
+    budget = int(5.02 * gib)
     checks.append(("the prediction waits for two measured rungs",
                    script.predicted_need([], 4096) is None
                    and script.predicted_need(logged[:1], 4096) is None))
@@ -625,21 +625,31 @@ def main() -> None:
     checks.append(("the measured line extrapolates at ~2.09 MB per token",
                    predicted is not None
                    and abs(predicted - 4.42 * gib) <= 0.05 * gib))
-    checks.append(("2048 is refused: 0.4 GiB of headroom is not a margin",
+    checks.append(("2048 is refused: prediction plus reserve exceeds the margin",
                    not script.affordable(logged, 2048, budget)))
-    checks.append(("1792 and 1536 are probed: predicted inside the margin",
-                   script.affordable(logged, 1792, budget)
-                   and script.affordable(logged, 1536, budget)
+    # The 2026-11-06 v30 run is the case this pins: the probe cleared 1792 at
+    # 4.09 GiB and the first Trainer step needed 5.06. Every rung now carries
+    # that measured gap, so both 1792 and 1536 lose to 1280 at this budget.
+    checks.append(("the reserve is the measured probe-to-Trainer gap, rounded up",
+                   abs(script.TRAINER_STEP_RESERVE - 1.5 * gib) < 1
+                   and script.TRAINER_STEP_RESERVE > int(0.97 * gib)))
+    checks.append(("the rung the probe cleared but the step did not is refused too",
+                   not script.affordable(logged, 1792, budget)
+                   and not script.affordable(logged, 1536, budget)))
+    checks.append(("1280 is the largest rung that fits with the reserve",
+                   script.affordable(logged, 1280, budget)
                    and script.RUNG_SAFETY < 1))
     checks.append(("the rungs resolve the ceiling to 256 tokens above 1024",
                    {1280, 1536, 1792} <= set(script.LADDER)
                    and {1280, 1536, 1792} <= set(cell.LADDER)))
-    measured_all = logged + [(1792, int(3.89 * gib))]
-    checks.append(("the winner is the largest measured rung the budget still covers",
-                   script.pick_rung(measured_all, budget) == 1792))
-    checks.append(("a failed probe shrinks the budget and the winner steps down",
+    # 1280 is measured too: the real ladder reaches it, and with the reserve it is
+    # the winner that 1792 has to lose to.
+    measured_all = logged + [(1280, int(2.91 * gib)), (1792, int(3.89 * gib))]
+    checks.append(("the winner counts the reserve, so 1792 loses to 1280",
+                   script.pick_rung(measured_all, budget) == 1280))
+    checks.append(("a smaller budget still steps down rather than off the ladder",
                    script.pick_rung([(1024, int(2.28 * gib)), (1792, int(3.89 * gib))],
-                                    budget - int(2.0 * gib)) == 1024))
+                                    budget - int(0.5 * gib)) == 1024))
     # The log has to say which loss path ran, and both copies have to run the
     # same one: the wrapper fix above is only worth anything if a session can
     # read it out of the log.

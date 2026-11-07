@@ -133,7 +133,9 @@ SERVED_TEMPLATE_SHA256 = '94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb
 # the card. At 2048 that tensor is 84 MiB, so the cap is the OOM fix as much as
 # the clock fix: the ladder's probe measures ONE step and cannot see the steady
 # state or the fragments later steps leave behind, so its margin has to be wide.
-MAX_SEQ_LEN = 2048
+# 1536, because 1792 is where v30 measured the Trainer's own step cost and
+# found the reserve short: the ladder must not spend a probe on that rung.
+MAX_SEQ_LEN = 1536
 # Rungs the preflight descends when a full-length forward does not fit. The
 # cross-entropy loss is the memory wall at this vocab size: stock transformers
 # (4.x through 5.19) never chunks it -- ForCausalLMLoss does logits.float()
@@ -188,6 +190,16 @@ LADDER = [512, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
 # probe that fails holds its graph and shrinks the budget every later rung is
 # measured against.
 RUNG_SAFETY = 0.90
+
+# The probe measures a forward+backward. Trainer's step allocates more than that,
+# and the 2026-11-06 v30 run measured both at the same rung: probe 4.09 GiB above
+# baseline at seq 1792, then the first real step holding 21.36 GiB with a 448 MiB
+# request failing -- 5.06 GiB, 0.97 more than the probe ever touched. Optimizer
+# state, the accumulation window and the backward's recompute buffers are inside
+# Trainer and cannot exist before Trainer does, so no probe can see them. The gap
+# is therefore carried as a reserve: a rung is affordable only if its MEASURED
+# peak plus this fits the budget. 1.5 GiB is the measured 0.97 with margin.
+TRAINER_STEP_RESERVE = int(1.5 * 1024 ** 3)
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
 # and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
 # this chunk's float32 form plus the log_softmax cross_entropy builds from it.
@@ -201,7 +213,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v30-seq2k-expandable'
+SCRIPT_REVISION = 'v31-seq1280-reserve'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -1386,7 +1398,9 @@ def affordable(measured: list[tuple[int, int]], seq: int, budget: int) -> bool:
     from fitting).
     """
     need = predicted_need(measured, seq)
-    return need is None or need <= RUNG_SAFETY * budget
+    if need is None:
+        return True  # nothing measured yet: the first rung is always worth probing
+    return need + TRAINER_STEP_RESERVE <= RUNG_SAFETY * budget
 
 
 def pick_rung(measured: list[tuple[int, int]], budget: int) -> int | None:
@@ -1396,7 +1410,7 @@ def pick_rung(measured: list[tuple[int, int]], budget: int) -> int | None:
     run now would change the memory it is being measured against.
     """
     for seq, need in reversed(measured):
-        if need <= RUNG_SAFETY * budget:
+        if need + TRAINER_STEP_RESERVE <= RUNG_SAFETY * budget:
             return seq
     return None
 
@@ -1544,6 +1558,39 @@ def probe_and_measure(model, batch: dict) -> tuple[str | None, int]:
     return problem, max(0, allocated_need, reserved_need)
 
 
+def step_memory_callback(TrainerCallback, steps: int = 2):
+    """A Trainer callback that prints the allocator peak of its first steps.
+
+    The ladder's number is a probe; this one is the Trainer's, and the difference
+    between them is what TRAINER_STEP_RESERVE pays for. Printing it on every run
+    makes the reserve checkable against a log instead of a remembered figure: the
+    v30 run could only measure its gap because it died, and a run that survives
+    should still say what it cost.
+    """
+    class _StepMemory(TrainerCallback):
+        def __init__(self):
+            self.baseline = None
+            self.seen = 0
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            import torch
+            self.baseline = int(torch.cuda.memory_reserved())
+            torch.cuda.reset_peak_memory_stats()
+            return control
+
+        def on_step_end(self, args, state, control, **kwargs):
+            import torch
+            self.seen += 1
+            if self.baseline is not None and self.seen <= steps:
+                peak = int(torch.cuda.max_memory_reserved()) - self.baseline
+                print(f'  trainer step {state.global_step}: peak {peak / 1024 ** 3:.2f} GiB '
+                      f'above baseline (the ladder reserved '
+                      f'{TRAINER_STEP_RESERVE / 1024 ** 3:.2f} GiB for it)')
+            return control
+
+    return _StepMemory()
+
+
 # ---------------------------------------------------------------------------
 # install the adapter into the submission layout
 # ---------------------------------------------------------------------------
@@ -1636,7 +1683,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print(f'  {sft_path} -> {len(examples)} examples')
 
     print('\n[4/6] model + LoRA')
-    from transformers import Trainer, TrainingArguments  # noqa: E402
+    from transformers import Trainer, TrainerCallback, TrainingArguments  # noqa: E402
 
     try:
         model, tokenizer = load_torch_model(LOCAL_MODEL)
@@ -1652,6 +1699,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             budget = budget_bytes()
             if not affordable(measured, rung, budget):
                 print(f'    rung {rung} needs ~{predicted_need(measured, rung) / 1024 ** 3:.2f} GiB '
+                      f'+ {TRAINER_STEP_RESERVE / 1024 ** 3:.2f} GiB trainer reserve '
                       f'of the {budget / 1024 ** 3:.2f} GiB left; not probing it')
                 break
             rows, skipped, truncated = build_rows(examples, tokenizer, rung)
@@ -1705,6 +1753,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         model=model,
         train_dataset=rows,
         data_collator=make_collator(tokenizer.pad_token_id),
+        callbacks=[step_memory_callback(TrainerCallback)],
         args=TrainingArguments(
             output_dir=str(checkpoint_dir),
             per_device_train_batch_size=BATCH_SIZE,

@@ -162,6 +162,16 @@ LADDER = [512, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3584, 4096, 6144, 8192]
 # measured against.
 RUNG_SAFETY = 0.90
 
+# The probe measures a forward+backward. Trainer's step allocates more than that,
+# and the 2026-11-06 v30 run measured both at the same rung: probe 4.09 GiB above
+# baseline at seq 1792, then the first real step holding 21.36 GiB with a 448 MiB
+# request failing -- 5.06 GiB, 0.97 more than the probe ever touched. Optimizer
+# state, the accumulation window and the backward's recompute buffers are inside
+# Trainer and cannot exist before Trainer does, so no probe can see them. The gap
+# is therefore carried as a reserve: a rung is affordable only if its MEASURED
+# peak plus this fits the budget. 1.5 GiB is the measured 0.97 with margin.
+TRAINER_STEP_RESERVE = int(1.5 * 1024 ** 3)
+
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
 # and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
 # this chunk's float32 form plus the log_softmax cross_entropy builds from it.
@@ -175,7 +185,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v30-seq2k-expandable"
+SCRIPT_REVISION = "v31-seq1280-reserve"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -655,7 +665,9 @@ def affordable(measured: list[tuple[int, int]], seq: int, budget: int) -> bool:
     from fitting).
     """
     need = predicted_need(measured, seq)
-    return need is None or need <= RUNG_SAFETY * budget
+    if need is None:
+        return True  # nothing measured yet: the first rung is always worth probing
+    return need + TRAINER_STEP_RESERVE <= RUNG_SAFETY * budget
 
 
 def pick_rung(measured: list[tuple[int, int]], budget: int) -> int | None:
@@ -665,7 +677,7 @@ def pick_rung(measured: list[tuple[int, int]], budget: int) -> int | None:
     run now would change the memory it is being measured against.
     """
     for seq, need in reversed(measured):
-        if need <= RUNG_SAFETY * budget:
+        if need + TRAINER_STEP_RESERVE <= RUNG_SAFETY * budget:
             return seq
     return None
 
@@ -812,6 +824,39 @@ def probe_and_measure(model, batch: dict) -> tuple[str | None, int]:
     allocated_need = int(torch.cuda.max_memory_allocated()) - allocated_baseline
     reserved_need = int(torch.cuda.max_memory_reserved()) - reserved_baseline
     return problem, max(0, allocated_need, reserved_need)
+
+
+def step_memory_callback(TrainerCallback, steps: int = 2):
+    """A Trainer callback that prints the allocator peak of its first steps.
+
+    The ladder's number is a probe; this one is the Trainer's, and the difference
+    between them is what TRAINER_STEP_RESERVE pays for. Printing it on every run
+    makes the reserve checkable against a log instead of a remembered figure: the
+    v30 run could only measure its gap because it died, and a run that survives
+    should still say what it cost.
+    """
+    class _StepMemory(TrainerCallback):
+        def __init__(self):
+            self.baseline = None
+            self.seen = 0
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            import torch
+            self.baseline = int(torch.cuda.memory_reserved())
+            torch.cuda.reset_peak_memory_stats()
+            return control
+
+        def on_step_end(self, args, state, control, **kwargs):
+            import torch
+            self.seen += 1
+            if self.baseline is not None and self.seen <= steps:
+                peak = int(torch.cuda.max_memory_reserved()) - self.baseline
+                print(f'  trainer step {state.global_step}: peak {peak / 1024 ** 3:.2f} GiB '
+                      f'above baseline (the ladder reserved '
+                      f'{TRAINER_STEP_RESERVE / 1024 ** 3:.2f} GiB for it)')
+            return control
+
+    return _StepMemory()
 
 
 def build_rows(examples: list[dict], tokenizer, tools: list[dict] | None,
@@ -1337,7 +1382,7 @@ def main() -> None:
     # MLP at 8192 asking for 336 MiB (= 8192 x 21504 x 2 B of down_proj input)
     # with 97 MiB free and 746 MiB reserved-but-unallocated. At 2048 that
     # tensor is 84 MiB.
-    ap.add_argument("--max-seq-len", type=int, default=2048)
+    ap.add_argument("--max-seq-len", type=int, default=1536)
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
                     help="comma-separated LoRA targets; default q_proj,v_proj")
@@ -1363,7 +1408,7 @@ def main() -> None:
 
     print(f"trainer script revision: {SCRIPT_REVISION}")
     print(f"allocator: {os.environ.get('PYTORCH_CUDA_ALLOC_CONF', '(default)')}")
-    from transformers import Trainer, TrainingArguments
+    from transformers import Trainer, TrainerCallback, TrainingArguments
 
     examples = load_examples(args.data)
     if not examples:
@@ -1388,6 +1433,7 @@ def main() -> None:
             budget = budget_bytes()
             if not affordable(measured, rung, budget):
                 print(f"  rung {rung} needs ~{predicted_need(measured, rung) / 1024 ** 3:.2f} GiB "
+                      f"+ {TRAINER_STEP_RESERVE / 1024 ** 3:.2f} GiB trainer reserve "
                       f"of the {budget / 1024 ** 3:.2f} GiB left; not probing it")
                 break
             rows, skipped, truncated = build_rows(examples, tokenizer, tools, rung)
@@ -1438,6 +1484,7 @@ def main() -> None:
         model=model,
         train_dataset=SequenceDataset(rows),
         data_collator=make_collator(tokenizer.pad_token_id),
+        callbacks=[step_memory_callback(TrainerCallback)],
         args=TrainingArguments(
             output_dir=str(out_dir),
             per_device_train_batch_size=args.batch_size,
