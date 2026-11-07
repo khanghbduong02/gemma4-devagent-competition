@@ -2932,3 +2932,58 @@ entry is a source kind Kaggle imports, and rejects duplicate ids - the previous
 version only covered the serving notebook, which is how the training file drifted
 onto a dead pin unnoticed.
 
+## v32 (2026-11-07): the inputs came back, and the ladder blamed itself
+
+The re-pinned notebook imported with all five sources (Cell F-pre printed
+`from: /kaggle/input/datasets/bokhangnghunh/gemma4-devagent-submission (bundle
+score 4)`), so the empty-Input-panel failure of the previous four imports is
+closed: it was the stale `datasetVersion 21257148` pin.
+
+What the log then showed is a new failure, and it was the rehearsal's own:
+
+```
+memory [after load]: allocated 16.75 GiB
+  rung 1280 peak 2.91 GiB above baseline
+[5/6] train
+  rehearsing one real step at seq 1280
+  REHEARSAL OOM at seq 1280: the probe cleared it at 2.91 GiB above baseline
+  stepping down to seq 1024: 181 sequences
+memory [stepped down to seq 1024]: allocated 20.53 GiB      <-- was 16.75
+  REHEARSAL OOM at seq 1024: ... the Trainer needed more
+  stepping down to seq 512
+memory [stepped down to seq 512]: allocated 19.97 GiB
+  REHEARSAL OOM at seq 512
+ERROR: the Trainer OOMed in rehearsal at every rung the ladder measured
+```
+
+Two separate defects, both in the v32 rehearsal:
+
+1. **The failed step never gave its memory back.** The `except` handler printed
+   a line and returned; the exception object -- and the Trainer frames and
+   autograd graph it carries -- stayed reachable. 20.53 - 16.77 = 3.76 GiB was
+   held, so 1024 started a full card and 512 inherited the same. This is the
+   exact leak the *probe* needed `reclaim_exception()` for in v14 (2.58 GiB at
+   4096, "the ladder failed all the way down to 512 on a 22 MiB allocation"), and
+   the rehearsal was written without it.
+2. **1280 was never affordable.** v31 measured the same gap: probe 2.91 GiB,
+   first real step 4.85 GiB, death on a 64 MiB request with the card full. v32
+   walked back into it because nothing compared the two numbers before spending
+   the step. The step's overhead above the probe is now a constant
+   (`TRAINER_STEP_OVERHEAD = 1.94 GiB`, v31's 4.85 - 2.91) and a rung inside
+   `REHEARSAL_MARGIN` of the free memory is skipped by arithmetic.
+
+Both are fixed in v33 (`v33-rehearsal-teardown`): the handler calls
+`reclaim_exception(exc)`, prints the OOM's own message and the peak the step
+reached, and the loop then *checks* that the allocator returned to the clean
+baseline -- stopping with an explicit "restart the session" when it did not,
+instead of reporting lower rungs that were never fairly measured. The rungs a
+run will actually attempt, from this run's measurements (free 4.85 GiB):
+
+| rung | probe | predicted (probe + 1.94) | + 0.5 margin | attempted |
+|---|---|---|---|---|
+| 1280 | 2.91 | 4.85 | 5.35 | no -- 0.50 GiB over |
+| 1024 | 2.35 | 4.29 | 4.79 | yes |
+| 512 | 1.27 | 3.21 | 3.71 | only if 1024 OOMs, and now from a clean card |
+
+No new submission: the v32 session trained nothing, and a failed session spends
+no quota.

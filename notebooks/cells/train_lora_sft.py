@@ -200,6 +200,19 @@ RUNG_SAFETY = 0.90
 # is therefore carried as a reserve: a rung is affordable only if its MEASURED
 # peak plus this fits the budget. 1.5 GiB is the measured 0.97 with margin.
 TRAINER_STEP_RESERVE = int(1.5 * 1024 ** 3)
+
+# What the Trainer's own step costs ABOVE this ladder's probe, measured once:
+# v31 probed 1280 at 2.91 GiB and its first real step reached 4.85 before
+# dying on a 64 MiB request with the card full. The probe cannot see the
+# accumulation window, the optimizer or the Trainer's input staging, so the
+# gap is a constant here and a measurement in the rehearsal below. It decides
+# one thing only: whether a rehearsal is worth spending a step on.
+TRAINER_STEP_OVERHEAD = int(1.94 * 1024 ** 3)
+
+# Room a predicted step must leave before the rehearsal is attempted. The
+# 1280 attempt predicted 4.85 GiB against 4.88 GiB free and died, which is
+# what a knife edge looks like from the inside.
+REHEARSAL_MARGIN = int(0.5 * 1024 ** 3)
 # Logits rows per cross-entropy chunk. The v15 ladder failed by 10 MiB at 8192
 # and 60 MiB at 4096, and the allocations it died on were 256 and 512 MiB --
 # this chunk's float32 form plus the log_softmax cross_entropy builds from it.
@@ -213,7 +226,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v32-rehearsal'
+SCRIPT_REVISION = 'v33-rehearsal-teardown'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -1391,6 +1404,20 @@ def rung_order(max_len: int) -> list[int]:
     return sorted({rung for rung in LADDER if rung <= max_len} | {max_len})
 
 
+def step_down_rung(measured: list[tuple[int, int]], current: int,
+                   tried: list[str]) -> int | None:
+    """The next rung worth trying, or None when the ladder is exhausted.
+
+    None is also the answer after three attempts: each one costs a
+    forward+backward on a card that is already ~96% full, and a fourth would
+    only spend the session proving the same thing.
+    """
+    lower = [rung for rung, _ in measured if rung < current]
+    if not lower or len(tried) >= 3:
+        return None
+    return max(lower)
+
+
 def budget_bytes() -> int:
     """Bytes this rank can still allocate on its GPU.
 
@@ -1801,12 +1828,43 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     # reads the same rows in the same order (same seed, same collator), so it
     # replays the step that would have died.
     rehearsal_failures: list[str] = []
+    # The baseline a clean rung has to start from, and not an assumption: v32's
+    # rehearsal at 1280 OOMed from 16.77 GiB, the caught exception kept the
+    # half-built step's graph alive, and the rung below started at 20.53 GiB.
+    # 1024 and 512 were then measured against a card that was already full, so
+    # the log blamed rungs that were never given a fair attempt.
+    clean_baseline = int(torch.cuda.memory_allocated())
     while True:
         steps_per_epoch = max(1, -(-len(rows) // (BATCH_SIZE * GRAD_ACCUM)))
         print(f'  optimizer steps: {steps_per_epoch}/epoch x {EPOCHS:g} epochs = '
               f'{int(steps_per_epoch * EPOCHS)} total (was 23 at EPOCHS=1.0)')
+        probe_need = dict(measured).get(MAX_SEQ_LEN, 0)
+        predicted = probe_need + TRAINER_STEP_OVERHEAD
+        available = budget_bytes()
+        if predicted + REHEARSAL_MARGIN > available:
+            # v31 and v32 both died at 1280 for the same measured reason. A rung
+            # the arithmetic rules out is cheaper to skip than to OOM through.
+            print(f'  not rehearsing seq {MAX_SEQ_LEN}: probe '
+                  f'{probe_need / 1024 ** 3:.2f} + Trainer '
+                  f'~{TRAINER_STEP_OVERHEAD / 1024 ** 3:.2f} GiB = '
+                  f'{predicted / 1024 ** 3:.2f} GiB, and '
+                  f'{REHEARSAL_MARGIN / 1024 ** 3:.2f} GiB spare is required of the '
+                  f'{available / 1024 ** 3:.2f} GiB free')
+            rehearsal_failures.append(
+                f'seq {MAX_SEQ_LEN} (predicted {predicted / 1024 ** 3:.2f} GiB vs '
+                f'{available / 1024 ** 3:.2f} GiB free: not attempted)')
+            nxt = step_down_rung(measured, MAX_SEQ_LEN, rehearsal_failures)
+            if nxt is None:
+                sys.exit('ERROR: no rung the ladder measured can hold a real Trainer '
+                         'step (' + '; '.join(rehearsal_failures) + '); nothing trained')
+            MAX_SEQ_LEN = nxt
+            rows, skipped, truncated = build_rows(examples, tokenizer, MAX_SEQ_LEN)
+            print(f'  stepping down to seq {MAX_SEQ_LEN}: {len(rows)} sequences, '
+                  f'{len(skipped)} skipped')
+            report_memory(f'stepped down to seq {MAX_SEQ_LEN}')
+            continue
         print(f'  rehearsing one real step at seq {MAX_SEQ_LEN} '
-              f'(learning_rate=0.0, max_steps=1, no checkpoint)')
+              f'(learning_rate=0.0, max_steps=1, save=False)')
         rehearsal = make_chunked_trainer(Trainer)(
             model=model,
             train_dataset=rows,
@@ -1817,6 +1875,8 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         )
         park_vision_tower(model)
         report_memory(f'rehearsal at seq {MAX_SEQ_LEN}')
+        baseline = int(torch.cuda.memory_allocated())
+        torch.cuda.reset_peak_memory_stats()
         worked = True
         try:
             rehearsal.train()
@@ -1824,21 +1884,42 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
             if 'out of memory' not in str(exc).lower():
                 raise
             worked = False
-            probe_peak = dict(measured).get(MAX_SEQ_LEN, 0) / 1024 ** 3
-            rehearsal_failures.append(f'seq {MAX_SEQ_LEN} (probe {probe_peak:.2f} GiB)')
-            print(f'  REHEARSAL OOM at seq {MAX_SEQ_LEN}: the probe cleared it at '
-                  f'{probe_peak:.2f} GiB above baseline, the Trainer needed more')
+            reached = int(torch.cuda.max_memory_allocated()) - baseline
+            rehearsal_failures.append(
+                f'seq {MAX_SEQ_LEN} (probe {probe_need / 1024 ** 3:.2f} GiB)')
+            print(f'  REHEARSAL OOM at seq {MAX_SEQ_LEN}: {str(exc).splitlines()[0][:200]}')
+            print(f'    the step reached {reached / 1024 ** 3:.2f} GiB above its '
+                  f'{baseline / 1024 ** 3:.2f} GiB baseline before it died - a floor, '
+                  f'the request that failed is not in it; the probe cleared '
+                  f'{probe_need / 1024 ** 3:.2f} GiB')
+            print(f'    Trainer overhead measured: {max(0, reached) / 1024 ** 3:.2f} GiB '
+                  f'above the probe (TRAINER_STEP_OVERHEAD is '
+                  f'{TRAINER_STEP_OVERHEAD / 1024 ** 3:.2f} GiB)')
+            # A caught OOM keeps every Trainer frame, and with them the autograd
+            # graph of the half-finished step -- the 3.76 GiB v32 never got back.
+            # Same fix preflight needed in v14, for the same reason.
+            reclaim_exception(exc)
         del rehearsal
         model.zero_grad(set_to_none=True)
         gc.collect()
         torch.cuda.empty_cache()
         if worked:
             break
-        lower = [rung for rung, _ in measured if rung < MAX_SEQ_LEN]
-        if not lower or len(rehearsal_failures) >= 3:
+        held = int(torch.cuda.memory_allocated()) - clean_baseline
+        print(f'  teardown: {torch.cuda.memory_allocated() / 1024 ** 3:.2f} GiB allocated '
+              f'({held / 1024 ** 3:+.2f} GiB against the '
+              f'{clean_baseline / 1024 ** 3:.2f} GiB clean baseline)')
+        if held > int(0.25 * 1024 ** 3):
+            sys.exit(f'ERROR: the failed rehearsal at seq {MAX_SEQ_LEN} left '
+                     f'{held / 1024 ** 3:.2f} GiB allocated after teardown, so every '
+                     'lower rung would be measured against a card that is already full. '
+                     'Restart the session and run this cell again: no rung below this '
+                     'one has been fairly measured.')
+        nxt = step_down_rung(measured, MAX_SEQ_LEN, rehearsal_failures)
+        if nxt is None:
             sys.exit('ERROR: the Trainer OOMed in rehearsal at every rung the ladder '
                      'measured (' + '; '.join(rehearsal_failures) + '); nothing trained')
-        MAX_SEQ_LEN = max(lower)
+        MAX_SEQ_LEN = nxt
         rows, skipped, truncated = build_rows(examples, tokenizer, MAX_SEQ_LEN)
         print(f'  stepping down to seq {MAX_SEQ_LEN}: {len(rows)} sequences, '
               f'{len(skipped)} skipped')
