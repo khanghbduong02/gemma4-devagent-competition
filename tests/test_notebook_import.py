@@ -13,9 +13,12 @@ tree file is the artifact, and this checks the four ways it can stop being one:
      artifact and the imported one have to be the same document;
   3. the file is not valid nbformat 4.5, or its cell ids are missing/duplicated,
      which is how an editor round-trip corrupts a notebook;
-  4. the serving notebook lost its `metadata.kaggle.dataSources` - the four
-     inputs the session must attach. That list is a decision, never a cleanup:
-     a session imported without it starts with nothing attached.
+  4. a notebook lost its `metadata.kaggle.dataSources` - the inputs the session
+     must attach. That list is a decision, never a cleanup: a session imported
+     without it starts with nothing attached, and an unresolved version id in it
+     costs the whole list, not the one entry (2026-11-07: `datasetVersion
+     21257148` was in no return after 2026-11-01 and every import came back with
+     an empty Input panel).
 
 Run it after `git add` and before commit: a modified-but-not-staged notebook
 fails here on purpose, exactly like `sync_cells.py` fails on a stale cell.
@@ -33,6 +36,7 @@ NOTEBOOKS_DIR = Path('notebooks')
 # inputs are a decision, and a session imported without them starts with nothing
 # attached.
 SERVING = Path('notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb')
+TRAINING = Path('notebooks/gemma-4-developer-agent-lora-sft.ipynb')
 # Kaggle records the exact dataset source selected in the returned notebook;
 # compare against the captured completed run rather than a stale local pin.
 EXPECTED_SOURCES = [
@@ -46,6 +50,23 @@ EXPECTED_SOURCES = [
     {'sourceType': 'datasetVersion', 'sourceId': 21695033},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
+
+
+# The training session's five inputs, from the 2026-11-07 v31 return - the file
+# that session handed back, whose Cell F-pre printed the mounted submission
+# dataset. Its predecessor pinned 21257148, which no return after 2026-11-01
+# carries: a stale version id is the one thing in the file that can make Kaggle
+# hand back a notebook with an empty Input panel, and it did, every import.
+EXPECTED_TRAINING_SOURCES = [
+    {'sourceType': 'competition', 'sourceId': 149921},
+    {'sourceType': 'datasetVersion', 'sourceId': 18130090},   # 4-bit base model
+    {'sourceType': 'datasetVersion', 'sourceId': 21293082},   # sft_train.jsonl
+    {'sourceType': 'datasetVersion', 'sourceId': 21695033},   # submission bundle
+    {'sourceType': 'kernelVersion', 'sourceId': 355860314},   # wheelhouse
+]
+
+EXPECTATIONS = {SERVING: EXPECTED_SOURCES, TRAINING: EXPECTED_TRAINING_SOURCES}
+IMPORTABLE = {'competition', 'datasetVersion', 'kernelVersion', 'modelInstanceVersion'}
 
 CR = b'\r'
 BOM = b'\xef\xbb\xbf'
@@ -107,12 +128,17 @@ for path in paths:
     print(f'      cells={len(ids)} outputs={outputs} lines={raw.count(LF)}')
 
     kaggle = (nb.get('metadata') or {}).get('kaggle')
-    if path == SERVING:
+    expected = EXPECTATIONS.get(path)
+    if expected is not None:
         check(f'{path.name}: carries metadata.kaggle', bool(kaggle))
         if kaggle:
-            check(f'{path.name}: the four attached inputs are unchanged',
-                  kaggle.get('dataSources') == EXPECTED_SOURCES,
-                  json.dumps(kaggle.get('dataSources')))
+            sources = kaggle.get('dataSources') or []
+            check(f'{path.name}: the attached inputs are the recorded ones',
+                  sources == expected, json.dumps(sources))
+            check(f'{path.name}: every source is one Kaggle can import',
+                  all(isinstance(s.get('sourceId'), int)
+                      and s.get('sourceType') in IMPORTABLE for s in sources)
+                  and len({s.get('sourceId') for s in sources}) == len(sources))
             check(f"{path.name}: accelerator nvidiaL4, internet off",
                   kaggle.get('accelerator') == 'nvidiaL4'
                   and kaggle.get('isInternetEnabled') is False,

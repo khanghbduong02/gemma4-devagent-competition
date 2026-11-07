@@ -2913,3 +2913,22 @@ Two more fixes on the same path:
 
 `SCRIPT_REVISION` is `v32-rehearsal`. No submission quota was spent.
 
+## 2026-11-07 - why every import came back with an empty Input panel
+
+The training notebook's `metadata.kaggle.dataSources` pinned **datasetVersion
+21257148** since 2026-11-01. No session return after that date carries it - v29
+returned 21325104, v30 21642806, v31 21695033, and every one of them keeps the
+other four entries - so it names a version Kaggle can no longer resolve. An import
+resolves the pinned list as a list: one dead id and the notebook comes back with
+nothing attached, which is what the user hit on every import since the SFT set was
+republished, and why every returned notebook had a hand-picked source set.
+
+Re-pinned to the five the v31 session actually mounted, in its order: competition
+149921, 18130090 (4-bit base), 21293082 (sft_train.jsonl), 21695033 (submission
+bundle, the one Cell F-pre printed) and kernelVersion 355860314 (wheelhouse).
+
+`tests/test_notebook_import.py` now pins **both** notebooks' lists, checks every
+entry is a source kind Kaggle imports, and rejects duplicate ids - the previous
+version only covered the serving notebook, which is how the training file drifted
+onto a dead pin unnoticed.
+
