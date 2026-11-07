@@ -207,7 +207,13 @@ TRAINER_STEP_RESERVE = int(1.5 * 1024 ** 3)
 # accumulation window, the optimizer or the Trainer's input staging, so the
 # gap is a constant here and a measurement in the rehearsal below. It decides
 # one thing only: whether a rehearsal is worth spending a step on.
-TRAINER_STEP_OVERHEAD = int(1.94 * 1024 ** 3)
+# v34 measured the real cost instead of trusting a constant: the rehearsal at
+# seq 1024 reached 4.92 GiB above its baseline before a 64 MiB request failed,
+# against a probe that cleared 2.35 GiB - so the step's overhead there is at
+# least 2.57 GiB, not the 1.94 GiB v31 measured at 1280. Budgeting the larger
+# figure is what lets a fresh session skip 1024 by arithmetic instead of
+# discovering it with an OOM, and rehearse the rung whose step really fits.
+TRAINER_STEP_OVERHEAD = int(2.60 * 1024 ** 3)
 
 # Room a predicted step must leave before the rehearsal is attempted. The
 # 1280 attempt predicted 4.85 GiB against 4.88 GiB free and died, which is
@@ -226,7 +232,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v34-rung-cap'
+SCRIPT_REVISION = 'v35-measured-overhead'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -1790,6 +1796,18 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print(f'  {sft_path} -> {len(examples)} examples')
 
     print('\n[4/6] model + LoRA')
+    # A kernel that still holds a failed rehearsal's graph cannot load the model
+    # again: v34's teardown left 3.11 GiB live, and re-running the cell spends
+    # four minutes loading before it dies. Say it in two seconds instead.
+    import torch as _torch
+    held_now = int(_torch.cuda.memory_allocated())
+    if held_now > 1024 ** 3:
+        sys.exit(f'ERROR: this kernel already holds {held_now / 1024 ** 3:.2f} GiB '
+                 'of CUDA memory, so the model cannot load into what is left. '
+                 'Restart the kernel (Kernel -> Restart) and Run All; the rehearsal '
+                 'cap file survives a restart and starts the ladder at the rung the '
+                 'failed rehearsal measured.')
+
     from transformers import Trainer, TrainerCallback, TrainingArguments  # noqa: E402
 
     try:
@@ -1926,6 +1944,7 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
         baseline = int(torch.cuda.memory_allocated())
         torch.cuda.reset_peak_memory_stats()
         worked = True
+        _LOSS_PATHS_REPORTED.clear()  # the Trainer's own path must print
         try:
             rehearsal.train()
         except Exception as exc:  # only an OOM is a rung problem, never a bug
@@ -1960,9 +1979,10 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
               f'{clean_baseline / 1024 ** 3:.2f} GiB clean baseline)')
         if held > int(0.25 * 1024 ** 3):
             cap = step_down_rung(measured, MAX_SEQ_LEN, rehearsal_failures)
-            where = (f'Re-run this cell and it starts at seq {cap}, a fresh process '
-                     'with a clean card.' if cap is not None
-                     else 'Restart the session: no rung below this one is left.')
+            where = (f'Restart the kernel (Kernel -> Restart), then Run All: this '
+                     f'process still holds the failed step and cannot reload. The '
+                     f'restart starts at seq {cap} on a clean card.' if cap is not None
+                     else 'Restart the kernel: no rung below this one is measured.')
             if cap is not None:
                 write_rehearsal_cap(OUT_DIR, fingerprint, cap)
             sys.exit(f'ERROR: the failed rehearsal at seq {MAX_SEQ_LEN} left '

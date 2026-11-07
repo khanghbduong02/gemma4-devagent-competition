@@ -3011,3 +3011,35 @@ so the honest design is one rung per process. A failed rehearsal now writes
 and exits; the next run caps the ladder there, with a clean card, and deletes the
 cap when a rehearsal succeeds. Cost of a failed rung: one model load, not one
 session, and never a cascade that reports three failures for one.
+
+## v35 (2026-11-07): the step cost 2.57 GiB more than the constant, so 1024 died 64 MiB short
+
+The v34 run is the first log where the imported file is the file that ran: Cell F
+was byte-identical to `notebooks/cells/train_lora_sft.py` (2050 lines, sha
+`d0a359ae`), and `[1/6] environment` printed `cell revision: v34-rung-cap`. It
+failed honestly, and its numbers name the cause:
+
+| stage | 512 | 1024 | 1280 |
+|---|---|---|---|
+| probe (`preflight`) | 1.27 GiB | 2.35 GiB | 2.91 GiB |
+| real Trainer step | - | **4.92 GiB floor** (died on a 64 MiB request) | - |
+
+`TRAINER_STEP_OVERHEAD` was 1.94 GiB, measured at 1280 in v31. At 1024 the step
+needed at least 2.57 GiB above its probe, so the ladder's own arithmetic said
+`2.91 + 1.94 + 0.50 = 4.85 <= 5.02` and skipped 1280 only to step down to a rung
+that could not fit: 1024 then failed with 11.12 MiB free and 2.34 GiB
+reserved-but-unallocated (`expandable_segments:True` was already on, so this was
+not fragmentation - the step wanted 21.75 GiB of the 22.03 GiB card).
+
+v35 raises the constant to 2.60 GiB, the measured floor rather than the older
+sample. A fresh session then prints `not rehearsing seq 1024` and `not
+rehearsing seq 1280` by arithmetic and rehearses 512 in the same run - 1.27 +
+2.60 + 0.50 = 4.37 <= 5.02 - so progress no longer needs a second import.
+
+Two smaller corrections from the same run. The failed rehearsal left 3.11 GiB
+live after `reclaim_exception`, so "re-run this cell" was wrong advice: a re-run
+is the same process and cannot reload the model. It now says restart the kernel,
+and a guard at `[4/6]` exits in two seconds when the kernel still holds more
+than 1 GiB. And the Trainer reports its own loss path now - the probe's earlier
+report suppressed it, and the v18 session was lost to exactly that invisible
+difference between the probe's path and training's.

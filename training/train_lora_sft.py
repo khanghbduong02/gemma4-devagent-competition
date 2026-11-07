@@ -178,7 +178,13 @@ TRAINER_STEP_RESERVE = int(1.5 * 1024 ** 3)
 # accumulation window, the optimizer or the Trainer's input staging, so the
 # gap is a constant here and a measurement in the rehearsal below. It decides
 # one thing only: whether a rehearsal is worth spending a step on.
-TRAINER_STEP_OVERHEAD = int(1.94 * 1024 ** 3)
+# v34 measured the real cost instead of trusting a constant: the rehearsal at
+# seq 1024 reached 4.92 GiB above its baseline before a 64 MiB request failed,
+# against a probe that cleared 2.35 GiB - so the step's overhead there is at
+# least 2.57 GiB, not the 1.94 GiB v31 measured at 1280. Budgeting the larger
+# figure is what lets a fresh session skip 1024 by arithmetic instead of
+# discovering it with an OOM, and rehearse the rung whose step really fits.
+TRAINER_STEP_OVERHEAD = int(2.60 * 1024 ** 3)
 
 # Room a predicted step must leave before the rehearsal is attempted. The
 # 1280 attempt predicted 4.85 GiB against 4.88 GiB free and died, which is
@@ -198,7 +204,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v34-rung-cap"
+SCRIPT_REVISION = "v35-measured-overhead"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -1467,6 +1473,19 @@ def training_arguments(TrainingArguments, out_dir: Path, args, *,
 
 
 def main() -> None:
+    # A process that still holds a failed rehearsal's graph cannot load the model
+    # again: v34's teardown left 3.11 GiB live, and a re-run spends four minutes
+    # loading before it dies. Say it in two seconds instead.
+    try:
+        import torch as _torch
+        held_now = int(_torch.cuda.memory_allocated())
+    except Exception:  # no torch, no CUDA: an offline check is not a kernel
+        held_now = 0
+    if held_now > 1024 ** 3:
+        sys.exit(f"ERROR: this process already holds {held_now / 1024 ** 3:.2f} GiB "
+                 "of CUDA memory, so the model cannot load into what is left. "
+                 "Restart the process and run this script again; the rehearsal cap "
+                 "file survives a restart and starts the ladder at the measured rung.")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", type=Path, default=None,
                     help="local directory for the attached 4-bit base; default: find it under "
@@ -1636,6 +1655,7 @@ def main() -> None:
         baseline = int(torch.cuda.memory_allocated())
         torch.cuda.reset_peak_memory_stats()
         worked = True
+        _LOSS_PATHS_REPORTED.clear()  # the Trainer's own path must print
         try:
             trainer.train()
         except Exception as exc:  # only an OOM is a rung problem, never a bug
@@ -1667,9 +1687,10 @@ def main() -> None:
               f"{clean_baseline / 1024 ** 3:.2f} GiB clean baseline)")
         if held > int(0.25 * 1024 ** 3):
             cap = step_down_rung(measured, args.max_seq_len, rehearsal_failures)
-            where = (f"Re-run this script and it starts at seq {cap}, a fresh process "
-                     "with a clean card." if cap is not None
-                     else "Restart the session: no rung below this one is left.")
+            where = (f"Restart the process, then run this script again: this one "
+                     "still holds the failed step and cannot reload it. The restart "
+                     f"starts at seq {cap} on a clean card." if cap is not None
+                     else "Restart the process: no rung below this one is measured.")
             if cap is not None:
                 write_rehearsal_cap(out_dir, fingerprint, cap)
             sys.exit(f"ERROR: the failed rehearsal at seq {args.max_seq_len} left "
