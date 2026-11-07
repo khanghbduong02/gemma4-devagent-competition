@@ -2987,3 +2987,27 @@ run will actually attempt, from this run's measurements (free 4.85 GiB):
 
 No new submission: the v32 session trained nothing, and a failed session spends
 no quota.
+
+## v34 (2026-11-07): v33 was never imported, and one failure is one failure
+
+The 04:03 return contains the **pre-fix** Cell F: 1915 lines, `cell revision:
+v32-rehearsal`, and the old `no checkpoint` print, while the checked-in file has
+been `v33-rehearsal-teardown` (1996 lines, `step_down_rung` x3) since `4c9c549`.
+Every other cell is byte-identical. So that session ran the notebook already in
+Kaggle, not the imported file - the failure it reproduced is the one v33 exists
+to fix, and no v33 behaviour has been measured yet.
+
+That is a delivery failure with a cheap detector: Cell F prints `cell revision:`
+about two seconds into `[1/6] environment`, before the install and before the
+model load. The markdown cell now announces the same string on its first screen,
+so the wrong file is visible before a session is spent.
+
+The second change is what makes a failure survive: v33 stepped down a rung after
+a failed rehearsal and only stopped when the teardown check failed. This repo
+already measured that the memory after a partially executed backward cannot be
+returned in Python (v16: clearing every frame left the allocator bit-identical),
+so the honest design is one rung per process. A failed rehearsal now writes
+`<out>/rehearsal_cap.txt` (`<fingerprint> <rung>`), prints the rung to re-run at,
+and exits; the next run caps the ladder there, with a clean card, and deletes the
+cap when a rehearsal succeeds. Cost of a failed rung: one model load, not one
+session, and never a cascade that reports three failures for one.

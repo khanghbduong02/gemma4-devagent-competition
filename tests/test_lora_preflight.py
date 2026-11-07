@@ -682,6 +682,16 @@ def main() -> None:
                            and 'REHEARSAL OOM' in src and 'stepping down to seq' in src
                            and '"out of memory" not in str(exc).lower()' in src)))
     cell_src = (ROOT / 'notebooks' / 'cells' / 'train_lora_sft.py').read_text(encoding='utf-8')
+    # A failed rehearsal must not step down inside the same process: v16 proved
+    # the memory after a partially executed backward is not recoverable in Python,
+    # so the retry has to be a fresh process with a clean card, one rung lower.
+    for label, path in (('cell', ROOT / 'notebooks' / 'cells' / 'train_lora_sft.py'),
+                        ('mirror', ROOT / 'training' / 'train_lora_sft.py')):
+        text = path.read_text(encoding='utf-8')
+        checks.append((f'{label}: a failed rehearsal caps the next process, not the next rung',
+                       'read_rehearsal_cap(' in text
+                       and 'write_rehearsal_cap(' in text
+                       and 'clear_rehearsal_cap(' in text))
     checks.append(("a finished run cannot be lost to a missing adapter: line",
                    '(appended)' in cell_src and 'no commented `adapter:' not in cell_src))
     checks.append(("the real run and the rehearsal share one argument builder",

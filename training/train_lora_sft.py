@@ -198,7 +198,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v33-rehearsal-teardown"
+SCRIPT_REVISION = "v34-rung-cap"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter
@@ -650,6 +650,45 @@ def step_down_rung(measured: list[tuple[int, int]], current: int,
     if not lower or len(tried) >= 3:
         return None
     return max(lower)
+
+
+def rehearsal_cap_path(out_dir: Path) -> Path:
+    return Path(out_dir) / 'rehearsal_cap.txt'
+
+
+def read_rehearsal_cap(out_dir: Path, fingerprint: str) -> int | None:
+    """The rung a previous failed rehearsal capped this run to, when it applies.
+
+    A rehearsal that dies mid-step can leave memory Python cannot return: v16
+    cleared every frame in the exception chain and the allocator's numbers came
+    back bit-identical, so the holder is the autograd graph of a partially
+    executed backward, below Python. That is why a failure cannot step down in
+    the same process - the next rung would be measured on a card that is already
+    full, which is exactly how v32 blamed 1024 and 512 for one failure at 1280.
+    A cap makes the retry a fresh process: re-running the cell costs one model
+    load, a new session costs the session. The fingerprint keeps a cap written
+    for another dataset from quietly shrinking a later run.
+    """
+    try:
+        key, _, rung = rehearsal_cap_path(out_dir).read_text(
+            encoding='utf-8').strip().partition(' ')
+        return int(rung) if key == fingerprint else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_rehearsal_cap(out_dir: Path, fingerprint: str, rung: int) -> None:
+    path = rehearsal_cap_path(out_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'{fingerprint} {rung}\n', encoding='utf-8')
+
+
+def clear_rehearsal_cap(out_dir: Path) -> None:
+    """A rehearsal that worked must not leave a cap behind for the next run."""
+    try:
+        rehearsal_cap_path(out_dir).unlink()
+    except OSError:
+        pass
 
 
 def budget_bytes() -> int:
@@ -1620,17 +1659,23 @@ def main() -> None:
         gc.collect()
         torch.cuda.empty_cache()
         if worked:
+            clear_rehearsal_cap(out_dir)
             break
         held = int(torch.cuda.memory_allocated()) - clean_baseline
         print(f"  teardown: {torch.cuda.memory_allocated() / 1024 ** 3:.2f} GiB allocated "
               f"({held / 1024 ** 3:+.2f} GiB against the "
               f"{clean_baseline / 1024 ** 3:.2f} GiB clean baseline)")
         if held > int(0.25 * 1024 ** 3):
+            cap = step_down_rung(measured, args.max_seq_len, rehearsal_failures)
+            where = (f"Re-run this script and it starts at seq {cap}, a fresh process "
+                     "with a clean card." if cap is not None
+                     else "Restart the session: no rung below this one is left.")
+            if cap is not None:
+                write_rehearsal_cap(out_dir, fingerprint, cap)
             sys.exit(f"ERROR: the failed rehearsal at seq {args.max_seq_len} left "
                      f"{held / 1024 ** 3:.2f} GiB allocated after teardown, so every "
                      "lower rung would be measured against a card that is already full. "
-                     "Restart the session and run this script again: no rung below this "
-                     "one has been fairly measured.")
+                     + where)
         nxt = step_down_rung(measured, args.max_seq_len, rehearsal_failures)
         if nxt is None:
             sys.exit("ERROR: the Trainer OOMed in rehearsal at every rung the ladder "
@@ -1652,6 +1697,15 @@ def main() -> None:
     checkpoint = None
     fingerprint = data_id(examples, Path(args.data))
     print(f"  data fingerprint: {fingerprint}")
+    cap = read_rehearsal_cap(out_dir, fingerprint)
+    if cap is not None and cap < args.max_seq_len:
+        print(f"  the previous failed rehearsal capped this run at seq {cap} "
+              f"(was {args.max_seq_len}): one rung per process, so the card starts clean")
+        args.max_seq_len = cap
+        rows, skipped, truncated = build_rows(examples, tokenizer, tools, args.max_seq_len)
+        print(f"    {len(rows)} sequences at {args.max_seq_len}, {len(skipped)} skipped, "
+              f"{truncated} prompt-left-truncated")
+        report_memory(f"capped to seq {args.max_seq_len}")
     if args.resume:
         checkpoint, refused = resumable_checkpoint(out_dir, recipe, fingerprint)
         for line in refused:
