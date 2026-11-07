@@ -2875,3 +2875,41 @@ Changes, all in `train_lora_sft.py` and its cell:
 `SCRIPT_REVISION` is `v31-seq1280-reserve`. No submission quota was spent: the run
 died in training, and a failed session is not a scored submission.
 
+## 2026-11-07 (v31) - the probe cleared 1280 and the Trainer missed by 64 MiB
+
+The first run that reached training with the reserve in place. It also proves the
+Cell F-pre fix landed: `from: /kaggle/input/datasets/...gemma4-devagent-submission
+(bundle score 4)`, not the competition's `sample_submission`.
+
+The ladder chose **1280**: 512 at 1.27 GiB, 1024 at 2.35, 1280 at 2.91, and 1536
+refused by prediction plus the 1.50 GiB reserve. The Trainer's first step then
+reached **21.62 GiB allocated** - 4.85 GiB above the 16.77 baseline - and died
+asking for **64.00 MiB**, with 35 MiB free and 143 MiB reserved-but-unallocated.
+
+So the reserve was directionally right and numerically short: 1.50 against a real
+gap of 2.0, off by 0.45 GiB plus the allocation that tipped it. The useful fact is
+not 4.85; it is that the gap moves (0.97 at 1792 in v30, 2.0 at 1280 in v31) and
+only appears once `Trainer` exists. No constant can be validated without spending
+the session it is supposed to save.
+
+What replaces the guess: **a rehearsal of one real step**. After the ladder picks a
+rung the cell builds the same `ChunkedCausalTrainer` with `learning_rate=0.0`,
+`max_steps=1` and no checkpoint, runs it, and on `out of memory` steps down to the
+next measured rung and rehearses again. Same rows, same seed, same collator, same
+accumulation window, so it replays the step that would have died; `learning_rate=0`
+means the weights are untouched, and the rehearsal's optimizer state is thrown away
+with its trainer. The reserve stays as a floor for the ladder's arithmetic; the
+authority is now the Trainer's own first step.
+
+Two more fixes on the same path:
+
+- `install_adapter` used to `sys.exit` when `agent.yaml` had no commented
+  `adapter: main_lora` line - and the mounted Dataset's file has no such line at
+  all, commented or active. A run that trained for hours would have died at
+  `[6/6]`. It now appends the key.
+- The prelude's `WARNING: this tree has no adapters/` was accusing the correct
+  tree: `adapters/` is Cell F's output, so the published Dataset cannot have one.
+  It is a note now, and the `adapter:` line message says what `[6/6]` will do.
+
+`SCRIPT_REVISION` is `v32-rehearsal`. No submission quota was spent.
+

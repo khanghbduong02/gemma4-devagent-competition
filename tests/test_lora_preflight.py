@@ -650,6 +650,43 @@ def main() -> None:
     checks.append(("a smaller budget still steps down rather than off the ladder",
                    script.pick_rung([(1024, int(2.28 * gib)), (1792, int(3.89 * gib))],
                                     budget - int(0.5 * gib)) == 1024))
+
+    # v31 is why the rehearsal exists: the probe cleared 1280 at 2.91 GiB above
+    # baseline and the Trainer's first step needed 4.85, failing on a 64 MiB
+    # allocation with the card full. A step is measured by a step, not a probe.
+    class FakeArgs:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    real = cell.training_arguments(FakeArgs, Path('/tmp/out'), learning_rate=0.0002)
+    rehearsal = cell.training_arguments(FakeArgs, Path('/tmp/out'), learning_rate=0.0,
+                                        max_steps=1, save=False)
+    differing = {'learning_rate', 'max_steps', 'save_strategy'}
+    checks.append(("the rehearsal is the same step as training except for three fields",
+                   real.kwargs['learning_rate'] != rehearsal.kwargs['learning_rate']
+                   and rehearsal.kwargs['max_steps'] == 1
+                   and real.kwargs['max_steps'] == -1
+                   and rehearsal.kwargs['save_strategy'] == 'no'
+                   and real.kwargs['save_strategy'] == 'steps'
+                   and {k: v for k, v in real.kwargs.items() if k not in differing}
+                       == {k: v for k, v in rehearsal.kwargs.items() if k not in differing}))
+    for path, label in ((ROOT / 'notebooks' / 'cells' / 'train_lora_sft.py', 'cell'),
+                        (ROOT / 'training' / 'train_lora_sft.py', 'mirror')):
+        src = path.read_text(encoding='utf-8')
+        checks.append((f"the Trainer's own step is rehearsed before training ({label})",
+                       'learning_rate=0.0, max_steps=1, save=False' in src
+                       and 'REHEARSAL OOM' in src
+                       and 'stepping down to seq' in src
+                       and "'out of memory' not in str(exc).lower()" in src
+                       or ('learning_rate=0.0, max_steps=1, save=False' in src
+                           and 'REHEARSAL OOM' in src and 'stepping down to seq' in src
+                           and '"out of memory" not in str(exc).lower()' in src)))
+    cell_src = (ROOT / 'notebooks' / 'cells' / 'train_lora_sft.py').read_text(encoding='utf-8')
+    checks.append(("a finished run cannot be lost to a missing adapter: line",
+                   '(appended)' in cell_src and 'no commented `adapter:' not in cell_src))
+    checks.append(("the real run and the rehearsal share one argument builder",
+                   'args=TrainingArguments(' not in cell_src
+                   and cell_src.count('args=training_arguments(TrainingArguments') == 2))
     # The log has to say which loss path ran, and both copies have to run the
     # same one: the wrapper fix above is only worth anything if a session can
     # read it out of the log.

@@ -213,7 +213,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v31-seq1280-reserve'
+SCRIPT_REVISION = 'v32-rehearsal'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -1008,6 +1008,39 @@ def make_chunked_trainer(base):
 # environment
 # ---------------------------------------------------------------------------
 
+def training_arguments(TrainingArguments, checkpoint_dir: Path, *,
+                       learning_rate: float, max_steps: int = -1,
+                       save: bool = True):
+    """The one TrainingArguments the rehearsal and the real run both use.
+
+    Identical except for three fields, and the identity is the point: a rehearsal
+    that differed in batch shape, accumulation, optimizer or scheduler would
+    measure a different step than the one that runs out of memory. `max_steps=1`
+    with `learning_rate=0.0` makes it one real step that leaves the weights
+    untouched; `save=False` keeps it from spending a checkpoint slot.
+    """
+    return TrainingArguments(
+        output_dir=str(checkpoint_dir),
+        per_device_train_batch_size=BATCH_SIZE,
+        gradient_accumulation_steps=GRAD_ACCUM,
+        num_train_epochs=EPOCHS,
+        max_steps=max_steps,
+        learning_rate=learning_rate,
+        lr_scheduler_type='cosine',
+        # Transformers v5 removed `warmup_ratio`; `warmup_steps` absorbed it,
+        # and a float there now means that fraction of the total steps.
+        warmup_steps=0.03,
+        logging_steps=1,
+        save_strategy='steps' if save else 'no',
+        save_steps=SAVE_STEPS,
+        save_total_limit=2,
+        optim='paged_adamw_8bit',
+        bf16=True,
+        report_to='none',
+        seed=3407,
+    )
+
+
 def ensure_gpu() -> None:
     import torch
     if not torch.cuda.is_available():
@@ -1630,10 +1663,18 @@ def install_adapter(final_adapter: Path) -> Path:
     else:
         text, n = re.subn(r'(?m)^\s*#\s*adapter:\s*' + ADAPTER_DIR_NAME + r'.*$',
                           f'adapter: {ADAPTER_DIR_NAME}', text, count=1)
-        if not n:
-            sys.exit(f'ERROR: no commented `adapter: {ADAPTER_DIR_NAME}` line in {yml}')
+        if n:
+            line = f'adapter: {ADAPTER_DIR_NAME} (uncommented)'
+        else:
+            # The mounted Dataset ships the six scored files, and its agent.yaml
+            # has no `adapter:` line at all - commented or not. This branch used
+            # to sys.exit here, which would throw away a finished multi-hour run
+            # at [6/6]; the v31 log printed that warning before training even
+            # started. Append the key instead: it is a top-level field of the
+            # same mapping, so the file stays valid YAML for the harness.
+            text = text.rstrip('\r\n') + f'\nadapter: {ADAPTER_DIR_NAME}\n'
+            line = f'adapter: {ADAPTER_DIR_NAME} (appended)'
         yml.write_text(text, encoding='utf-8')
-        line = f'adapter: {ADAPTER_DIR_NAME} (uncommented)'
     return target_root, dest, written, line
 
 
@@ -1745,34 +1786,71 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     print('\n[5/6] train')
     # The step count is the thing the previous four runs got wrong without
     # saying so: 23 steps is one pass and reads like a real schedule in a log.
-    steps_per_epoch = max(1, -(-len(rows) // (BATCH_SIZE * GRAD_ACCUM)))
-    print(f'  optimizer steps: {steps_per_epoch}/epoch x {EPOCHS:g} epochs = '
-          f'{int(steps_per_epoch * EPOCHS)} total (was 23 at EPOCHS=1.0)')
+    import gc  # noqa: E402 - the rehearsal loop needs it
+    import torch  # noqa: E402 - installed in [2/6]
+
+    # A probe measures a forward+backward on this model; a training step also
+    # builds the optimizer, runs the whole accumulation window and takes the
+    # step. v31 measured the difference: the probe cleared 1280 at 2.91 GiB
+    # above baseline and the first real step reached 21.62 GiB -- 4.85 above it
+    # -- and died on a 64 MiB allocation with the card full. The 1.50 GiB
+    # reserve was 0.45 GiB short, and no constant can be trusted to close a gap
+    # that is measured only after it has already cost a session. So the number
+    # that decides the rung is the Trainer's own: rehearse ONE real step at
+    # learning_rate=0.0, and step down a rung if that step OOMs. The rehearsal
+    # reads the same rows in the same order (same seed, same collator), so it
+    # replays the step that would have died.
+    rehearsal_failures: list[str] = []
+    while True:
+        steps_per_epoch = max(1, -(-len(rows) // (BATCH_SIZE * GRAD_ACCUM)))
+        print(f'  optimizer steps: {steps_per_epoch}/epoch x {EPOCHS:g} epochs = '
+              f'{int(steps_per_epoch * EPOCHS)} total (was 23 at EPOCHS=1.0)')
+        print(f'  rehearsing one real step at seq {MAX_SEQ_LEN} '
+              f'(learning_rate=0.0, max_steps=1, no checkpoint)')
+        rehearsal = make_chunked_trainer(Trainer)(
+            model=model,
+            train_dataset=rows,
+            data_collator=make_collator(tokenizer.pad_token_id),
+            callbacks=[step_memory_callback(TrainerCallback)],
+            args=training_arguments(TrainingArguments, checkpoint_dir,
+                                    learning_rate=0.0, max_steps=1, save=False),
+        )
+        park_vision_tower(model)
+        report_memory(f'rehearsal at seq {MAX_SEQ_LEN}')
+        worked = True
+        try:
+            rehearsal.train()
+        except Exception as exc:  # only an OOM is a rung problem, never a bug
+            if 'out of memory' not in str(exc).lower():
+                raise
+            worked = False
+            probe_peak = dict(measured).get(MAX_SEQ_LEN, 0) / 1024 ** 3
+            rehearsal_failures.append(f'seq {MAX_SEQ_LEN} (probe {probe_peak:.2f} GiB)')
+            print(f'  REHEARSAL OOM at seq {MAX_SEQ_LEN}: the probe cleared it at '
+                  f'{probe_peak:.2f} GiB above baseline, the Trainer needed more')
+        del rehearsal
+        model.zero_grad(set_to_none=True)
+        gc.collect()
+        torch.cuda.empty_cache()
+        if worked:
+            break
+        lower = [rung for rung, _ in measured if rung < MAX_SEQ_LEN]
+        if not lower or len(rehearsal_failures) >= 3:
+            sys.exit('ERROR: the Trainer OOMed in rehearsal at every rung the ladder '
+                     'measured (' + '; '.join(rehearsal_failures) + '); nothing trained')
+        MAX_SEQ_LEN = max(lower)
+        rows, skipped, truncated = build_rows(examples, tokenizer, MAX_SEQ_LEN)
+        print(f'  stepping down to seq {MAX_SEQ_LEN}: {len(rows)} sequences, '
+              f'{len(skipped)} skipped')
+        report_memory(f'stepped down to seq {MAX_SEQ_LEN}')
+
     started = time.time()
     trainer = make_chunked_trainer(Trainer)(
         model=model,
         train_dataset=rows,
         data_collator=make_collator(tokenizer.pad_token_id),
         callbacks=[step_memory_callback(TrainerCallback)],
-        args=TrainingArguments(
-            output_dir=str(checkpoint_dir),
-            per_device_train_batch_size=BATCH_SIZE,
-            gradient_accumulation_steps=GRAD_ACCUM,
-            num_train_epochs=EPOCHS,
-            learning_rate=LR,
-            lr_scheduler_type='cosine',
-            # Transformers v5 removed `warmup_ratio`; `warmup_steps` absorbed it,
-            # and a float there now means that fraction of the total steps.
-            warmup_steps=0.03,
-            logging_steps=1,
-            save_strategy='steps',
-            save_steps=SAVE_STEPS,
-            save_total_limit=2,
-            optim='paged_adamw_8bit',
-            bf16=True,
-            report_to='none',
-            seed=3407,
-        ),
+        args=training_arguments(TrainingArguments, checkpoint_dir, learning_rate=LR),
     )
     # The ladder parked the tower before Trainer existed, and a wrapper is free
     # to have moved it back. Re-parking here is a no-op when it is still on CPU
