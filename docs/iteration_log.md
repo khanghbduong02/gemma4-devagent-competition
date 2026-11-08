@@ -3181,3 +3181,23 @@ writes `adapter: main_lora` on exactly the switch that strips it for the base ar
 (`db0a385`). Both are committed, and both are what this session ran.
 
 No submission quota was spent on this run.
+
+## The adapter arm's first real attempt died in Cell A (2026-11-08)
+
+The serving kernel's newest version is `KernelWorkerStatus.ERROR` at 09:26 UTC, 18
+minutes after the base run was saved, with
+
+    AssertionError: agent.yaml still serves an adapter ('main_lora'); v30 is the base arm
+
+raised at In [3] - Cell A, `notebooks/cells/verify_prompts.py` - after 87.8 s. Cell R
+had done its job: it copied the dataset, verified the adapter bytes, appended
+`adapter: main_lora`. The verify cell then refused the bundle, because it had been
+written for the base arm alone (`assert "adapter" not in root_cfg`) and called any
+adapter key a defect. Nothing was served, no GPU time was spent, and no submission
+quota was touched (`Submissions today: 0`, `Remaining today: 1`).
+
+The cell now takes the arm from the working copy instead of asserting one: with
+`adapters/` mounted it requires `adapter: main_lora`, the weights file and `r=8` on
+`q_proj`/`v_proj`; with `adapters/` gone it requires no adapter key. The base arm and
+the adapter arm can no longer disagree about what is being served, and the OK line
+names the arm it checked.

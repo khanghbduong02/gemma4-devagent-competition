@@ -5,6 +5,7 @@
 # The agent configs use the harness's non-standard `!include` tag. Plain
 # yaml.safe_load has no constructor for it ("could not determine a constructor
 # for the tag '!include'"), so this cell resolves includes itself.
+import json
 import os
 from importlib import metadata
 from pathlib import Path
@@ -139,11 +140,38 @@ assert root_cfg["instruction"].lstrip().startswith("You are an autonomous softwa
     "agent.yaml instruction did not resolve to prompts/system.md"
 )
 assert root_cfg["generate_content_config"] == sampling, "agent.yaml sampling include did not resolve"
-# v30 ships the base model: any adapter key here would re-reserve vLLM's KV cache
-# for a LoRA that never moved the hidden score.
-assert "adapter" not in root_cfg, (
-    f"agent.yaml still serves an adapter ({root_cfg.get('adapter')!r}); v30 is the base arm"
-)
+# The arm is whatever Cell R built, and the two are opposites: `base` deletes
+# adapters/ and comments the line out, `adapter` mounts the weights and appends
+# `adapter: main_lora`. This cell used to demand the base arm unconditionally and
+# killed the first real adapter run at In [3] ("v30 is the base arm", 2026-11-08),
+# so each arm now checks its own invariant instead of the other's.
+adapters_dir = AGENT_DIR / "adapters"
+if adapters_dir.is_dir():
+    mounted = sorted(path.name for path in adapters_dir.iterdir() if path.is_dir())
+    assert mounted == ["main_lora"], f"adapters/ holds {mounted}, expected exactly ['main_lora']"
+    assert root_cfg.get("adapter") == "main_lora", (
+        f"the adapter arm mounted {mounted} but agent.yaml serves {root_cfg.get('adapter')!r} - "
+        "the harness would serve the base model and the run would be wasted"
+    )
+    weights = adapters_dir / "main_lora" / "adapter_model.safetensors"
+    assert weights.is_file(), f"agent.yaml names an adapter with no weights: {weights}"
+    recipe = json.loads(
+        (adapters_dir / "main_lora" / "adapter_config.json").read_text(encoding="utf-8")
+    )
+    targets = recipe["target_modules"]
+    targets = {targets} if isinstance(targets, str) else set(targets)
+    assert recipe["r"] == 8 and targets == {"q_proj", "v_proj"}, (
+        f"adapter recipe is not the trained rank-8 q/v one: r={recipe['r']} targets={sorted(targets)}"
+    )
+    arm = "adapter"
+    print(f"arm: adapter | {weights.stat().st_size:,} B weights | r=8 on q_proj/v_proj")
+else:
+    assert "adapter" not in root_cfg, (
+        f"agent.yaml serves {root_cfg.get('adapter')!r} but no adapters/ is mounted - "
+        "base arm and adapter arm disagree"
+    )
+    arm = "base"
+    print("arm: base | no adapters/, no adapter line")
 delegates = [t["agent_tool"]["config_path"] for t in root_cfg["tools"] if isinstance(t, dict)]
 assert delegates == [], f"iteration 7 ships no sub-agent; found {delegates}"
 analyzer_cfg = load_yaml("sub_agents/code_analyzer.yaml")
@@ -152,7 +180,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print("OK: v31 prompts and configs are in place, all !include tags resolved - "
+print(f"OK: v31 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
       "v31 = v30 + the malformed-call escalation (rule 8) and no-scratch-file "
       "(rule 10) fixes for the 2026-11-03 traces")
 print("sampling:", sampling)

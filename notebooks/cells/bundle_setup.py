@@ -282,8 +282,11 @@ else:
     if declared:
         print('   agent.yaml adapter line:', declared.group(0))
     else:
-        agent.write_text(agent_text.rstrip('\n') + f'\nadapter: {ADAPTER.parent.name}\n',
-                         encoding='utf-8')
+        note = ('\n# ARM="adapter" (Cell R): the line below is the difference from the base\n'
+                '# bundle - it is what makes the harness serve the LoRA, and Cell A checks\n'
+                '# it against adapters/ before vLLM starts.\n'
+                f'adapter: {ADAPTER.parent.name}\n')
+        agent.write_text(agent_text.rstrip('\n') + note, encoding='utf-8')
         print(f'   agent.yaml adapter line: adapter: {ADAPTER.parent.name} (added)')
 
     print(f"   OK: r={config.get('r')} on {config.get('target_modules')} - exact trained adapter verified.")
