@@ -4192,6 +4192,21 @@ else:
             print('     -', problem)
         raise SystemExit('adapter recipe check failed; stop before starting vLLM')
 
+    # The served bundle has to name the adapter: the harness reads this line to
+    # attach the LoRA, and v30 shipped none (base-only by design). The base arm
+    # above comments any adapter: line out, so the two arms differ by exactly one
+    # line plus the weights - without this, arm 'adapter' mounts the file and
+    # still serves the base model.
+    agent = DEST / 'agent.yaml'
+    agent_text = agent.read_text(encoding='utf-8')
+    declared = re.search(r'(?m)^adapter:\s*(\S+)', agent_text)
+    if declared:
+        print('   agent.yaml adapter line:', declared.group(0))
+    else:
+        agent.write_text(agent_text.rstrip('\n') + f'\nadapter: {ADAPTER.parent.name}\n',
+                         encoding='utf-8')
+        print(f'   agent.yaml adapter line: adapter: {ADAPTER.parent.name} (added)')
+
     print(f"   OK: r={config.get('r')} on {config.get('target_modules')} - exact trained adapter verified.")
     print('   Cell R verified the trained adapter fingerprint and recipe.')
     print('   Next: Cell A (verify the bundle), then the cell that starts vLLM.')
