@@ -617,12 +617,35 @@ for cfg_file in sorted(Path(AGENT_DIR).glob('adapters/*/adapter_config.json')):
         lora_rank = max(lora_rank, int(declared or 0))
     except (ValueError, OSError) as exc:
         print('could not read', cfg_file, repr(exc))
+def manifest_names(manifest):
+    """Adapter names from an AdapterManifest, a plain dict, or an iterable.
+
+    `discover_adapters` returns AdapterManifest(adapters={name: AdapterInfo}),
+    which has no __len__ and is not itself iterable. Calling len() on it is what
+    killed the 2026-11-08 serving run at max_loras, after Cell R had already
+    verified the adapter - so the count comes from here and the manifest itself
+    still goes to VllmServer unchanged.
+    """
+    if not manifest:
+        return []
+    inner = getattr(manifest, 'adapters', None)
+    if isinstance(inner, dict):
+        return list(inner)
+    if isinstance(manifest, dict):
+        return list(manifest)
+    try:
+        return [getattr(item, 'name', str(item)) for item in manifest]
+    except TypeError:
+        return [str(manifest)]
+
+
+adapter_names = manifest_names(adapters)
 lora_kwargs = {}
-if adapters:
+if adapter_names:
     lora_kwargs = {'enable_lora': True,
-                   'max_loras': max(1, len(adapters)),
+                   'max_loras': max(1, len(adapter_names)),
                    'max_lora_rank': lora_rank or 128}
-    print(f'LoRA on: {len(adapters)} adapter(s), '
+    print(f'LoRA on: {len(adapter_names)} adapter(s) {adapter_names}, '
           f'max_loras={lora_kwargs["max_loras"]}, max_lora_rank={lora_kwargs["max_lora_rank"]}')
 else:
     print('LoRA off: the bundle carries no adapters, so no KV cache is reserved for slots')
