@@ -3201,3 +3201,34 @@ The cell now takes the arm from the working copy instead of asserting one: with
 `q_proj`/`v_proj`; with `adapters/` gone it requires no adapter key. The base arm and
 the adapter arm can no longer disagree about what is being served, and the OK line
 names the arm it checked.
+
+## The fixed cells ran clean, on the base arm again (2026-11-08, 17:04 local)
+
+The new version is `KernelWorkerStatus.COMPLETE` and carried the arm-aware Cell A and
+the `manifest_names` Cell S (`1d1c400`, `eedd1e2`). Its `ARM` was still `'base'`, so
+this is a second base reading, not the adapter arm:
+
+    == Cell R: arm 'base' ==              adapters/ removed, agent.yaml has no line
+    arm: base | no adapters/, no adapter line
+    no adapters/ in this bundle ... LoRA off ... vLLM server started (tp=4)
+    Resolved with non-empty patches 3/10 (rich_4077, rich_4079, rich_3676)
+
+Both earlier blockers are gone in-session: Cell A's arm check passes on the base shape,
+and Cell S no longer calls `len()` on the adapter manifest.
+
+3/10 against the 1/10 of the same arm at 03:10 - same code, same pinned prompts - is
+run-to-run variance, not a change. It is the cleanest evidence yet that a local count
+cannot gate a submission.
+
+What the return says about the budget: `rich_4070` hit the 330 s wall (330.3 s, 28
+calls), `fastapi_15589` 308.8 s and `fastapi_15661` 303.6 s; `fastapi_15280` spent 28
+calls and 198 s and submitted an empty patch. Rule 10 still loses to the repro habit -
+`fastapi_15588` wrote `repro.py` into the repo and shipped it in the patch - four tasks
+never ran an import smoke test (rule 16), and two patches delete import lines.
+
+The eval cell kept `RUN_TAG = 'v31-patch-hygiene'`, so these details landed under the
+same name as the 03:10 ones; the notebook (`sha256 1b3a72fb...`, 700,738 B) and the two
+arm lines are what separate the runs.
+
+No submission quota was spent. The adapter arm has still never run, and the one
+submission left today should not buy a third base reading.
