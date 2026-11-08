@@ -3131,3 +3131,53 @@ accumulation, world size, its steps per epoch against the cell's 23, and a
 WARNING when the two disagree. If the pin does not take (a prior cell may have
 initialised CUDA already), `[1/6]` still lists four GPUs and the warning names
 the divisor that moved, so the next log cannot hide it.
+
+
+## v31 base arm, second local read (2026-11-08): 1/10 on the fixed notebook
+
+The serving return (`eval_details_v31-patch-hygiene`, submission dataset version
+`21838342`, model `897258`) ran **ARM='base'**: Cell R printed `== Cell R: arm
+'base' ==` and `agent.yaml adapter line: (no adapter line - already gone)`, Cell S
+`no adapters/ in this bundle` then `LoRA off`, and vLLM came up at tp=4. That is
+why this run never reached the `len(adapters)` line the same notebook dies on
+under ARM='adapter': with no adapters the cell takes its own `adapters = []`
+branch, and `len([])` is fine. **The returned Cell R (13,777 chars, sha `03ed899d`) and Cell S (5,680 chars, sha
+`582625e0`) are byte-identical to the committed cells**, so this is a run on the
+fixed notebook: `manifest_names([])` returned `[]`, `LoRA off` followed, and vLLM
+started - the base path is clean through both fixes. The adapter branch is still
+unrun, so the `AdapterManifest` fix has no in-session proof yet.
+
+**1/10 resolved** - `rich_4077` again, with a 324-char patch, 9 calls, 72 s. The
+earlier v31 base twin measured 2/10 and its hidden score was 0.13 (`58005205`);
+two reads of the same prompt one task apart is what "local read is a floor"
+looks like, and it does not move the v31 estimate.
+
+| task | resolved | exit | calls | s/call | patch_chars | diff | time | note |
+|---|---|---|---|---|---|---|---|---|
+| fastapi_15023 | no | 2 | 28 | 5.9 | 1668 | +30/-2 | 166 s | 1 import line deleted |
+| fastapi_15280 | no | 1 | 28 | 6.1 | 1019 | +14/-0 | 171 s | no import smoke test |
+| fastapi_15588 | no | 1 | 18 | 10.1 | 1328 | +14/-4 | 181 s | |
+| fastapi_15589 | no | 1 | 24 | 14.2 | 3547 | +67/-2 | 340 s | clock timeout |
+| fastapi_15661 | no | 2 | 22 | 15.5 | 943 | +31/-0 | 341 s | timeout, no smoke test |
+| rich_3676 | no | 1 | 27 | 7.5 | 1563 | +18/-0 | 203 s | |
+| rich_3934 | no | 1 | 28 | 12.1 | 406 | +9/-0 | 338 s | clock timeout |
+| rich_4070 | no | 1 | 13 | 26.1 | 1047 | +11/-6 | 339 s | timeout, 6 import lines deleted |
+| rich_4077 | **yes** | 0 | 9 | 8.0 | 324 | +3/-0 | 72 s | |
+| rich_4079 | no | 1 | 28 | 11.0 | 746 | +19/-0 | 308 s | no import smoke test |
+
+Timeouts 4/10, empty patches 0/10, patches deleting >40 lines 0, patches
+deleting imports **7/10**, patches touching tests 0. The clock, not the 28-call
+cap, ended four tasks, and rule 16 (import smoke test) was still not followed
+where it mattered - the same shape as the 2026-11-05 read, so v31's two added
+rules are not what is losing these tasks.
+
+**Two defects the return exposed, both fixed the same day.** Cell S called
+`len(adapters)` on the `AdapterManifest` `discover_adapters` returns, which has
+no `__len__`: the adapter arm died there after Cell R had already verified the
+bytes (`eedd1e2`, reuses `measure_adapter_kv.manifest_names`). And the v30
+rebuild left `agent.yaml` with no `adapter:` line at all, so ARM='adapter' would
+have mounted and verified the LoRA and served the base model anyway - Cell R now
+writes `adapter: main_lora` on exactly the switch that strips it for the base arm
+(`db0a385`). Both are committed, and both are what this session ran.
+
+No submission quota was spent on this run.
