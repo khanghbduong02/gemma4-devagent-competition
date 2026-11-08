@@ -3076,3 +3076,41 @@ instead of the ceiling: entry to the loss, after the backbone's hidden states,
 and after the first head chunk, each with allocated and peak. `trainer begins`
 prints the checkpointing flag and the model's train mode before step 1, and a
 rehearsal OOM prints the last six traceback frames so the failing op is named.
+
+## v36 result (2026-11-08): the checkpointing fix trained the model, and the run stopped at 24 steps
+
+`[1/6]` printed `cell revision: v36-trainer-step-visible`, and the returned Cell F
+is 2113 lines, sha `d18a3410` - the committed v36 cell. This is the first log
+that measures v36 instead of v35.
+
+**The fix worked.** `trainer begins: checkpointing True, training True`;
+`vision tower parked on CPU: 17.32 -> 16.77 GiB` (the Trainer's `.to(device)` had
+brought it back, as v36 predicted); the rehearsal at seq 512 then peaked at
+**21.25 GiB** and survived, where v35 died at 21.99 GiB on a 64 MiB request. The
+step's own peak was `4.63 GiB above baseline`: the ladder had reserved 1.50 GiB,
+so the reserve is still under-measured, but checkpointing is what put the step
+under the ceiling.
+
+**Training ran 24 optimizer steps, not 92.** The cell printed
+`23/epoch x 4 epochs = 92 total`, but the Trainer's own bar read
+`[24/24 37:19, Epoch 4/4]` - it computed **6 steps per epoch** and finished four
+epochs in 24 updates; `trained in 2344s (24 steps)`. `lora_out/torch/checkpoint-24`
+is byte-identical to `final_adapter`, which is what a run whose last step is 24
+leaves behind. The cell's estimate and the Trainer's dataloader disagreed and the
+cause is not visible in this log, so the next training run must print
+`len(trainer.get_train_dataloader())`, `args.per_device_train_batch_size`,
+`args.gradient_accumulation_steps` and `state.max_steps` before `train()`.
+
+Loss fell `3.1516 -> 0.9302` across the 24 steps, so the adapter trained rather
+than idled.
+
+**The adapter.** 110 `lora_B` tensors, 6,225,920 values, 43,859,880 B, sha256
+`427eefe5e50cdabd3cb3b4ce283db9dc7530c438590a2496391892ac73a5b0d3`, `REAL` in
+Cell Q (`|value| 0.001995 .. 0.04637`, layers 18-59). Installed at
+`submission/adapters/main_lora/`; no published dataset version carries these
+bytes.
+
+**What it is not.** 24 steps on the same 181-row set is the one-pass shape the
+five adapters that scored 0.10-0.13 already had - not the four-epoch arm this run
+intended. The shipped bundle still serves the base model (the 0.17 arm), so this
+adapter does not change the next submission.

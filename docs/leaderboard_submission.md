@@ -46,11 +46,21 @@ mounting the stale v29 dataset fails at Cell A instead of serving 1536/20/4.5
 again. Change table, public evidence and the three reading bands are in
 [iteration_log.md](iteration_log.md#2026-11-03---v29-scored-008-the-lowest-band-fired-and-the-six-submission-record-says-the-budget-was-the-lever).
 
-**Latest training run: completed 2026-10-27.** The returned training notebook
-records trainer revision `v27-local-only`, 181 examples, 23 training steps, and
-Cell Q's `REAL` verdict. The resulting adapter SHA-256 is
-`df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c`.
-Training is complete; do not rerun Cell F.
+**Latest training run: completed 2026-11-08.** `v36-trainer-step-visible` fixed
+the OOM by making the Trainer own gradient checkpointing: the rehearsal at seq
+512 peaked at 21.25 GiB and survived, and the vision tower was re-parked after
+`prepare` had brought it back. Training then ran **24 optimizer steps, not the 92
+the cell printed** - the Trainer computed 6 steps per epoch and finished four
+epochs in 24 updates - with loss 3.1516 -> 0.9302. The adapter is 110 `lora_B`
+tensors, 43,859,880 B, sha256
+`427eefe5e50cdabd3cb3b4ce283db9dc7530c438590a2496391892ac73a5b0d3`, `REAL` in
+Cell Q, and is installed at `submission/adapters/main_lora/`; no published
+dataset version carries those bytes.
+
+It is **not served**: `agent.yaml` ships the base model - the 0.17 arm - and 24
+steps on the same 181 rows is the one-pass shape the five adapter runs already
+measured at 0.10-0.13. Do not rerun Cell F to "finish" it; the next training run
+needs the dataloader length and effective batch printed before `train()`.
 
 The current serving notebook is prepared for that adapter. Submission Dataset
 version 27 is published and ready (version 26 was the skill experiment); its
