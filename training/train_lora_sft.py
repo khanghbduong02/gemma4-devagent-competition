@@ -34,6 +34,15 @@ a new session starts from scratch, so progress must live on disk:
 
 `--resume` continues from the newest `checkpoint-*` directory under `--out-dir`
 whose own `adapter_config.json` matches the recipe this run trains. A checkpoint
+# Kaggle L4 sessions expose four GPUs; this cell trains on one. The Trainer
+# divided its step math by the visible devices: 181 rows over 1 x 8 x 4 is 6
+# optimizer steps per epoch, and v36's four-epoch run stopped after 24 updates
+# where the cell printed 92. Pin the device before torch initialises CUDA, so
+# the step count and the cosine schedule are the ones the cell planned.
+import os
+
+os.environ.setdefault('CUDA_VISIBLE_DEVICES', '0')
+
 from an earlier revision is not resumable at all - peft's load_state_dict raises
 on every mismatched lora_A/lora_B shape - which is how the 2026-10-11 Cell F run
 died AFTER the ladder had spent its probes and a model load: checkpoint-13 in
@@ -204,7 +213,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = "v36-trainer-step-visible"
+SCRIPT_REVISION = "v37-one-device"
 
 # q_proj+v_proj only (the original LoRA recipe): the v11 ladder died inside
 # the FORWARD at every rung with the full 7-projection rank-16 adapter

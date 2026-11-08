@@ -35,7 +35,7 @@ DEST = Path('/kaggle/working/submission')
 ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
 CONFIG = ADAPTER.with_name('adapter_config.json')
 INPUT = Path('/kaggle/input')
-EXPECTED_ADAPTER_SHA256 = 'df330efdeeec51de22678043dfaf49184bf1776ec6008f501cfae5cbf60f145c'
+EXPECTED_ADAPTER_SHA256 = '427eefe5e50cdabd3cb3b4ce283db9dc7530c438590a2496391892ac73a5b0d3'
 EXPECTED_RECIPE = {
     'r': 8,
     'lora_alpha': 16,

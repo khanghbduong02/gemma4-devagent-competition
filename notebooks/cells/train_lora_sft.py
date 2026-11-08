@@ -84,6 +84,15 @@
 # before Trainer starts, avoiding a second full model load on failure.
 #
 # This cell mirrors `training/train_lora_sft.py`; keep the two in step.
+# Kaggle L4 sessions expose four GPUs; this cell trains on one. The Trainer
+# divided its step math by the visible devices: 181 rows over 1 x 8 x 4 is 6
+# optimizer steps per epoch, and v36's four-epoch run stopped after 24 updates
+# where the cell printed 92. Pin the device before torch initialises CUDA, so
+# the step count and the cosine schedule are the ones the cell planned.
+import os
+
+os.environ.setdefault('CUDA_VISIBLE_DEVICES', '0')
+
 import array
 import hashlib
 import json
@@ -232,7 +241,7 @@ LOSS_CHUNK = 64
 # the only window into which script revision a session actually ran (dataset
 # attachments pin a version, so a re-run can silently execute stale code -
 # exactly what happened when a v9 session re-ran after v10 was published).
-SCRIPT_REVISION = 'v36-trainer-step-visible'
+SCRIPT_REVISION = 'v37-one-device'
 RANK = 8                                    # must be <= the server's max_lora_rank (128)
 # 181 rows / (1 x 8) = 23 optimizer steps per epoch. EPOCHS = 1.0 therefore ran
 # one pass of 23 steps, and the five adapters that shipped took exactly that
@@ -2056,6 +2065,20 @@ if __name__ == '__main__':  # True in a Kaggle cell, False when imported for tes
     # the ladder approved is the footprint training starts with.
     park_vision_tower(model)
     report_memory('before trainer.train')
+    _batches = len(trainer.get_train_dataloader())
+    _spe = _batches // trainer.args.gradient_accumulation_steps
+    _planned = int(_spe * EPOCHS)
+    _want_per_epoch = -(-len(rows) // (BATCH_SIZE * GRAD_ACCUM))
+    _want = int(_want_per_epoch * EPOCHS)
+    print(f'  trainer step math: {_batches} batches, batch '
+          f'{trainer.args.per_device_train_batch_size}, accum '
+          f'{trainer.args.gradient_accumulation_steps}, world '
+          f'{trainer.args.world_size}, {_spe}/epoch x {EPOCHS:g} = {_planned} '
+          f'steps (the cell planned {_want})')
+    if _planned != _want:
+        print(f'  WARNING: the Trainer will run {_planned} steps, not {_want}: its '
+              'dataloader was divided by devices this run does not use. The adapter '
+              'will be undertrained - the numbers above name which divisor moved.')
     trainer.train(resume_from_checkpoint=checkpoint)
     print(f'  trained in {time.time() - started:.0f}s ({trainer.state.global_step} steps)')
 

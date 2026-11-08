@@ -3114,3 +3114,20 @@ bytes.
 five adapters that scored 0.10-0.13 already had - not the four-epoch arm this run
 intended. The shipped bundle still serves the base model (the 0.17 arm), so this
 adapter does not change the next submission.
+
+## v37 (2026-11-08): pin one device, so the step count is the planned one
+
+v36 trained - checkpointing was the bug - but it executed 24 of the 92 optimizer
+steps the cell printed: `[24/24 37:19, Epoch 4/4]` and
+`trained in 2344s (24 steps)`. Six steps per epoch is `181 // (1 x 8 x 4)`, and
+`lora_out/torch/checkpoint-24` is byte-identical to `final_adapter`: the Trainer
+divided its step math by the four L4s the session exposes, while only GPU 0 holds
+the model. That is why the four-epoch change produced a one-pass adapter, and it
+applies to every adapter trained so far.
+
+v37 pins `CUDA_VISIBLE_DEVICES=0` before torch initialises CUDA and prints the
+Trainer's own arithmetic before `train()` - dataloader length, per-device batch,
+accumulation, world size, its steps per epoch against the cell's 23, and a
+WARNING when the two disagree. If the pin does not take (a prior cell may have
+initialised CUDA already), `[1/6]` still lists four GPUs and the warning names
+the divisor that moved, so the next log cannot hide it.
