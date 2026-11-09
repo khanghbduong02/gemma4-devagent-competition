@@ -3232,3 +3232,33 @@ arm lines are what separate the runs.
 
 No submission quota was spent. The adapter arm has still never run, and the one
 submission left today should not buy a third base reading.
+
+## The adapter arm finally ran, and locally it read below base (2026-11-08, 18:03 local)
+
+`v36-adapter-v31` is the first session where the adapter arm got past Cell R at all:
+
+    == Cell R: arm 'adapter' ==   mount sha256 427eefe5..., 220 tensors, 43,859,880 B
+    agent.yaml adapter line: adapter: main_lora (added)
+    arm: adapter | 43,859,880 B weights | r=8 on q_proj/v_proj
+    LoRA on: 1 adapter(s) ['main_lora'], max_loras=1, max_lora_rank=8
+    Resolved with non-empty patches 1/10 (rich_4077)
+
+The A/B this week was aimed at now exists locally: base+v31 read 1/10 at 03:10 and
+3/10 at 17:04; adapter+v31 read 1/10 at 18:03. Two of three identical-code readings
+are 1/10 - the local number does not separate the arms, which is the whole argument
+for spending the submission on the unknown one.
+
+What did move is clock pressure. Three tasks hit the 5.5 min wall (fastapi_15280,
+fastapi_15661, fastapi_15589) and a fourth ended empty at 28 calls (rich_4079). The
+diagnostic's own arithmetic: adapter 211 calls at 12.0 s/call against
+base 245 calls at 9.8 s/call - LoRA decoding is slower, so the
+same wall buys fewer calls. `fastapi_15023` rewrote a whole file (+14/-58, 1 import
+line deleted); `rich_4070` deleted 13 import lines across 28 calls with no import
+smoke test (rule 16).
+
+The artifact is the first adapter-bearing bundle since v16: `submission.zip` 38.60 MiB
+(40,473,641 B), `agent.yaml` 1,545 B with `adapter: main_lora` on line 30, mount
+fingerprint 427eefe5... matching the trained file.
+
+No submission was spent. Base+v31 is scored (0.13, ref 58005205); adapter+v31 is the
+only arm whose hidden score is unknown, so it is what the next submission buys.
