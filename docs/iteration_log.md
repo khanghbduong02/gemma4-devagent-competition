@@ -3311,3 +3311,32 @@ records; the clean republish carries one copy and `datasets files` shows no `old
 Cell A was executed against exactly this tree before the upload and printed
 `arm: adapter | 43,859,880 B weights | r=8 on q_proj/v_proj` plus "v30 prompts ...
 on the adapter arm".
+
+## 2026-11-10 - adapter + v30 prompt on ten tasks: 4/10, the best local read yet
+
+The v38 bundle (8,444 B prompt, rank-8 adapter, 28 calls / 5.5 min / 4096 thinking,
+dataset version `21926323` selected in the returned notebook's Data panel) ran end to
+end. Cell R printed `arm 'adapter'` with sha `427eefe5...`; Cell A printed `arm:
+adapter | 43,859,880 B weights | r=8 on q_proj/v_proj` and "OK: v30 prompts ... on the
+adapter arm"; Cell S printed `LoRA on: 1 adapter(s) ['main_lora'], max_loras=1,
+max_lora_rank=8`; the packaging cell wrote `submission.zip` at 38.60 MiB and the
+downloaded archive holds `prompts/system.md` 8,444 B and
+`adapters/main_lora/adapter_model.safetensors` 43,859,880 B inside 13 entries.
+
+| task | resolved | calls | seconds | what the trace shows |
+|---|---|---|---|---|
+| fastapi_15023 | no | 27 | 224 | patch landed in `docs_src/`, three duplicate calls, hit the 28-call cap |
+| fastapi_15280 | no | 28 | 276 | repeat storm: 141 x the same `read_file applications.py start_line=1712`, 157 steps, no edit attempted |
+| fastapi_15588 | no | 16 | 270 | six failed `old_string` edits on one block, tests still failing |
+| fastapi_15589 | **yes** | 23 | 340 | six `repro.py` rewrites, then a clean fix |
+| fastapi_15661 | no | 12 | 337 | first edit at call 13, two malformed calls, never submitted |
+| rich_3676 | **yes** | 23 | 337 | |
+| rich_3934 | no | 18 | 260 | three `reproduce_issue*.py` scratch files shipped inside the patch |
+| rich_4070 | no | 25 | 338 | nine edits, 308k tokens, never submitted |
+| rich_4077 | **yes** | 20 | 142 | fastest resolution of the run |
+| rich_4079 | **yes** | 28 | 160 | resolved at the cap |
+
+220 calls over 2,684 s is 12.2 s/call, the same decode tax the v31 run paid (12.0 s),
+so 4/10 is not a budget artefact - two tasks resolved inside 160 s. Against the same
+adapter at v31 (1/10) and the best base read (3/10 this week), this is the strongest
+local number in the project, and still only a floor that must not gate a submission.
