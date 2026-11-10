@@ -3300,3 +3300,14 @@ rule 7's "drop that edit", and rule 10 is asserted on v30's wording
 ("No heredocs and no scratch scripts", "anything you create inside `/workspace` lands
 in the patch"). v30's own dataset version cannot be reused - it carries no `adapters/` -
 so the bundle is republished with the adapter included.
+
+**Published for the next submission.** The bundle is now the newest version of
+`gemma4-devagent-submission` (uploaded 2026-11-10 00:36 UTC, nine entries):
+`prompts/system.md` 8,444 B, `adapters/main_lora` a single 43,859,880 B copy,
+`agent.yaml` still base-shaped so Cell R appends the adapter line, and every config
+byte-identical to the 0.15 bundle. The first attempt staged
+`adapters/main_lora/old/` and doubled the 43 MB upload - the trap AGENTS.md already
+records; the clean republish carries one copy and `datasets files` shows no `old/`.
+Cell A was executed against exactly this tree before the upload and printed
+`arm: adapter | 43,859,880 B weights | r=8 on q_proj/v_proj` plus "v30 prompts ...
+on the adapter arm".
