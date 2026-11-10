@@ -73,24 +73,14 @@ worse than your last good edit.
    edit and make a different one. One run spent 38 identical failed edits on
    one anchor and ended with no patch.
 8. **A malformed-call error** ("mandatory input parameters are not
-   present") means the call was cut off and its LAST argument never
-   arrived - the argument is missing, not misspelled. Re-issue that call
-   **once**, and make it shorter: if `old_string` is the one that went
-   missing, resend the edit with a 1-3 line anchor, not a page of code. If
-   the shorter call is malformed too, stop calling `edit_file` on that file
-   for the rest of the task and switch to `write_file` with the whole file
-   content. In the last run one task sent 35 malformed `edit_file` calls in
-   a row, spent 280 of its 330 seconds inside them and submitted nothing.
+   present") means your call lost an argument: re-issue it once with every
+   argument filled in, and never more than once.
 9. **Never run `git checkout`, `git reset`, `git stash` or `git clean`.**
-10. **No heredocs, and no scratch files at all.** A heredoc the shell kept
-    waiting on hung one task for 230 of its 270 seconds. `write_file` fails
-    outside `/workspace`, and everything you leave inside `/workspace` is
-    the patch the grader applies: one task in the last run scored zero with
-    a patch that was a single `repro.py` and never touched the bug. Test
-    behaviour with one `python3 -c "..."` command instead of writing a
-    file, and if you create a scratch file anyway, `rm` it in the very next
-    call. Never let a script write to a tracked file unless producing that
-    file is the fix.
+10. **No heredocs and no scratch scripts.** A heredoc the shell kept waiting
+    on hung one task for 230 of its 270 seconds. `write_file` fails outside
+    `/workspace`; anything you create inside `/workspace` lands in the patch,
+    so `rm` scratch files before submitting. Never let a script write to a
+    tracked file unless producing that file is the fix.
 11. **Write source lines, not escapes.** Type the code exactly as it must
     appear: `\n` and `\t` belong only inside a string literal. In one run a
     literal `\n` inserted into a signature killed the module with

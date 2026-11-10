@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Eight scored submissions, 2026-10-10 to 2026-11-05, plus two that errored before
+Nine scored submissions, 2026-10-10 to 2026-11-09, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -18,6 +18,7 @@ flip between two passes of the identical bundle.
 | 6 | `57898202` | 2026-11-02 | 0.08 | main_lora rank-8 | 20 / 4.5 / 24 / 120 s | **1536** | 14,818 B | v29: reasoning capped at 1536, prompt rewritten |
 | 7 | `57962857` | 2026-11-03 | **0.17** | **none - base model** | **28 / 5.5 / 80 / 240 s** | **4096** | **8,444 B** | v30: rebuilt from the public record |
 | 8 | `58005205` | 2026-11-05 | 0.13 | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31: v30 + malformed-call escalation (rule 8) + no-scratch-files (rule 10) |
+| 9 | `58144755` | 2026-11-09 | **0.15** | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31 + adapter: first adapter scored at the v30 budget |
 
 Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
 ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
@@ -104,3 +105,24 @@ the 10 tasks, two of which then submitted nothing but that file. v31 - published
 rule 10 - targets exactly those, and Cell E now counts both per run. The change and
 its pre-registered decision rule are in
 [iteration_log.md](iteration_log.md#2026-11-04---v31-the-v30-traces-name-two-tool-defects-worth-fixing-and-the-cap-is-not-one).
+
+## 2026-11-09 - the adapter at v31: 0.15, the first adapter reading above base
+
+ref `58144755`, `COMPLETE`. The same v31 bundle that scored 0.13 as the base model
+scored **0.15** with `main_lora` mounted: +0.02, about one task, still inside the
+~15% flip rate - so this is not proof the weights help, but it is the first time an
+adapter has not lost to base at one configuration.
+
+Two things it does settle:
+
+- **The 0.08 adapter run was starvation, not weights.** Same 220-tensor rank-8 file,
+  only thinking capped at 1536, scored 0.08. At 4096 it is 0.15.
+- **Local still cannot rank the arms.** adapter+v31 read 1/10 locally; base+v31 read
+  1/10 and 3/10 on the same ten tasks that same day.
+
+It also prices the adapter for the first time on identical tasks: 12.03 s/call against
+base's 9.78 (+23%), 211 calls against 245, and three tasks killed by the 5.5-minute
+clock against base's one.
+
+The next arm is **adapter + the v30 prompt** (8,444 B, the 0.17 bundle): the one
+off-diagonal cell left, and the largest measured delta in this table.

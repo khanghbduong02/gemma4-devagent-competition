@@ -3262,3 +3262,41 @@ fingerprint 427eefe5... matching the trained file.
 
 No submission was spent. Base+v31 is scored (0.13, ref 58005205); adapter+v31 is the
 only arm whose hidden score is unknown, so it is what the next submission buys.
+
+## 2026-11-09 - 0.15: the adapter at the v31 budget, and the one empty cell
+
+`58144755`, `COMPLETE`, **0.15** - the first time an adapter-bearing bundle has scored
+above the base model at the same configuration (0.13 at `58005205`).
+
+The rule pre-registered on 2026-11-06 said: >= 0.20 training is the lever; 0.10-0.17 is
+inside the flip rate, repeat once; <= 0.08 drop the adapter. **0.15 fires the middle
+band**, so by the letter of that rule this is not a verdict and the next submission
+repeats the same arm.
+
+I am deliberately not doing that. A repeat buys "is 0.15 really above 0.13" - about one
+task of information - while the remaining wall is days, and the combination the table
+leaves open is worth more: the v30 prompt scored 0.17 without an adapter, the adapter
+scored 0.15 without that prompt, and both halves are measured. The v31 prompt's two new
+rules were added on the theory that they were free; 0.13 says they were not.
+
+**The 2x2, now three cells full.**
+
+| | v30 prompt, 8,444 B | v31 prompt, 9,163 B |
+|---|---|---|
+| base | **0.17** (`57962857`) | 0.13 (`58005205`) |
+| adapter | submitted 2026-11-09 (this entry) | **0.15** (`58144755`) |
+
+**What the local read could say.** 1/10 resolved (`rich_4077`) against base's 1/10 at
+03:10 and 3/10 at 17:04 on the same ten tasks - three readings of one code path, two at
+1/10. The clock, never the cap, ended three: `fastapi_15280` 335 s/28 calls,
+`fastapi_15661` 335 s/16, `fastapi_15589` 338 s/16, plus `rich_4079` empty at 28 calls.
+The per-call price of the adapter is 12.03 s against 9.78.
+
+**The change, one file.** `prompts/system.md` 9,163 -> 8,444 B (v30, sha256
+`9d6032f9...`); the adapter, `agent.yaml`, `eval_config.yaml` and every config are
+byte-identical to the 0.15 bundle. Cell A's pins moved with the prompt: the three
+v31-only rule-8 asserts became v30's "call lost an argument" / "never more than once" /
+rule 7's "drop that edit", and rule 10 is asserted on v30's wording
+("No heredocs and no scratch scripts", "anything you create inside `/workspace` lands
+in the patch"). v30's own dataset version cannot be reused - it carries no `adapters/` -
+so the bundle is republished with the adapter included.
