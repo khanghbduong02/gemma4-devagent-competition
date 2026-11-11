@@ -103,7 +103,12 @@ assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
 
 sampling = load_yaml("configs/sampling.yaml")
-assert sampling["max_output_tokens"] == 8192, "sampling.yaml is the OLD version"
+assert sampling["max_output_tokens"] == 6144, (
+    f"max_output_tokens is not the pinned 6144: {sampling['max_output_tokens']} - "
+    "8192 is the v30 value that turned a 24,577-token prompt into a 32,769-token "
+    "request and lost fastapi_15280 to ContextWindowExceededError, and a stale "
+    "dataset version still carries it"
+)
 assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
 # v30: back to 4096. The 1536 cap was measured on 2026-11-02 and did not pay -
 # it cut the largest step from 4136 to 1988 tokens while total agent time rose
@@ -180,9 +185,10 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v30 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v30 is the 2026-11-03 bundle that scored 0.17, served here at the same 28 calls / "
-      "5.5 min / 4096 thinking, with the trained adapter on top")
+print(f"OK: v32 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v32 is the 2026-11-03 v30 prompt unchanged (8,444 B, the bundle that scored 0.17), "
+      "served at the same 28 calls / 5.5 min / 4096 thinking, with max_output_tokens cut "
+      "to 6144 so a 24,577-token prompt no longer dies one token over the window")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

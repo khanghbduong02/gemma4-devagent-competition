@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Nine scored submissions, 2026-10-10 to 2026-11-09, plus two that errored before
+Ten scored submissions, 2026-10-10 to 2026-11-10, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -19,6 +19,7 @@ flip between two passes of the identical bundle.
 | 7 | `57962857` | 2026-11-03 | **0.17** | **none - base model** | **28 / 5.5 / 80 / 240 s** | **4096** | **8,444 B** | v30: rebuilt from the public record |
 | 8 | `58005205` | 2026-11-05 | 0.13 | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31: v30 + malformed-call escalation (rule 8) + no-scratch-files (rule 10) |
 | 9 | `58144755` | 2026-11-09 | **0.15** | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31 + adapter: first adapter scored at the v30 budget |
+| 10 | `58195183` | 2026-11-10 | 0.13 | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 8,444 B | adapter + v30: the last off-diagonal cell, and it lost to base+v30 |
 
 Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
 ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
@@ -126,3 +127,38 @@ clock against base's one.
 
 The next arm is **adapter + the v30 prompt** (8,444 B, the 0.17 bundle): the one
 off-diagonal cell left, and the largest measured delta in this table.
+
+## 2026-11-10 - adapter + v30: 0.13, so the 2x2 says the adapter is not the variable
+
+ref `58195183`, `COMPLETE`. The last cell of the prompt/arm table came in at **0.13**,
+against base+v30's 0.17 - the adapter gave back the four hundredths the prompt had
+won. The four cells now read:
+
+| | v30 prompt (8,444 B) | v31 prompt (9,163 B) |
+|---|---|---|
+| base | **0.17** (`57962857`) | 0.13 (`58005205`) |
+| main_lora | 0.13 (`58195183`) | 0.15 (`58144755`) |
+
+Every row and column difference is two tasks or less, inside the ~15% flip rate, so
+no cell separates from another on one submission each. What does separate is the
+price: 12.2 s/call with the adapter against base's 9.78 (+25%), paid on every call.
+The adapter has been scored seven times now and has never beaten base at the same
+configuration.
+
+The local read was the best this project has produced - 4/10 with non-empty
+patches - and its traces name one failure that is not the model's judgement:
+
+**fastapi_15280 rendered one response containing 155 tool calls** (145 of them an
+identical `read_file applications.py start_line=1712`). The observations filled the
+window, and the next request carried a 24,577-token prompt with 8,192 output tokens
+reserved: 32,769 against a 32,768 window. vLLM rejected it with
+`ContextWindowExceededError`, the patch was empty, and the task spent 28 counted
+calls and 276 s. That is a one-token margin, and it is the only task in the run
+whose error is the window rather than the clock.
+
+The next bundle is **base + v30 with `max_output_tokens` 8192 -> 6144**: the only
+change is 2 KB of headroom (26,624 tokens for input), the prompt is byte-identical
+to the 0.17 bundle, and the adapter is not mounted. Decision rule for the score:
+**>= 0.20** the headroom paid and the next lever is the clock; **0.16-0.19**
+base+v30 reproduced and the arm axis is flat; **<= 0.15** neither reproduced and
+the next lever is the prompt and the tool-call shape, not the weights.

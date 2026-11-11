@@ -2,8 +2,14 @@ temperature: 0.2
 top_p: 0.95
 top_k: 40
 # 32768-token window minus max_output_tokens is all the prompt may use; a longer
-# prompt is a hard error that discards the patch. 8192 leaves ~24k for input.
-max_output_tokens: 8192
+# prompt is a hard error that discards the patch. v32: 8192 -> 6144, because 8192
+# left exactly 24,576 tokens for input and the 2026-11-10 run died one token over
+# it: fastapi_15280 sent a 24,577-token prompt, the request reserved 8,192 output
+# tokens (32,769 > 32,768), and the task lost its patch to
+# ContextWindowExceededError with no edit ever sent. 6144 leaves 26,624 - more
+# than the largest prompt that run produced - and stays above the 4096 thinking
+# budget, so a thought is still never truncated.
+max_output_tokens: 6144
 # Thinking stays ON. With `include_thoughts: false` the model had nothing to
 # generate between tool calls and degenerated into repeating the identical
 # call: iteration 5 had 355 of 656 calls (54%) byte-identical, one task issued

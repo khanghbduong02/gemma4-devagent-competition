@@ -3340,3 +3340,37 @@ downloaded archive holds `prompts/system.md` 8,444 B and
 so 4/10 is not a budget artefact - two tasks resolved inside 160 s. Against the same
 adapter at v31 (1/10) and the best base read (3/10 this week), this is the strongest
 local number in the project, and still only a floor that must not gate a submission.
+
+## 2026-11-11 - adapter+v30 scored 0.13; the 2x2 is flat and one task died by a single token
+
+`58195183`, `COMPLETE`, 0.13. The 2026-11-10 return was the adapter on the
+8,444-byte v30 prompt, the last cell of the table; [score_history.md](score_history.md)
+carries the 2x2 and the arm-wide conclusion.
+
+The ten traces of that run are the first exact failure census this project has had,
+because the ATIF steps carry every tool call of a response instead of a summary:
+361 calls over 10 tasks, and **exactly one response carried more than one call** -
+`fastapi_15280`, 155 calls, 145 of them byte-identical `read_file` reads of
+`fastapi/applications.py` from line 1712. The other nine tasks emitted one call per
+response, as the prompt asks.
+
+That one response is the whole of `fastapi_15280`'s loss. Its observations pushed
+the prompt to 24,577 tokens; `max_output_tokens: 8192` reserves the rest of a
+32,768 window; 24,577 + 8,192 = 32,769. vLLM answered
+`ContextWindowExceededError`, the patch was empty, and the task ended at 28 counted
+calls / 276 s. One token.
+
+So v32 changes one config number and nothing else:
+
+- `configs/sampling.yaml`: `max_output_tokens` 8192 -> 6144. The input ceiling rises
+  from 24,576 to 26,624, which covers the largest prompt the run produced, while
+  6144 stays above the 4096 thinking budget so no thought is truncated.
+- the prompt is byte-identical to v30 (8,444 B, sha `9d6032f9...`) and the bundle is
+  base-only, because the adapter is now priced at 12.2 s/call against base's 9.78
+  (+25%) and has never beaten base at the same configuration.
+
+Decision rule for this score, pre-registered here: **>= 0.20** the headroom change
+paid and the next lever is the 5.5-minute clock; **0.16-0.19** base+v30 reproduced
+and the arm axis is flat, so the next lever is per-call latency; **<= 0.15** neither
+reproduced, and the next lever is the prompt and the tool-call shape, not the
+weights.
