@@ -3374,3 +3374,30 @@ paid and the next lever is the 5.5-minute clock; **0.16-0.19** base+v30 reproduc
 and the arm axis is flat, so the next lever is per-call latency; **<= 0.15** neither
 reproduced, and the next lever is the prompt and the tool-call shape, not the
 weights.
+
+## 2026-11-11 - v32 base run: the one-token crash is gone, the clock is what remains
+
+The v32 bundle (v30 prompt byte-identical at 8,444 B / sha `9d6032f9...`, base arm,
+`max_output_tokens` 6144) ran the same ten frozen hold-out tasks. `Cell A` printed
+`arm: base | no adapters/, no adapter line` and the v32 OK line, so the mount happened.
+
+**1/10 resolved** (`rich_4077`, 18 calls / 220.6 s), 219 calls total. The fix did what it
+was bought for: zero `ContextWindowExceededError`, zero `finish_reason: length`, and
+`fastapi_15280` - the task that died at 32,769 tokens against a 32,768 window - ran 30
+calls to an empty patch at 256.5 s instead of crashing. Malformed calls fell to 1 in 219
+(v30: 38 in 269, v31: 6 in 220).
+
+What killed the other nine was the clock, not the tool schema. Seven of ten hit the
+~330 s wall (`fastapi_15661` 13 calls, `rich_3676` 18, `rich_3934` 19, `fastapi_15589`
+20, `rich_4070` 27, `fastapi_15023` 28, `rich_4079` 28); `fastapi_15588` and
+`fastapi_15280` finished with non-empty patches that failed tests. First edits arrived
+late - call 29 of 30 on `fastapi_15280`, call 28 of 28 on `fastapi_15023` - and
+`fastapi_15589` burned three calls on the same `python3 repro.py`.
+
+The read is not evidence of regression. Local reads on this exact sample have been
+1/10, 1/10 and 3/10 for base+v31 on the same day; local has never ranked an arm, and
+the hidden score is the only A/B. The 6144 cap never fired, so the submitted artifact
+is base + the 0.17 prompt, and the pre-registered rule still decides the next move:
+>=0.20 headroom paid and the next lever is the clock; 0.16-0.19 base+v30 reproduced;
+<=0.15 the next lever is the call shape that spends 28 calls before the first edit.
+
