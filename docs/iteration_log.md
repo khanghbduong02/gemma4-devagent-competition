@@ -3440,3 +3440,17 @@ calls), rule 10's measured scratch-script cost, and a guarded
 `enable_prefix_caching` request in Cell S that prints whether this harness
 build accepts it. `max_output_tokens` stays 6144, thinking 4096, the wall 5.5
 min (120 x 5.5 = 11 h of the 12 h limit, so it cannot move), and the cap 28.
+
+
+### The v33 Cell A assert was broken, not the mount
+
+The first v33 session stopped at Cell A with `system.md pace still promises the
+budget_warning before call 20`, before Cell S ever started. The mount was fine:
+the assert compared `"first
+appears at **call 20**"` - a literal newline -
+against a whitespace-flattened string, so it could never pass, and the assertion
+was never executed against the shipped tree before the notebook was imported.
+Cell A now prints the mounted `system.md` size and sha256 before it asserts
+anything, and the cell has been run against the published six-file tree
+(9,014 B, `4bb000602eec1a62`, `arm: base`, `OK: v33`) rather than assumed. No
+eval ran and no submission was spent.

@@ -40,6 +40,7 @@ If a code block is long, hover over it and use the copy button (top-right of the
 # The agent configs use the harness's non-standard `!include` tag. Plain
 # yaml.safe_load has no constructor for it ("could not determine a constructor
 # for the tag '!include'"), so this cell resolves includes itself.
+import hashlib
 import json
 import os
 from importlib import metadata
@@ -107,6 +108,11 @@ assert "drop that edit and make a different one" in system_flat, (
 # bundle whose prompt still says 20 calls paces to 20 calls while the clock runs
 # to 28, which is exactly the mismatch that produced the v29 empties.
 assert "28 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+system_bytes = (AGENT_DIR / "prompts/system.md").read_bytes()
+print(
+    f"system.md: {len(system_bytes)} B sha256 "
+    f"{hashlib.sha256(system_bytes).hexdigest()[:16]} - a stale mount prints an older size here"
+)
 assert "28" in system_flat and "20 tool calls" not in system_flat, (
     "system.md still carries the retired 20-call budget"
 )
@@ -115,7 +121,7 @@ assert "budget_warning" in system_flat, "system.md does not name the harness bud
 # field reading "Only 8 tool call(s) remaining (20/28 used)", so a prompt that
 # promised it from call 10 taught the agent to wait for a receipt that lands
 # with two thirds of the clock spent.
-assert "first\nappears at **call 20**" in system_flat, (
+assert "first appears at **call 20**" in system_flat, (
     "system.md pace still promises the budget_warning before call 20"
 )
 assert "24 calls" in system_flat, "system.md pace does not price the clock at 13 s per call"
