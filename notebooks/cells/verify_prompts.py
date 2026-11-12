@@ -76,6 +76,17 @@ assert "28" in system_flat and "20 tool calls" not in system_flat, (
     "system.md still carries the retired 20-call budget"
 )
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
+# v33: the warning is not a call-10 signal. The 2026-11-11 traces show the
+# field reading "Only 8 tool call(s) remaining (20/28 used)", so a prompt that
+# promised it from call 10 taught the agent to wait for a receipt that lands
+# with two thirds of the clock spent.
+assert "first\nappears at **call 20**" in system_flat, (
+    "system.md pace still promises the budget_warning before call 20"
+)
+assert "24 calls" in system_flat, "system.md pace does not price the clock at 13 s per call"
+assert "three self-made test scripts" in system_flat, (
+    "system.md rule 10 lost the measured scratch-script cost"
+)
 # v30 pacing: first edit by call 6, submit by call 22 (the public 0.17-0.24
 # blocks aim their first source edit at call 12 of 28; ours keeps the earlier
 # target that our own traces show is reachable).
@@ -185,10 +196,11 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v32 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v32 is the 2026-11-03 v30 prompt unchanged (8,444 B, the bundle that scored 0.17), "
-      "served at the same 28 calls / 5.5 min / 4096 thinking, with max_output_tokens cut "
-      "to 6144 so a 24,577-token prompt no longer dies one token over the window")
+print(f"OK: v33 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v33 keeps the v30 prompt shape at 28 calls / 5.5 min / 4096 thinking with "
+      "max_output_tokens 6144, and states the truth the traces showed: the harness "
+      "budget_warning first appears at call 20, the clock buys about 24 calls at "
+      "13 s each, and a self-made test script is two calls the hidden tests never read")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

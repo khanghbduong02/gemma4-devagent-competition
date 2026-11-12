@@ -3401,3 +3401,42 @@ is base + the 0.17 prompt, and the pre-registered rule still decides the next mo
 >=0.20 headroom paid and the next lever is the clock; 0.16-0.19 base+v30 reproduced;
 <=0.15 the next lever is the call shape that spends 28 calls before the first edit.
 
+
+
+## 2026-11-12 - v32 scored 0.15, and the trace census prices the clock at 13.1 s per call
+
+Ref `58252437` (0.15, `COMPLETE`), the third band of the v32 rule. The 6144
+cap never fired, so v32 was v30 plus 2 KB of unused headroom; 0.15 against
+0.17 is 1.2 tasks, inside the 15% flip rate.
+
+The census over the same ten traces (`results/traces/*.json`, all ten steps
+carrying `extra.elapsed_s` and per-call `metrics`):
+
+| task | calls | first edit | end s | s/call | cached tokens |
+|---|---|---|---|---|---|
+| fastapi_15023 | 28 | 28 | 335 | 12.0 | 0 |
+| fastapi_15280 | 30 | 29 | 253 | 8.4 | 0 |
+| fastapi_15588 | 13 | 3 | 238 | 18.3 | 0 |
+| fastapi_15589 | 20 | 5 | 332 | 16.6 | 0 |
+| fastapi_15661 | 13 | 13 | 330 | 25.4 | 0 |
+| rich_3676 | 18 | 11 | 317 | 17.6 | 0 |
+| rich_3934 | 19 | 4 | 285 | 15.0 | 0 |
+| rich_4070 | 27 | 26 | 255 | 9.4 | 0 |
+| rich_4077 | 19 | 4 | 218 | 11.5 | 0 |
+| rich_4079 | 32 | 19 | 302 | 9.4 | 0 |
+
+219 calls, 2,866 s, 13.1 s/call, `total_cached_tokens` 0 everywhere. At that
+price the 330 s clock buys ~25 calls, not the 28 the prompt states, and the
+tasks that spent them orienting (first edit at call 13, 19, 26, 28, 29) are
+exactly the ones that timed out.
+
+The harness warning reads `Only 8 tool call(s) remaining (20/28 used)`, so it
+first appears at call 20 - the prompt promised it from call 10, which taught
+the agent to keep reading for a signal that only arrives with two thirds of
+the clock gone.
+
+v33 changes only what the traces price: the truthful pace block (call 20, ~24
+calls), rule 10's measured scratch-script cost, and a guarded
+`enable_prefix_caching` request in Cell S that prints whether this harness
+build accepts it. `max_output_tokens` stays 6144, thinking 4096, the wall 5.5
+min (120 x 5.5 = 11 h of the 12 h limit, so it cannot move), and the cap 28.

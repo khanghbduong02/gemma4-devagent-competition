@@ -14,8 +14,9 @@
 # 12 h wall; 8 min would be 16 h if every task used it, and a task that ends
 # early never spends its ceiling.
 # The `budget_warning` field only appears once tool_calls >= 20 and remaining is
-# <= 10 (HARNESS_README 6/6.1), so at 28 the warning lands at call 18 - before
-# the last ten calls rather than after them.
+# <= 10 (HARNESS_README 6/6.1), so at 28 it first reads "Only 8 tool call(s)
+# remaining (20/28 used)" at call 20 - a receipt for two thirds of the clock
+# already spent, which is why the prompt tells the agent to count its own.
 # max_turns stays above max_tool_calls so the call budget, which carries the
 # warning, is the binding limit.
 evaluation:

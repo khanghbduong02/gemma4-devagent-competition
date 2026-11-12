@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Ten scored submissions, 2026-10-10 to 2026-11-10, plus two that errored before
+Eleven scored submissions, 2026-10-10 to 2026-11-11, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -20,6 +20,7 @@ flip between two passes of the identical bundle.
 | 8 | `58005205` | 2026-11-05 | 0.13 | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31: v30 + malformed-call escalation (rule 8) + no-scratch-files (rule 10) |
 | 9 | `58144755` | 2026-11-09 | **0.15** | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31 + adapter: first adapter scored at the v30 budget |
 | 10 | `58195183` | 2026-11-10 | 0.13 | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 8,444 B | adapter + v30: the last off-diagonal cell, and it lost to base+v30 |
+| 11 | `58252437` | 2026-11-11 | **0.15** | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 8,444 B | v32: `max_output_tokens` 8192 -> 6144; the cap never fired |
 
 Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
 ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
@@ -162,3 +163,35 @@ to the 0.17 bundle, and the adapter is not mounted. Decision rule for the score:
 **>= 0.20** the headroom paid and the next lever is the clock; **0.16-0.19**
 base+v30 reproduced and the arm axis is flat; **<= 0.15** neither reproduced and
 the next lever is the prompt and the tool-call shape, not the weights.
+
+
+## 2026-11-11 - v32: 0.15, the headroom change never fired and the clock did
+
+ref `58252437`, `COMPLETE`. The third band fired: **<= 0.15** - "neither
+reproduced and the next lever is the prompt and the tool-call shape, not the
+weights". 0.15 is 9 of 58 tasks, 1.2 tasks under v30's 0.17 and inside the
+~15% flip rate, so this does not separate v32 from v30 either; what it does
+show is that 2 KB of headroom was free but bought nothing, because no response
+ever reached the cap (0 `finish_reason: length`, 0 `ContextWindowExceededError`).
+
+The ten traces name a mechanical limiter instead: 219 calls, 2,866 s of task
+time, **13.1 s per call**, and `total_cached_tokens: 0` on every call while
+each one re-sent 8-10k prompt tokens. Seven of ten tasks ended on the
+5.5-minute clock, and the first edit landed at call 28 of 28 on
+`fastapi_15023`, call 29 of 30 on `fastapi_15280` and call 26 on `rich_4070` -
+the clock is not buying the edit. The harness's own warning reads "Only 8 tool
+call(s) remaining (20/28 used)", so it first appears at call 20, not at call 10
+as the prompt claimed: the agent was waiting for a receipt, not a warning.
+
+**v33** keeps the 0.17 bundle's shape - 28 calls, 5.5 min, 4096 thinking,
+`max_output_tokens` 6144, no adapter - and changes only what the traces price:
+the pace block now says when the warning really arrives and that the clock buys
+about 24 calls at 13 s each, rule 10 names the measured waste (6 of 19 calls
+spent writing and running three self-made test scripts in the one task that
+resolved), and Cell S asks vLLM for prefix caching behind an introspection
+guard, printing the answer either way.
+
+Decision rule for the score: **>= 0.18** the call shape paid; **0.13-0.17**
+the third run in a row cannot separate and the next lever is latency, not
+prose; **<= 0.12** revert the prompt to the 8,444-byte v30 text and keep only
+the prefix-cache print.

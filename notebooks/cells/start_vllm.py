@@ -103,6 +103,24 @@ if adapter_names:
 else:
     print('LoRA off: the bundle carries no adapters, so no KV cache is reserved for slots')
 
+# v33: every request re-prefills the whole conversation. The v32 traces
+# report total_cached_tokens: 0 on all 219 calls while each one re-sent 8-10k
+# prompt tokens, and the run paid 13.1 s per call against the public bundle's
+# 8.68 s. vLLM only reports cached tokens when prefix caching is on, so ask
+# for it when this harness build exposes the knob. The introspection is
+# deliberate: VllmConfig is a fixed-field config in some wheelhouse builds
+# and an invented keyword would kill Cell S before vLLM ever starts. This
+# print is the evidence the next trace needs either way.
+import inspect
+_vllm_params = list(inspect.signature(VllmConfig).parameters)
+_prefix_kwargs = {}
+for _candidate in ('enable_prefix_caching', 'prefix_caching'):
+    if _candidate in _vllm_params:
+        _prefix_kwargs = {_candidate: True}
+        break
+print('vLLM prefix caching:',
+      _prefix_kwargs or f'NOT EXPOSED by VllmConfig({", ".join(_vllm_params)})')
+
 vllm_cfg = VllmConfig(
     model=str(MODEL_PATH),
     port=8000,
@@ -115,6 +133,7 @@ vllm_cfg = VllmConfig(
     enable_auto_tool_choice=True,
     tensor_parallel_size=tp_size,
     startup_timeout=60 * 20,
+    **_prefix_kwargs,
     **lora_kwargs,
 )
 server_instance = VllmServer(vllm_cfg, adapter_manifest=adapters)
