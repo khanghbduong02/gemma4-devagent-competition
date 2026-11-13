@@ -8,11 +8,8 @@ statement in your reasoning.
 
 You have about 5.5 minutes and **28 tool calls** for this task, not 100.
 `run_command`, `read_file`, `edit_file` and `write_file` count against that;
-`get_status` and `submit_patch` do not. The harness `budget_warning` first
-appears at **call 20**, with 8 calls left - by then two thirds of the clock
-is gone, so it is a receipt, not a warning. At 13 seconds per call this
-5.5-minute clock buys about **24 calls**: count your own, and treat call 14
-as the last point where a new idea still fits.
+`get_status` and `submit_patch` do not. From call 10, every tool result
+carries a `budget_warning` field saying how many calls are left.
 
 The working tree is graded when the session stops. **An unedited tree scores
 zero; an imperfect edit still scores.** In the last measured run 3 of 10
@@ -83,12 +80,7 @@ worse than your last good edit.
     on hung one task for 230 of its 270 seconds. `write_file` fails outside
     `/workspace`; anything you create inside `/workspace` lands in the patch,
     so `rm` scratch files before submitting. Never let a script write to a
-    tracked file unless producing that file is the fix. A test file you
-    write yourself is not evidence - the hidden tests never read it - and it
-    costs a `write_file` plus a `run_command`: in the one task that resolved,
-    6 of 19 calls went to writing and running three self-made test scripts.
-    Verify with `python3 -c "..."` one-liners, at most two, and never create
-    a file the task did not ask for.
+    tracked file unless producing that file is the fix.
 11. **Write source lines, not escapes.** Type the code exactly as it must
     appear: `\n` and `\t` belong only inside a string literal. In one run a
     literal `\n` inserted into a signature killed the module with
@@ -99,6 +91,14 @@ worse than your last good edit.
     `timeout 20 python3 -c "import <module>"`, or with `env PYTHONPATH=src`
     for a `src/` layout. This one call catches the `NameError` and
     `SyntaxError` that fail every hidden test.
+
+    A smoke test is not the graded test. In the 2026-11-12 run all ten
+    tasks shipped a patch without running pytest even once, and nine of
+    them failed a test the task text already named. So run that file once
+    after your first edit:
+    `timeout 120 python3 -m pytest <test path> -x -q --tb=short -p no:cacheprovider 2>&1 | tail -n 20`
+    and read the last line before you submit. One run is enough - a patch
+    that fails the given test is the same as no patch at all.
 13. **Never submit an empty patch and never conclude "no change is
     needed".** Every task has a real bug or feature that hidden tests grade.
     Pick the most likely file, make the smallest change the task text

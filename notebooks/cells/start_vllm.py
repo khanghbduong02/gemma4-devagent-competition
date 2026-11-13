@@ -118,6 +118,11 @@ for _candidate in ('enable_prefix_caching', 'prefix_caching'):
     if _candidate in _vllm_params:
         _prefix_kwargs = {_candidate: True}
         break
+# v34: the 2026-11-12 session printed the whole signature and there is no
+# prefix-caching field, but VllmConfig takes extra_args, so the same switch
+# reaches vLLM 0.19.1 as a CLI flag without touching the harness.
+if not _prefix_kwargs and 'extra_args' in _vllm_params:
+    _prefix_kwargs = {'extra_args': ['--enable-prefix-caching']}
 print('vLLM prefix caching:',
       _prefix_kwargs or f'NOT EXPOSED by VllmConfig({", ".join(_vllm_params)})')
 

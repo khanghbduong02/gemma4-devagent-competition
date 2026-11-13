@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Eleven scored submissions, 2026-10-10 to 2026-11-11, plus two that errored before
+Twelve scored submissions, 2026-10-10 to 2026-11-13, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -21,6 +21,7 @@ flip between two passes of the identical bundle.
 | 9 | `58144755` | 2026-11-09 | **0.15** | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 9,163 B | v31 + adapter: first adapter scored at the v30 budget |
 | 10 | `58195183` | 2026-11-10 | 0.13 | main_lora 220-tensor rank-8 | 28 / 5.5 / 80 / 240 s | 4096 | 8,444 B | adapter + v30: the last off-diagonal cell, and it lost to base+v30 |
 | 11 | `58252437` | 2026-11-11 | **0.15** | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 8,444 B | v32: `max_output_tokens` 8192 -> 6144; the cap never fired |
+| 12 | `58296977` | 2026-11-13 | 0.12 | none - base model | 28 / 5.5 / 80 / 240 s | 4096 | 9,014 B | v33: truthful pacing, no-scratch rule, prefix-cache probe |
 
 Two further submissions (`57097020`, `57101501`, 2026-10-12, notebook Version 26)
 ended `SubmissionStatus.ERROR`: a failed submission is not a spent one, and they
@@ -195,3 +196,29 @@ Decision rule for the score: **>= 0.18** the call shape paid; **0.13-0.17**
 the third run in a row cannot separate and the next lever is latency, not
 prose; **<= 0.12** revert the prompt to the 8,444-byte v30 text and keep only
 the prefix-cache print.
+
+
+## 2026-11-13 - v33: 0.12, the pacing rewrite cost a task, the census found the real defect
+
+ref `58296977`, `COMPLETE`. The third band fired again: **<= 0.12** - revert the
+prompt to the 8,444-byte v30 text and keep only what the probe answered. 0.12 is
+7 of 58, two tasks under v32's 0.15 and three under v30's 0.17. That is the
+fourth prose rewrite to land inside the flip band, and the last one this project
+should buy.
+
+The run paid for two things. **The prefix-cache probe answered**: vLLM 0.19.1's
+`VllmConfig` has no `enable_prefix_caching` field, but it takes `extra_args`, so
+`--enable-prefix-caching` is reachable as a CLI flag without touching the
+harness. **And the traces named the actual defect**: all ten tasks shipped a
+patch without running pytest even once - `test-suite runs = 0` in every trace
+while `edit_file` ran 1-15 times - and nine of them failed a test the task text
+had already named. `cached_tokens` stayed 0; the clock stopped binding (2
+wall-outs against 7); the failures moved from "never edited" to "edited, never
+tested".
+
+**v34** is the v30 prompt byte-for-byte (8,444 B, `9d6032f9`, the 0.17 bundle)
+plus exactly one sentence in rule 12 that forces one run of the graded test file
+after the first edit, `extra_args=['--enable-prefix-caching']` in Cell S, and
+nothing else. Decision rule: **>= 0.18** the test-feedback rule paid; **0.15-0.17**
+back at the v30/v32 band with the test rule still unmeasured; **<= 0.11** the
+rule costs calls and comes out.

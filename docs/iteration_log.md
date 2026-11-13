@@ -3491,3 +3491,13 @@ tasks now ship a patch and lose on the tests rather than on never editing, and
 `rich_4077` is the only resolve for the fourth run in a row on this sample. Local
 reads have never ranked an arm (v30 read 4/10 and scored 0.17 while v31 read 1/10
 and 3/10 and scored 0.13), so 1/10 here is not a reason to withhold v33.
+
+
+## 2026-11-13 - zero test runs in 251 calls
+
+The v33 traces were re-parsed for test feedback: `run_command` fired 4-18 times
+per task and **not one** matched `pytest`, `unittest` or `tox`. The prompt said
+"at most two test runs" and the model spent them on `python3 -c` probes of its
+own patch. Nine of ten patches then failed the task's test. v34 restores the
+v30 prompt and adds one rule-12 sentence naming this census and the exact
+command shape, because the missing step is one call, not a paragraph.
