@@ -92,6 +92,12 @@ assert "A smoke test is not the graded test" in system_flat, (
 assert "all ten" in system_flat and "without running pytest even once" in system_flat, (
     "system.md rule 12 no longer reports the measured zero-test census"
 )
+assert "three is the cap" in system_flat, (
+    "system.md rule 12 lost the bounded test-fix loop"
+)
+assert "never empty" in system_flat, (
+    "system.md rule 12 no longer forbids ending with an empty tree"
+)
 # v30 pacing: first edit by call 6, submit by call 22 (the public 0.17-0.24
 # blocks aim their first source edit at call 12 of 28; ours keeps the earlier
 # target that our own traces show is reachable).
@@ -201,11 +207,11 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v34 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v34 is the 8,444-byte v30 text (sha 9d6032f9, the bundle that scored 0.17) plus one "
-      "rule-12 sentence: run the graded test once after the first edit, because all ten "
-      "tasks in the 2026-11-12 run shipped a patch without running pytest and nine failed "
-      "a test the task had already named")
+print(f"OK: v35 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v35 is the 8,444-byte v30 text (sha 9d6032f9, the bundle that scored 0.17) plus a "
+      "bounded test-fix loop in rule 12: run the graded test, fix the one assertion it names, "
+      "rerun, cap at three rounds - because all ten tasks in the 2026-11-12 run shipped a "
+      "patch without running pytest and nine failed a test the task had already named")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

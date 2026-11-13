@@ -3501,3 +3501,13 @@ per task and **not one** matched `pytest`, `unittest` or `tox`. The prompt said
 own patch. Nine of ten patches then failed the task's test. v34 restores the
 v30 prompt and adds one rule-12 sentence naming this census and the exact
 command shape, because the missing step is one call, not a paragraph.
+
+
+## 2026-11-13 - v35: the test rule becomes a loop, not a single run
+
+v34 asked for one graded-test run, which is the right first step and the wrong
+ceiling: it tells the agent that a failing test is the end of the task. The
+outcome the harness grades is the test passing, so rule 12 now runs the test,
+fixes the single assertion it names, reruns, and caps at three rounds with a
+90-second per-run escape - a bounded version of the same loop a policy would
+learn, costing calls this bundle already has at 10.6 s each.

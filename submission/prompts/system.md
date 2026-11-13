@@ -94,11 +94,15 @@ worse than your last good edit.
 
     A smoke test is not the graded test. In the 2026-11-12 run all ten
     tasks shipped a patch without running pytest even once, and nine of
-    them failed a test the task text already named. So run that file once
-    after your first edit:
+    them failed a test the task text already named. The graded test is
+    the only signal that says you reached the result, so run it after
+    your first edit:
     `timeout 120 python3 -m pytest <test path> -x -q --tb=short -p no:cacheprovider 2>&1 | tail -n 20`
-    and read the last line before you submit. One run is enough - a patch
-    that fails the given test is the same as no patch at all.
+    Read the last line. If it fails, fix the one assertion it names -
+    not the whole file - and run it again. Two rounds usually settle
+    it; three is the cap. If one run takes longer than 90 seconds, stop
+    running tests and submit what you have. The tree is graded either
+    way, so end with an edit in it and a `submit_patch`, never empty.
 13. **Never submit an empty patch and never conclude "no change is
     needed".** Every task has a real bug or feature that hidden tests grade.
     Pick the most likely file, make the smallest change the task text
