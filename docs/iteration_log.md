@@ -3511,3 +3511,22 @@ outcome the harness grades is the test passing, so rule 12 now runs the test,
 fixes the single assertion it names, reruns, and caps at three rounds with a
 90-second per-run escape - a bounded version of the same loop a policy would
 learn, costing calls this bundle already has at 10.6 s each.
+
+
+## 2026-11-13 - the outcome-weighted exporter exists, and the corpus says wait
+
+`training/export_outcome_sft.py` joins every `eval_details_*/` checkpoint to its
+trace, keeps resolved rollouts with a non-empty patch, and emits step rows in the
+exact schema `sft_train.jsonl` uses, with `weight = gamma ** (calls - shortest)`.
+Run over every scored rollout we own (v32 and v33):
+
+```
+rollouts read: 10 | resolved with a patch: 1 | with a trace: 1
+  rich_4077       calls= 19 weight=1.0000
+corpus: 19 step rows over 1 task(s); calls 19-19; gamma 0.7; weight 1.0000-1.0000
+threshold: BELOW - need >=30 rows over >=8 tasks before a training run is worth a submission
+```
+
+That is the honest state of the RL corpus: one task, twenty rows, no spread for
+gamma to act on. The exporter gates itself at 30 rows over 8 tasks so a run
+cannot be spent on a corpus that teaches one task.
