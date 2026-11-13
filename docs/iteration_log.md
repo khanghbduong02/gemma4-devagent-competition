@@ -3454,3 +3454,40 @@ Cell A now prints the mounted `system.md` size and sha256 before it asserts
 anything, and the cell has been run against the published six-file tree
 (9,014 B, `4bb000602eec1a62`, `arm: base`, `OK: v33`) rather than assumed. No
 eval ran and no submission was spent.
+
+
+## 2026-11-12 - v33 ran: prefix caching is not a field, and the clock stopped binding
+
+The v33 session mounted the right bundle (`system.md: 9014 B sha256 4bb000602eec1a62`,
+`arm: base`, `OK: v33`) and answered the latency question in one line:
+`vLLM prefix caching: NOT EXPOSED by VllmConfig(model, port, host, tool_call_parser,
+reasoning_parser, reasoning_config, default_chat_template_kwargs, limit_mm_per_prompt,
+speculative_config, kv_cache_dtype, max_model_len, dtype, gpu_memory_utilization,
+enable_auto_tool_choice, enable_lora, max_loras, max_lora_rank,
+scheduler_reserve_full_isl, extra_args, startup_timeout, tensor_parallel_size,
+health_check_interval, nvidia_lib_dir)`. There is no `enable_prefix_caching` field,
+so v34 can only ask for it through `extra_args` (`--enable-prefix-caching`, vLLM
+0.19.1) - a one-line change Cell S is already shaped for.
+
+The run itself moved in the right direction without changing the score:
+
+| task | calls | first edit | end s | s/call | patch | exit |
+|---|---|---|---|---|---|---|
+| fastapi_15023 | 28 | 22 | 232 | 8.3 | 1730 | 2 |
+| fastapi_15280 | 32 | 29 | 261 | 8.2 | 0 | 1 |
+| fastapi_15588 | 18 | 2 | 175 | 9.7 | 1674 | 1 |
+| fastapi_15589 | 18 | 13 | 311 | 17.3 | 1172 | 1 |
+| fastapi_15661 | 24 | 15 | 330 | 13.8 | 2731 | 2 |
+| rich_3676 | 28 | 14 | 205 | 7.3 | 1570 | 1 |
+| rich_3934 | 25 | 3 | 329 | 13.2 | 2210 | 1 |
+| rich_4070 | 28 | 3 | 276 | 9.9 | 3888 | 1 |
+| rich_4077 | 19 | 19 | 332 | 17.5 | 423 | 0 |
+| rich_4079 | 31 | 19 | 211 | 6.8 | 347 | 1 |
+
+251 calls in 2,662 s - **10.6 s per call against v32's 13.1** - and only two tasks
+ended on the wall with no edit, against seven clock-outs before. `cached_tokens`
+stayed 0, so the speed came from the pace block, not the server. Nine of ten
+tasks now ship a patch and lose on the tests rather than on never editing, and
+`rich_4077` is the only resolve for the fourth run in a row on this sample. Local
+reads have never ranked an arm (v30 read 4/10 and scored 0.17 while v31 read 1/10
+and 3/10 and scored 0.13), so 1/10 here is not a reason to withhold v33.
