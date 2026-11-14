@@ -3585,3 +3585,37 @@ requires the path: the task's own test file, or the `tests/` file containing the
 symbol (`grep -rln '<symbol>' tests/`), and states that a self-authored test
 proves nothing. `fastapi_15661` and `rich_4079` ended with exit -1 and empty
 patches at 18 and 28 calls - a separate harness-level loss worth watching.
+
+## 2026-11-14 - v37: 3/10, the best local run, and the escape hatch that keeps the loop from firing
+
+v37 mounted `system.md: 9837 B sha256 90747161d2923c1e`, `arm: base`, tag
+`v37-testpath`. It resolves **3/10** - `rich_3676` (27 calls, 1042 B),
+`rich_4077` (28 calls, 324 B), `rich_4079` (30 calls, 562 B) - against v36's
+2/10, at 241 calls and 11.0 s per call. `rich_4079` is the first time a task
+that previously died at exit -1 comes back resolved.
+
+The path rule works where it fires. Graded test touched: **3 of 10** against 1
+of 10 in v36.
+
+| task | graded test | what the agent ran |
+|---|---|---|
+| `rich_4077` | `tests/test_file_proxy.py` | it - resolved |
+| `rich_3934` | `tests/test_live.py` | it - failed, shipped 296 B anyway |
+| `rich_4079` | `tests/test_markdown.py` | grepped it, never ran it - resolved |
+| `fastapi_15023` | `tests/test_tutorial/.../test_tutorial002.py` | `test_stream_yield.py` x3, its own file |
+| `fastapi_15588` | `tests/test_sse.py` | `tests/test_sse_validation_tmp.py`, its own file |
+| `fastapi_15280`, `fastapi_15589`, `fastapi_15661`, `rich_3676`, `rich_4070` | - | no test command at all |
+
+So the loop is now correct in 3 places and absent in 7, and it fell back to a
+self-authored file twice - the exact thing v37 forbids. The rule is
+conditional ("the path the task names, otherwise grep"), and when the
+condition cannot be met the model returns to the v33 behaviour: write a repro
+script and call it a test.
+
+`rich_3934` is the important new failure: it ran the graded test, watched it
+fail, and shipped a 296-byte patch without rerunning. Targeting is solved
+there; the missing step is the rerun-after-edit.
+
+Clock: `fastapi_15661` ended at 328 s with exit -1 and a 0-byte patch; the
+other nine finished in 155-309 s on calls, not time. One wall-out per run is
+the standing cost.
