@@ -3530,3 +3530,24 @@ threshold: BELOW - need >=30 rows over >=8 tasks before a training run is worth 
 That is the honest state of the RL corpus: one task, twenty rows, no spread for
 gamma to act on. The exporter gates itself at 30 rows over 8 tasks so a run
 cannot be spent on a corpus that teaches one task.
+
+
+## 2026-11-13 - v35 ran: 2/10, a new task solved, and the test loop fired three times
+
+`system.md: 9204 B sha256 dd7a7e017366b381`, `arm: base`, and
+`vLLM prefix caching: {'extra_args': ['--enable-prefix-caching']}` - the flag
+was accepted and `cached_tokens` still read 0, so vLLM's prefix cache is not
+what moved the clock.
+
+The loop did: **2/10 resolved** against v33's 1/10 and v32's 1/10, and
+`rich_3676` is a task no earlier run solved (24 calls, 151 s).
+`rich_4077` resolved again (24 calls, 269 s). 249 calls at 10.1 s each, the
+fastest measured; `rich_3934` ended at 11 calls with an empty patch and exit -1,
+the only hard failure.
+
+`pytest` ran three times in 249 calls - twice on `fastapi_15588`, once on
+`fastapi_15589` - so rule 12 moved from never to occasionally, not yet to
+usually. Nine of ten patches still ship without a test run, which is why the
+corpus for the RL track grew by two successes, not by eight: the exporter now
+reads two tasks over 24 calls each and still reports BELOW the 30-row/8-task
+gate.
