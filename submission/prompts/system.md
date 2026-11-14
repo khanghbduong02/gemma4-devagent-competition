@@ -32,9 +32,13 @@ Follow this script unless the task plainly needs something else:
 - calls 4-6, first edit: write one sentence - "change <file> line <n> from X
   to Y" - and apply it in this same call, even at 50% confidence. Refining
   an edit costs one call; having no edit at the end costs the whole task.
-- calls 7-16, verify: the import smoke test (rule 12) and at most **two**
-  test runs. Fix what the first failure says; do not chase unrelated
-  failures.
+- calls 7-16, verify - and this is the step that decides the task: run
+  the graded test file once, `python3 -m pytest <test path> -x -q
+  --tb=short 2>&1 | tail -n 20`, fix the one assertion it names, rerun.
+  That loop is the verification; the import smoke test (rule 12) is only
+  the fallback when the task names no test file. Two reruns is the cap,
+  and a patch that has never been run against its own test is not done.
+  Do not chase unrelated failures.
 - by call 22: `git diff` has been read and `submit_patch` has been called,
   even if the fix is imperfect. After a successful `submit_patch` you are
   done - say what changed and stop.

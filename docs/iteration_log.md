@@ -3551,3 +3551,14 @@ usually. Nine of ten patches still ship without a test run, which is why the
 corpus for the RL track grew by two successes, not by eight: the exporter now
 reads two tasks over 24 calls each and still reports BELOW the 30-row/8-task
 gate.
+
+
+## 2026-11-13 - v36: the test loop moves into the pace script
+
+v35 proved the loop works when it runs (rich_3676 solved for the first time) and
+that it rarely runs (3 pytest calls in 249, two of them on one task). Rule 12
+sits in the hard-limits list; the pace script is the block the traces show the
+model follows - it cut s/call from 13.1 to 10.6 in v33 and moved first edits
+from call 28 to call 3 on half the tasks. So calls 7-16 now say: run the graded
+test file, fix the one assertion it names, rerun, cap at two reruns, and "a
+patch that has never been run against its own test is not done".

@@ -89,6 +89,14 @@ assert "budget_warning" in system_flat, "system.md does not name the harness bud
 assert "A smoke test is not the graded test" in system_flat, (
     "system.md rule 12 lost the forced test run the 2026-11-12 traces paid for"
 )
+# v36: rule 12 alone fired on 3 of 10 tasks; the pace script is the part the
+# model follows, so the loop has to be there too.
+assert "run the graded test file once" in system_flat, (
+    "system.md pace script does not require the graded test run"
+)
+assert "has never been run against its own test is not done" in system_flat, (
+    "system.md pace script lost the never-tested-is-not-done rule"
+)
 assert "all ten" in system_flat and "without running pytest even once" in system_flat, (
     "system.md rule 12 no longer reports the measured zero-test census"
 )
@@ -119,7 +127,7 @@ assert "Fix the object that owns the wrong behavior" in system_flat, "system.md 
 assert "Docs tasks edit the example, not the prose" in system_flat, "system.md lacks the docs_src rule"
 assert "Never read a path you already read" in system_flat, "system.md lacks the read-cap rule"
 assert "Smoke-test the import" in system_flat, "system.md lacks the import smoke test"
-assert "at most **two**" in system_flat, "system.md lacks the two-test-run cap"
+assert "Two reruns is the cap" in system_flat, "system.md lacks the two-rerun cap"
 assert "sed -n 'X,Yp'" in system_flat, "system.md lacks the truncated-read anchor rule"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
@@ -207,11 +215,10 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v35 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v35 is the 8,444-byte v30 text (sha 9d6032f9, the bundle that scored 0.17) plus a "
-      "bounded test-fix loop in rule 12: run the graded test, fix the one assertion it names, "
-      "rerun, cap at three rounds - because all ten tasks in the 2026-11-12 run shipped a "
-      "patch without running pytest and nine failed a test the task had already named")
+print(f"OK: v36 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v36 keeps the v30 text and its bounded test-fix loop, and moves that loop into the "
+      "pace script at calls 7-16, because rule 12 alone fired on 3 of 10 tasks on 2026-11-13 "
+      "while the pace block is the part the traces show the model follows")
 print("sampling:", sampling)
 print("eval_config:", ev)
 
