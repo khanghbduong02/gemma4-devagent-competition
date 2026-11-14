@@ -91,8 +91,14 @@ assert "A smoke test is not the graded test" in system_flat, (
 )
 # v36: rule 12 alone fired on 3 of 10 tasks; the pace script is the part the
 # model follows, so the loop has to be there too.
-assert "run the graded test file once" in system_flat, (
-    "system.md pace script does not require the graded test run"
+assert "the path the task text names" in system_flat, (
+    "system.md pace script does not say which test to run"
+)
+# v37: v36 ran tests, but on two of three tasks it ran a guessed file and
+# a self-authored reproduce_issue.py three times, so the path requirement
+# is now explicit and a self-written test is named as worthless.
+assert "Never run pytest on a file you wrote" in system_flat, (
+    "system.md pace script allows pytest on a self-authored file"
 )
 assert "has never been run against its own test is not done" in system_flat, (
     "system.md pace script lost the never-tested-is-not-done rule"
@@ -215,10 +221,11 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v36 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v36 keeps the v30 text and its bounded test-fix loop, and moves that loop into the "
-      "pace script at calls 7-16, because rule 12 alone fired on 3 of 10 tasks on 2026-11-13 "
-      "while the pace block is the part the traces show the model follows")
+print(f"OK: v37 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v37 keeps the v30 text and the test-fix loop in the pace script, and names the target: "
+      "the task's own test path or the tests/ file holding its symbol, never a guessed or "
+      "self-authored file - on 2026-11-13 the loop fired 9 times but ran a guess on one task "
+      "and a scratch reproduce_issue.py three times on another")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

@@ -3562,3 +3562,26 @@ model follows - it cut s/call from 13.1 to 10.6 in v33 and moved first edits
 from call 28 to call 3 on half the tasks. So calls 7-16 now say: run the graded
 test file, fix the one assertion it names, rerun, cap at two reruns, and "a
 patch that has never been run against its own test is not done".
+
+
+## 2026-11-14 - v36 fires the loop 9 times and runs the wrong test on two of three tasks
+
+v36 mounted `system.md: 9510 B sha256 375b165cc2f2bd5c`, `arm: base`, and the
+pace script worked: **9 pytest runs in 258 calls** against v35's 3 in 249.
+Resolved stayed **2/10** (`rich_3676` 18 calls/2311 B patch, `rich_4077` 19
+calls/423 B), at 10.3 s per call.
+
+The commands explain the tie:
+
+- `rich_4077` ran `tests/test_file_proxy.py` - the graded test - and resolved.
+- `fastapi_15588` ran `tests/test_sse_validation.py` four times; that file is a
+  guess, the task never named it.
+- `fastapi_15589` ran `tests/test_dependencies/test_utils.py` once and then
+  `pytest reproduce_issue.py` three times - a file it wrote itself, which also
+  breaks rule 10.
+
+So the loop now happens and the *target* is the defect. v37 keeps everything and
+requires the path: the task's own test file, or the `tests/` file containing the
+symbol (`grep -rln '<symbol>' tests/`), and states that a self-authored test
+proves nothing. `fastapi_15661` and `rich_4079` ended with exit -1 and empty
+patches at 18 and 28 calls - a separate harness-level loss worth watching.
