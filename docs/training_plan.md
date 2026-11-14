@@ -1449,3 +1449,54 @@ What that changes here, and what it does not:
 - **The data side keeps its priority.** `rich_4077`'s real 17-call trajectory is
   still the highest-value missing example, and RFT's prerequisite is still a
   local reward that resolves more than one of ten.
+
+## 2026-11-14 - loop-v1: the corpus has to demonstrate the loop, because the prompt alone does not
+
+The v37 run resolved 3/10 and the traces say why: 5 of 10 tasks never ran a test
+at all, 2 wrote their own test file, and 1 (`rich_3934`) ran the graded test,
+watched it fail, and shipped a 296-byte patch anyway. The prompt states the loop
+in two places and it fires in three tasks. Meanwhile the corpus that trains the
+adapter said the opposite - every row was one assistant turn holding 18
+`write_file`/`edit_file` calls plus `submit_patch`, with no test run, no read and
+no rerun. A corpus that carries the loss outvotes a prompt that carries none.
+
+Two defects were provable before training anything:
+
+- the system turn was 16,692 characters, from 2026-10-26, and the budget in the
+  user turn read **4.5 minutes / 20 tool calls / 24 turns** while the scored
+  config says 5.5 / 28 / 80. A model trained on that learns to pace itself to a
+  budget the harness no longer gives it.
+- the target taught "patch blind".
+
+`training/refresh_sft_corpus.py` rewrote the system turn to the live
+`system.md` (9,837 B, `90747161d292`) and the budget strings in all 205 rows,
+and re-pinned `HARNESS_SYSTEM_SHA256` in `export_sft.py` to the new digest.
+`training/build_loop_sft.py` then built **loop-v1**: from each gold task's
+`test_patch` (the graded test file and its added source, both real) it emits five
+turns - run the graded test, read it, apply the gold patch, rerun, submit - one
+example per turn because `build_sequence` puts the loss on the final assistant
+turn only. Observation JSON is copied from the v37 traces (`read_file` ->
+`{status, filepath, content}`, `run_command` -> `{status, stdout, stderr,
+exit_code}`, `submit_patch` -> `{status, patch_size, files_changed}`); the
+observation bodies are synthesized and marked `synthetic_observations`, and they
+are never part of the loss.
+
+Published as `gemma4-devagent-sft-data` v8 (2026-11-14 06:31 UTC): `sft_train.jsonl`
+is loop-v1, **525 rows over 105 tasks** (76 tasks have no test patch and were
+skipped), `sft_gold_train.jsonl` keeps the old single-turn corpus for the A/B,
+`sft_holdout.jsonl` is unchanged. `tests/test_loop_corpus.py` pins the shape (27
+checks: five turns, opens with the graded test, answers every call id, live
+prompt, 28 calls, target last).
+
+One assumption is load-bearing and unverified until the first training run: tool
+results arrive as `role: "tool"` with the matching `tool_call_id` (the assistant
+turns already use OpenAI-shaped `tool_calls`). If `build_rows` raises on the
+corpus, rebuild with `--observation-role user` and re-publish - that is a
+one-command fix, not a redesign.
+
+Decision rule for the adapter this produces, written before the score exists:
+**>= 0.17** the loop corpus paid and the adapter arm returns; **0.13-0.15** it
+ties base and the arm stays out; **<= 0.12** the adapter is dropped for good and
+the remaining work is the prompt plus the class write-up. No adapter has ever
+scored above 0.15, so anything under 0.17 is the null result our own history
+predicts.

@@ -470,7 +470,7 @@ HARNESS_INSTRUCTIONS = [
 # Pins for the two captured blocks. Both are verified against all ten traces of
 # the adapter-swap run (2026-10-13); recomputing them on every export is what
 # makes the pin a check instead of a comment.
-HARNESS_SYSTEM_SHA256 = "a53c8e31c37de132ba52efcb938f053233ed8d3e8c3e365153658ef7a12bbf5e"
+HARNESS_SYSTEM_SHA256 = "90747161d2923c1edd87b49799d7c518035a613984cad864e5d136eb36e9063a"
 HARNESS_INSTRUCTIONS_SHA256 = "4e17c536dbcfff36d1f2ede1b166d52924e2a124b912105da770a01dca037e41"
 
 
