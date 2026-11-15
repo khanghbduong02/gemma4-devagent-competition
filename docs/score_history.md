@@ -222,3 +222,15 @@ after the first edit, `extra_args=['--enable-prefix-caching']` in Cell S, and
 nothing else. Decision rule: **>= 0.18** the test-feedback rule paid; **0.15-0.17**
 back at the v30/v32 band with the test rule still unmeasured; **<= 0.11** the
 rule costs calls and comes out.
+
+## 2026-11-14 - v36 lands 0.15: the loop-soft prompt ties the v32 band
+
+ref `58329438`, `COMPLETE`, **0.15** (9 of 58). The submitted artifact was the
+9,510-byte v36 prompt (`375b165c`): v30 text plus the test-fix loop moved into
+the pace script, base arm, 28 calls / 5.5 min. It ties v32's 0.15 and sits two
+tasks above v33's 0.12, i.e. the loop sentence neither paid nor cost on the
+hidden set while it did raise the local loop rate (0 -> 9 pytest runs).
+
+Row 13 of this table. Next artifact is v37 (`90747161d292`, 3/10 local, the
+best local run this project has had) - queued for the next quota window, not a
+result yet.

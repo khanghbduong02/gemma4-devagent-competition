@@ -1500,3 +1500,26 @@ ties base and the arm stays out; **<= 0.12** the adapter is dropped for good and
 the remaining work is the prompt plus the class write-up. No adapter has ever
 scored above 0.15, so anything under 0.17 is the null result our own history
 predicts.
+
+## 2026-11-14 - loop-v1 trained: 525 rows, 0 skipped, adapter REAL
+
+Cell F on the loop corpus: `sft_train.jsonl -> 525 examples`, seq stepped down
+to **512 with 0 skipped** - which also settles the open question from the last
+entry: the multi-turn `role: "tool"` rows render through the served
+`chat_template.jinja` (sha `94899c0f...`, the competition checkpoint's), so that
+assumption held and no user-role rebuild is needed.
+
+Training: r=8 alpha=16 q/v, 10,956,800 trainable; 66 steps/epoch x 4 = **264
+steps**, 8,030 s (2 h 14 m), batch 1 accum 8. Loss fell 4.34 at step 1 to
+0.02-0.30 over the last 30 steps - low enough to be memorisation as much as
+learning, which is what the eval has to answer.
+
+The installed adapter verifies REAL, not the zeroed kind: 110 `lora_B` tensors,
+6,225,920 values, 41.8 MiB, sha256 `ad026bf4c9e131b13ac0ee54225888d8b50eabe8cc155fd19a1e1fcbb897305b`,
+values 0.0067-0.0144 across layers.8-56, every language-model tensor non-zero.
+
+One reporting trap for the record: Cell Q as written defaults to the competition
+sample adapter under `/kaggle/input/competitions/.../sample_submission/` and
+prints **VERDICT: NO-OP** there (2 tensors, r=4, all zero) - that is the
+sample, not the trained file. Cell F's own `[6/6]` check is the one that read
+the fresh adapter.
