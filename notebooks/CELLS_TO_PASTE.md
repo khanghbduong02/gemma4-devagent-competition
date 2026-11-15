@@ -4030,8 +4030,8 @@ if __name__ == '__main__':
 #                    score did not move with the LoRA (0.13 / 0.12 / 0.08 across
 #                    three adapter bundles) and every adapter costs KV cache.
 #   ARM = 'adapter'  keep the trained rank-8 q/v LoRA. The exact expected hash is
-#                    pinned below and must match the completed 2026-10-27 run;
-#                    use it only for the adapter A/B.
+#                    pinned below and is the 2026-11-14 loop-v1 run (220
+#                    tensors, r=8 q/v, no vision keys); adapter A/B only.
 import hashlib
 import json
 import os
@@ -4044,14 +4044,14 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'base'
+ARM = 'adapter'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')
 ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
 CONFIG = ADAPTER.with_name('adapter_config.json')
 INPUT = Path('/kaggle/input')
-EXPECTED_ADAPTER_SHA256 = '427eefe5e50cdabd3cb3b4ce283db9dc7530c438590a2496391892ac73a5b0d3'
+EXPECTED_ADAPTER_SHA256 = 'ad026bf4c9e131b13ac0ee54225888d8b50eabe8cc155fd19a1e1fcbb897305b'
 EXPECTED_RECIPE = {
     'r': 8,
     'lora_alpha': 16,
@@ -4267,7 +4267,7 @@ else:
     print('   sha256 :', actual_sha256)
     if actual_sha256 != EXPECTED_ADAPTER_SHA256:
         raise SystemExit(
-            'Wrong submission Dataset version: expected the completed 2026-10-27 '
+            'Wrong submission Dataset version: expected the 2026-11-14 loop-v1 '
             f'trained adapter sha256 {EXPECTED_ADAPTER_SHA256}, got {actual_sha256}. '
             'Select the newest gemma4-devagent-submission version in Kaggle Data, then rerun '
             'Cell R before starting vLLM.'
