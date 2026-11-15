@@ -1523,3 +1523,21 @@ sample adapter under `/kaggle/input/competitions/.../sample_submission/` and
 prints **VERDICT: NO-OP** there (2 tensors, r=4, all zero) - that is the
 sample, not the trained file. Cell F's own `[6/6]` check is the one that read
 the fresh adapter.
+
+## 2026-11-15 - the loop-v1 adapter fails: the rule's low band fired
+
+Eval `v37-loop1`: **1/10 resolved** (base: 3/10 on the same tasks), 36.6 s per
+call, 5 timeouts, 7 empty patches, 84 malformed tool calls, and repeat storms of
+`submit_patch` (76x, 61x, 44x). The adapter is real - Cell R verified 220 tensors
+and the pinned sha before vLLM started - it is simply the wrong policy.
+
+The cause is in the corpus design, and it is worth writing down so a future run
+does not repeat it: one in five targets was `submit_patch`, four epochs at
+lr 2e-4 took the loss to 0.02, and the model collapsed onto the most reinforced
+action. A trajectory corpus needs each action to appear once per trajectory, and
+needs an epoch count that leaves loss above the memorisation floor.
+
+Decision rule, written 2026-11-14: **<= 0.12 -> drop the adapter for good**. It
+fired. The adapter arm is closed; the remaining work is the base-arm prompt, the
+v37 submission, and the class write-up, which now has a clean negative result
+with a mechanism rather than a shrug.

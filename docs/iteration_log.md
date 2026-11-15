@@ -3619,3 +3619,33 @@ there; the missing step is the rerun-after-edit.
 Clock: `fastapi_15661` ended at 328 s with exit -1 and a 0-byte patch; the
 other nine finished in 155-309 s on calls, not time. One wall-out per run is
 the standing cost.
+
+## 2026-11-15 - loop-v1 adapter: 1/10, a submit_patch repeat storm, arm closed
+
+Cell R verified the published file before vLLM started (`220 tensors, payload
+43,827,200 bytes`, sha `ad026bf4...`, `r=8 on q_proj/v_proj`), Cell A printed
+`arm: adapter | 43,859,880 B weights`, Cell S loaded it (`max_lora_rank=8`). The
+eval then resolved **1/10** against the base's 3/10 on the same ten tasks.
+
+The failure is behavioural, not budget:
+
+- **repeat storms** - `rich_4077` called `submit_patch` 76 times, `rich_4079` 61,
+  `rich_3676` 44; `rich_3934` issued the same `edit_file` 20 times;
+  `fastapi_15588` the same edit 6 times.
+- **84 malformed tool calls** across the run (missing required args), against 6
+  in v31's 220 calls.
+- 5 of 10 tasks hit the 5.5-minute wall, 7 shipped empty patches. Mean **36.6 s
+  per call** (79 calls in 2,894 s) against the base's 11.0 - a consequence of the
+  loops generating 600k-970k tokens on the worst tasks, not of KV-cache cost.
+- The one resolve, `rich_4077`, came from 3 *executed* calls in 58 s: the patch it
+  wrote was right and everything after it was submit_patch spam.
+
+Why: loop-v1 made every fifth target `submit_patch`, so 20% of the loss mass
+taught exactly that token sequence, and four epochs at lr 2e-4 drove loss to 0.02
+- memorisation, not learning. The model replays the most reinforced target
+verbatim and repeats it when the harness accepts it. Same shape as the 820-tensor
+rank-16 adapter that scored 0.0 on a repetition loop in October.
+
+Decision rule stated before the result: **<= 0.12 -> the adapter arm is dropped
+for good**. 1/10 local is far below that, so the arm is closed. The base arm's
+v37 bundle stays the artifact, and tomorrow's quota goes to it.
