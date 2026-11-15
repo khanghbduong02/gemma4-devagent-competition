@@ -53,16 +53,19 @@ EXPECTED_SOURCES = [
 ]
 
 
-# The training session's five inputs, from the 2026-11-07 v31 return - the file
-# that session handed back, whose Cell F-pre printed the mounted submission
-# dataset. Its predecessor pinned 21257148, which no return after 2026-11-01
-# carries: a stale version id is the one thing in the file that can make Kaggle
-# hand back a notebook with an empty Input panel, and it did, every import.
+# The training session's five inputs, from the 2026-11-14 loop-v1 return - the
+# file that session handed back, whose Cell F printed
+# `/kaggle/input/.../gemma4-devagent-sft-data/sft_train.jsonl -> 525 examples`.
+# That line is the evidence for the re-point: 525 is the loop corpus, so
+# 22140737 is the v8 version published that morning, not the old 21293082 (181
+# rows). The submission bundle moved with it to 22145827. A stale version id is
+# the one thing in the file that can make Kaggle hand back a notebook with an
+# empty Input panel, and it did, every import.
 EXPECTED_TRAINING_SOURCES = [
     {'sourceType': 'competition', 'sourceId': 149921},
     {'sourceType': 'datasetVersion', 'sourceId': 18130090},   # 4-bit base model
-    {'sourceType': 'datasetVersion', 'sourceId': 21293082},   # sft_train.jsonl
-    {'sourceType': 'datasetVersion', 'sourceId': 21695033},   # submission bundle
+    {'sourceType': 'datasetVersion', 'sourceId': 22140737},   # sft_train.jsonl (loop-v1, 525)
+    {'sourceType': 'datasetVersion', 'sourceId': 22145827},   # submission bundle
     {'sourceType': 'kernelVersion', 'sourceId': 355860314},   # wheelhouse
 ]
 
