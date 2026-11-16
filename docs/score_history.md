@@ -234,3 +234,27 @@ hidden set while it did raise the local loop rate (0 -> 9 pytest runs).
 Row 13 of this table. Next artifact is v37 (`90747161d292`, 3/10 local, the
 best local run this project has had) - queued for the next quota window, not a
 result yet.
+
+## 2026-11-15 - v37 lands 0.15: the third 0.15 in a row, and the local gain did not survive
+
+ref `58377466`, `COMPLETE`, **0.15** (9 of 58). Artifact: the v37 serving bundle -
+9,837 B `system.md` sha `90747161d292`, base arm, 28 calls / 5.5 min, thinking
+4096. It is the artifact whose local eval resolved **3/10**, the best local run
+this project has had, and it scored exactly what the 2/10 v36 scored two days
+earlier (`58329438`, 0.15) and what v32 scored (`58252437`, 0.15).
+
+That is the plateau, stated plainly: **four artifacts, three of them 0.15, one
+0.17** (`57962857`, v30), and 0.017 per task means those are 8-9 vs 10 of 58 -
+one task apart, inside the ~15% flip noise this competition's leaderboard shows
+on repeat runs. Twelve prompt variants and every adapter have landed in
+0.08-0.17 with no change that beats that noise. The local 3/10 did not predict a
+hidden gain, which is the rule in AGENTS.md restated: a local read is a floor,
+never a signal.
+
+What has actually been measured to move the score: nothing since v30. What has
+been measured to lose it: tight thinking budgets (1536 -> 0.08; a public 1024
+bundle 0.18 -> 0.15), and adapters (best 0.15, loop-v1 1/10 local).
+
+Row 14. Competition deadline 2026-12-02 23:59 UTC; 1 submission/day,
+14 lifetime.
+
