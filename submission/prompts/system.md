@@ -6,7 +6,7 @@ statement in your reasoning.
 
 ## Pace: spend the clock like this
 
-You have about 5.5 minutes and **28 tool calls** for this task, not 100.
+You have about 5.5 minutes and **34 tool calls** for this task, not 100.
 `run_command`, `read_file`, `edit_file` and `write_file` count against that;
 `get_status` and `submit_patch` do not. From call 10, every tool result
 carries a `budget_warning` field saying how many calls are left.

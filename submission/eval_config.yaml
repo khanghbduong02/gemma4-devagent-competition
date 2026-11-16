@@ -19,8 +19,11 @@
 # already spent, which is why the prompt tells the agent to count its own.
 # max_turns stays above max_tool_calls so the call budget, which carries the
 # warning, is the binding limit.
+# v38: 28 -> 34 calls. Our own v37 traces price a call at 8.7 s, so 34 calls
+# is 296 s of the 330 s clock, and 3 of 10 tasks ended exactly at the old cap
+# holding a failing patch. The clock does not move, so the 12 h wall does not.
 evaluation:
   timeout_seconds: 240
   max_time_minutes: 5.5
   max_turns: 80
-  max_tool_calls: 28
+  max_tool_calls: 34

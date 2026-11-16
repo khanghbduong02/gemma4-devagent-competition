@@ -73,10 +73,19 @@ def main() -> int:
         check(f"turn {index + 1} answers every call", called == answered)
         check(f"turn {index + 1} observation is json", all(json.loads(m["content"]) for m in observations))
 
-    # The example the trainer sees: context masked, target last.
+    # The example the trainer sees: context masked, target last. The corpus carries
+    # its own prompt pin: the serving prompt moves ahead of a published dataset
+    # (v38 raised the call budget), and a corpus built for the old one is still a
+    # valid corpus - what must not happen is the row disagreeing with its own
+    # recorded hash.
     example_messages = [row["messages"][0], row["messages"][1], turns[3][0]]
-    check("system turn is the live prompt", example_messages[0]["content"] == system_md)
-    check("budget says 28 calls", "28 calls" in example_messages[1]["content"])
+    import hashlib as _hashlib
+    recorded = (row.get("meta") or {}).get("system_sha256")
+    check("system turn matches the corpus's own pin",
+          bool(recorded) and _hashlib.sha256(example_messages[0]["content"].encode()).hexdigest() == recorded)
+    budget = (row.get("meta") or {}).get("budget") or {}
+    check("budget in the user turn matches the row's meta",
+          f"{budget.get('max_tool_calls')} calls" in example_messages[1]["content"])
     check("budget says 5.5 minutes", "5.5 minutes" in example_messages[1]["content"])
     check("target is the last message", example_messages[-1]["role"] == "assistant")
     check("loss turn is tool_calls only", example_messages[-1]["content"] == "")

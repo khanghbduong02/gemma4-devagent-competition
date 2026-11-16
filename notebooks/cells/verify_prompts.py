@@ -72,13 +72,13 @@ assert "drop that edit and make a different one" in system_flat, (
 # v30: the budget in the prompt must equal the budget in eval_config.yaml - a
 # bundle whose prompt still says 20 calls paces to 20 calls while the clock runs
 # to 28, which is exactly the mismatch that produced the v29 empties.
-assert "28 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+assert "34 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
 system_bytes = (AGENT_DIR / "prompts/system.md").read_bytes()
 print(
     f"system.md: {len(system_bytes)} B sha256 "
     f"{hashlib.sha256(system_bytes).hexdigest()[:16]} - a stale mount prints an older size here"
 )
-assert "28" in system_flat and "20 tool calls" not in system_flat, (
+assert "34 tool calls" in system_flat and "20 tool calls" not in system_flat, (
     "system.md still carries the retired 20-call budget"
 )
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
@@ -164,9 +164,9 @@ assert ev["max_time_minutes"] * 120 / 60 <= 11.0, (
     f"120 tasks at this cap break the 12 h wall: {ev}"
 )
 # The call cap must expire BEFORE the clock at the public per-call calibration
-# (8.68 s on 4x L4): 28 * 8.68 = 243 s < 330 s. If this ever inverts, the clock
+# (8.68 s on 4x L4; 8.7 s measured on our v37 traces): 34 * 8.68 = 295 s < 330 s. If this ever inverts, the clock
 # kills tasks mid-edit again, which is how 3-5 of every 10 lost their patch.
-assert ev["max_tool_calls"] == 28, f"tool-call cap is not the pinned 28: {ev}"
+assert ev["max_tool_calls"] == 34, f"tool-call cap is not the pinned 34: {ev}"
 assert ev["max_tool_calls"] * 8.68 < ev["max_time_minutes"] * 60, (
     f"call budget no longer fits the clock: {ev}"
 )

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -215,10 +216,11 @@ def patched_source(arm: str = 'adapter') -> str:
         ("INPUT = Path('/kaggle/input')", f"INPUT = Path(r'{INPUT}')"),
         ("Path('/kaggle/working')", f"Path(r'{workdir}')"),
         ("Path('/tmp/_bundle_setup')", f"Path(r'{tmpdir}')"),
-        ("\nARM = 'base'", f"\nARM = {arm!r}"),
     ]:
         assert src.count(old) == 1, f'{old!r} appears {src.count(old)} times'
         src = src.replace(old, new)
+    src, swapped = re.subn(r"(?m)^ARM = '(?:base|adapter)'", f"ARM = {arm!r}", src, count=1)
+    assert swapped == 1, 'ARM assignment not found in bundle_setup.py'
     return src
 
 
