@@ -3649,3 +3649,28 @@ rank-16 adapter that scored 0.0 on a repetition loop in October.
 Decision rule stated before the result: **<= 0.12 -> the adapter arm is dropped
 for good**. 1/10 local is far below that, so the arm is closed. The base arm's
 v37 bundle stays the artifact, and tomorrow's quota goes to it.
+
+## 2026-11-16 - v38: the call cap, not the clock, ended 3 of 10 v37 tasks
+
+Recomputing per-call latency from the v37 traces (delta of `elapsed_s`, not the
+cumulative field) gives **8.7 s per call** and **zero calls over 60 s**, so no
+command ever hung and the 240 s command timeout is not costing anything. What
+does bind is the 28-call cap: `fastapi_15280` and `rich_3934` ended exactly at 28
+calls holding a patch that still failed, and `rich_4079` resolved on its 28th.
+
+v38 raises `max_tool_calls` to **34** and moves the prompt's own number with it
+(the pace line is what the model budgets against; `verify_prompts.py` pins the
+two together). At 8.7 s a call, 34 calls is 296 s of the 330 s clock, so the cap
+still expires before the clock and the 12 h wall (120 x 5.5 min = 11.0 h) is
+untouched. Prompt stays 9,875-free: the byte count is identical at 9,837 B, sha
+`470b8791`.
+
+Also fixed while verifying: `tests/test_cell_r.py` patched `ARM = 'base'`
+literally and broke the moment the shipped cell was set to `'adapter'`; it now
+swaps whatever arm the cell holds. And `tests/test_loop_corpus.py` compared the
+corpus's system turn to the *live* prompt, which fails by design when the prompt
+moves ahead of a published dataset - it now checks the row against its own
+recorded hash.
+
+Bundle published 2026-11-16 05:25 UTC, base arm, 9,837 B prompt.
+
