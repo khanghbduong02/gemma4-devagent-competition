@@ -258,3 +258,24 @@ bundle 0.18 -> 0.15), and adapters (best 0.15, loop-v1 1/10 local).
 Row 14. Competition deadline 2026-12-02 23:59 UTC; 1 submission/day,
 14 lifetime.
 
+## Ledger: Kaggle version -> artifact -> ref
+
+Rows above record scores; this table records **which version produced which
+ref**, because a version can be submitted more than once and the second
+submission buys nothing but costs quota. On 2026-11-16 the v30-budget28 bundle
+was sent again as a "reproduction check" when it was already row 7 - the 0.17
+was that artifact's own number, so the repeat could only ever confirm or
+contradict itself, and it spent one of 16 lifetime submissions.
+
+| Kaggle version | artifact | prompt | config | ref | score |
+|---|---|---|---|---|---|
+| 48 | v30-budget28, base arm | 8,444 B `9d6032f9` | 28 / 5.5 / 80 / 240 s / 4096 | `57962857` | **0.17** (row 7) |
+| 48 (again) | same bundle, resubmitted in error | same | same | pending | - |
+| 64 | v37-loop1, adapter `ad026bf4` | 9,837 B `90747161` | 28 / 5.5 / 80 / 240 s / 4096 | not recorded | - |
+
+**Rule: no version number enters a submission instruction until it is looked up
+in this table.** A version already in it has produced its score; submitting it
+again measures the noise, not the change, and noise is cheaper to measure
+locally. Before recommending a submission, write the version number and the row
+it maps to, or write that it is new - never "submit the saved version" without
+the number.

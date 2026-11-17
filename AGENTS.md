@@ -217,3 +217,14 @@ The standing suite lives in `tests/`. `.freebuff/` is one person's local tooling
 the test sandbox, the kaggle venv, run returns - and a teammate's clone never
 needs it: never `git add` a path under `.freebuff/`, and if something there has
 to be shared, move it to a normally named path first.
+
+## Quota: a submission needs a version number and a ledger check
+Submissions are 1/day and 16 lifetime. Before telling the user to submit
+anything, name the **Kaggle version number** and check it against the ledger in
+`docs/score_history.md` (version -> artifact -> ref -> score). On 2026-11-16 a
+"reproduction check" sent version 48 again - an artifact already scored 0.17 as
+row 7 - so it could not produce new information and cost a lifetime submission.
+Submitting an already-scored bundle measures noise; measure that locally and
+free. If the version number is unknown because Kaggle's API refuses per-version
+pulls, ask for it or read it off the Versions tab *before* spending the
+submission, and record the number in the ledger the moment the ref arrives.
