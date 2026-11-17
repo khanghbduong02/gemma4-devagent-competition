@@ -1777,10 +1777,10 @@ RANK = 8                                    # must be <= the server's max_lora_r
 # is ~92 steps: enough for the adapter to move, ~4 h at the 2048 cap above, and it
 # keeps every other knob (rank, targets, lr, batch) exactly where the memory
 # ladder proved them.
-EPOCHS = 4.0
+EPOCHS = 1.0
 BATCH_SIZE = 1
 GRAD_ACCUM = 8
-LR = 2e-4
+LR = 8e-5
 SAVE_STEPS = 25
 
 

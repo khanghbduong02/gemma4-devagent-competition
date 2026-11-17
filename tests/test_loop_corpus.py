@@ -55,12 +55,14 @@ def main() -> int:
     check("test patch yields a file", bool(files))
     check("test patch yields added source", bool(lines))
 
-    turns = builder.build_turns(row, files[0], names, lines)
-    check("five turns", len(turns) == 5)
+    legacy = builder.build_turns(row, files[0], names, lines)
+    check("loop-v1 still emits five turns", len(legacy) == 5)
+    turns = builder.build_turns(row, files[0], names, lines, drop_submit=True)
+    check("loop-v2 emits four turns, no submit turn", len(turns) == 4)
 
     names_seen = [c["function"]["name"] for a, _ in turns for c in a["tool_calls"]]
     check("opens with the graded test run", names_seen[0] == "run_command")
-    check("closes with submit_patch", names_seen[-1] == "submit_patch")
+    check("closes with the passing test run", names_seen[-1] == "run_command")
     check("has a rerun after the edits", names_seen.count("run_command") == 2)
 
     first_cmd = turns[0][0]["tool_calls"][0]["function"]["arguments"]

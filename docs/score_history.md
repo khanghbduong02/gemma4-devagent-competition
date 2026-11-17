@@ -279,3 +279,11 @@ again measures the noise, not the change, and noise is cheaper to measure
 locally. Before recommending a submission, write the version number and the row
 it maps to, or write that it is new - never "submit the saved version" without
 the number.
+
+Row 15. The same artifact scored twice: **0.17 again** (version 48, the v30
+bundle, ref `57962857` on its first run). Two readings of one fixed artifact
+give 0.17 / 0.17, so the hidden score of a given bundle is stable to within
+less than one task - which means the spread across our *different* bundles
+(0.12, 0.15, 0.17) is behaviour, not luck, and 0.17 is a real number rather
+than a lucky draw. Ledger entry updated; the resubmission bought exactly that
+one fact.

@@ -115,7 +115,8 @@ def tool_message(call_id: str, content: str, role: str = "tool") -> dict:
     return message
 
 
-def build_turns(row: dict, test_file: str, names: list[str], lines: list[str]) -> list[tuple[dict, list[dict]]]:
+def build_turns(row: dict, test_file: str, names: list[str], lines: list[str],
+                drop_submit: bool = False) -> list[tuple[dict, list[dict]]]:
     """The five (assistant, observations) turns of one programmer loop.
 
     One tool observation per tool call: the corpus's edit turns carry many calls
@@ -162,6 +163,13 @@ def build_turns(row: dict, test_file: str, names: list[str], lines: list[str]) -
 
     patch_size = len(row.get("meta", {}).get("gold_patch") or "")
     files_changed = len({json.loads(c["function"]["arguments"]).get("filepath") for c in edits})
+    # v2: the submit turn is 1 of 5 targets and the loop-v1 adapter spent its
+    # budget repeating `submit_patch` (76x, 61x, 44x on three tasks), so v2 can
+    # leave it out entirely - the graded artifact is the working tree, not the
+    # submit call.
+    if drop_submit:
+        return turns
+
     final = submit or [call(500, "submit_patch")]
     turns.append((assistant(final),
                   [tool_message(c["id"], json.dumps({"status": "ok", "patch_size": patch_size,
@@ -175,6 +183,8 @@ def main() -> int:
     ap.add_argument("--gold", type=Path, default=REPO_ROOT / "training" / "data" / "sft_gold_train.jsonl")
     ap.add_argument("--out", type=Path, default=REPO_ROOT / "training" / "data" / "sft_train.jsonl")
     ap.add_argument("--observation-role", choices=("tool", "user"), default="tool")
+    ap.add_argument("--drop-submit", action="store_true",
+                    help="emit loop-v2: the four turns that change the tree, no submit turn")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -190,7 +200,7 @@ def main() -> int:
             skipped.append(row["id"])
             continue
         system, user = row["messages"][0], row["messages"][1]
-        turns = build_turns(row, files[0], names, lines)
+        turns = build_turns(row, files[0], names, lines, drop_submit=args.drop_submit)
         context = [system, user]
         for n, (assistant, observations) in enumerate(turns, 1):
             examples.append({
@@ -202,7 +212,7 @@ def main() -> int:
                 # their observations are masked context.
                 "messages": list(context) + [assistant],
                 "meta": {
-                    "template": TEMPLATE_VERSION,
+                    "template": "loop-v2" if args.drop_submit else TEMPLATE_VERSION,
                     "parent": row["id"],
                     "loop_turn": n,
                     "synthetic_observations": True,

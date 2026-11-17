@@ -1519,10 +1519,10 @@ def main() -> None:
     ap.add_argument("--rank", type=int, default=8, help="must be <= the server's max_lora_rank (128)")
     ap.add_argument("--target-modules", default=",".join(TARGET_MODULES),
                     help="comma-separated LoRA targets; default q_proj,v_proj")
-    ap.add_argument("--epochs", type=float, default=4.0)
+    ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--batch-size", type=int, default=1)
     ap.add_argument("--grad-accum", type=int, default=8)
-    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--lr", type=float, default=8e-5)
     ap.add_argument("--save-steps", type=int, default=25)
     ap.add_argument("--resume", action="store_true", help="continue from the newest checkpoint-*")
     args = ap.parse_args()

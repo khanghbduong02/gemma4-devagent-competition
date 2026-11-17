@@ -1541,3 +1541,24 @@ Decision rule, written 2026-11-14: **<= 0.12 -> drop the adapter for good**. It
 fired. The adapter arm is closed; the remaining work is the base-arm prompt, the
 v37 submission, and the class write-up, which now has a clean negative result
 with a mechanism rather than a shrug.
+
+## loop-v2: what the first adapter run taught, and the corpus it bought
+
+loop-v1 trained 525 rows (105 tasks x 5 turns) for 4 epochs and landed at loss
+0.02; the adapter then ran at 36.6 s/call with five timeouts, seven empty
+patches, 84 malformed calls and `submit_patch` repeated 76x, 61x and 44x on
+three tasks. Three things were wrong, and v2 fixes each of them where it is
+cheapest - in the data and the recipe:
+
+| loop-v1 | loop-v2 | why |
+|---|---|---|
+| 5 turns, the last one `submit_patch` | 4 turns, no submit target | 20% of targets were "submit"; that share is what the storms repeat |
+| 4 epochs, loss 0.02 | 1 epoch | memorisation, not policy |
+| LR 2e-4 | LR 8e-5 | a single epoch at 2e-4 on 420 rows is a much larger step than v1's average |
+
+The corpus is 420 rows over 105 tasks, template `loop-v2`, system turn = the
+live 9,837 B prompt at the 34-call budget (`470b8791`), so the policy sees the
+budget it will be scored under. The four turns are exactly the behaviour the
+v37 traces lack: run the graded test, read it, edit, run it again. One epoch is
+about 2,000 s against v1's 8,030 s, so a negative result costs a fifth of the
+GPU time.
