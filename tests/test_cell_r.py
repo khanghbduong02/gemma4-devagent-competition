@@ -38,7 +38,7 @@ SANDBOX = ROOT / '.freebuff' / 'sandbox'
 WORK = SANDBOX / 'working' / 'submission'
 INPUT = SANDBOX / 'input'
 U8 = np.uint8
-EXPECTED_ADAPTER_SHA256 = '427eefe5e50cdabd3cb3b4ce283db9dc7530c438590a2496391892ac73a5b0d3'
+EXPECTED_ADAPTER_SHA256 = '118c931ca9a2331665ee6941c933618c3acc39f9c8eafbf3fd5888e045a503a9'
 EXPECTED_BASE = (
     '/kaggle/input/datasets/mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit/'
     'gemma-4-31B-it-unsloth-bnb-4bit'

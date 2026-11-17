@@ -28,14 +28,14 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'base'
+ARM = 'adapter'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')
 ADAPTER = DEST / 'adapters' / 'main_lora' / 'adapter_model.safetensors'
 CONFIG = ADAPTER.with_name('adapter_config.json')
 INPUT = Path('/kaggle/input')
-EXPECTED_ADAPTER_SHA256 = 'ad026bf4c9e131b13ac0ee54225888d8b50eabe8cc155fd19a1e1fcbb897305b'
+EXPECTED_ADAPTER_SHA256 = '118c931ca9a2331665ee6941c933618c3acc39f9c8eafbf3fd5888e045a503a9'
 EXPECTED_RECIPE = {
     'r': 8,
     'lora_alpha': 16,
