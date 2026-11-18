@@ -46,7 +46,7 @@ EXPECTED_BASE = (
 EXPECTED_RECIPE = {
     'r': 8,
     'lora_alpha': 16,
-    'target_modules': ['v_proj', 'q_proj'],
+    'target_modules': ['q_proj', 'v_proj'],
     'base_model_name_or_path': EXPECTED_BASE,
 }
 
@@ -278,11 +278,14 @@ def check_end_state(case: str, cell_error: str = '') -> bool:
         digest = hashlib.sha256(ADAPTER_FILE.read_bytes()).hexdigest()
         ok = (not changed and not vision and len(tensors) == len(shipped)
               and digest == EXPECTED_ADAPTER_SHA256
-              and 'adapter: main_lora' in chosen)
+              and 'adapter: main_lora' in chosen
+              and not cell_error)
         print(f'---- assert {case}: copied trained adapter ({len(shipped)} tensors, '
               f'{want:,} payload bytes, no vision keys, sha256 {digest}) -> {ok} '
               f'(got {len(tensors)}, {payload:,} bytes, {len(vision)} vision keys, '
               f'{len(changed)} changed tensors) ----')
+        if cell_error:
+            print('     the cell raised:', cell_error)
         if changed:
             print('     first differences:', changed[:3])
         return ok

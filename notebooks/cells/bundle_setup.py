@@ -14,7 +14,7 @@
 #                    score did not move with the LoRA (0.13 / 0.12 / 0.08 across
 #                    three adapter bundles) and every adapter costs KV cache.
 #   ARM = 'adapter'  keep the trained rank-8 q/v LoRA. The exact expected hash is
-#                    pinned below and is the 2026-11-14 loop-v1 run (220
+#                    pinned below and is the 2026-11-17 loop-v2 run (220
 #                    tensors, r=8 q/v, no vision keys); adapter A/B only.
 import hashlib
 import json
@@ -39,7 +39,7 @@ EXPECTED_ADAPTER_SHA256 = '118c931ca9a2331665ee6941c933618c3acc39f9c8eafbf3fd588
 EXPECTED_RECIPE = {
     'r': 8,
     'lora_alpha': 16,
-    'target_modules': ['v_proj', 'q_proj'],
+    'target_modules': ['q_proj', 'v_proj'],
     'base_model_name_or_path': (
         '/kaggle/input/datasets/mitahi1810/gemma-4-31b-it-unsloth-bnb-4bit/'
         'gemma-4-31B-it-unsloth-bnb-4bit'
@@ -251,7 +251,7 @@ else:
     print('   sha256 :', actual_sha256)
     if actual_sha256 != EXPECTED_ADAPTER_SHA256:
         raise SystemExit(
-            'Wrong submission Dataset version: expected the 2026-11-14 loop-v1 '
+            'Wrong submission Dataset version: expected the 2026-11-17 loop-v2 '
             f'trained adapter sha256 {EXPECTED_ADAPTER_SHA256}, got {actual_sha256}. '
             'Select the newest gemma4-devagent-submission version in Kaggle Data, then rerun '
             'Cell R before starting vLLM.'
@@ -262,8 +262,15 @@ else:
     config = json.loads(CONFIG.read_text(encoding='utf-8'))
     problems = recipe_problems(tensors, config)
     for field, expected in EXPECTED_RECIPE.items():
-        if config.get(field) != expected:
-            problems.append(f'adapter_config.json {field} is {config.get(field)!r}, '
+        actual = config.get(field)
+        # peft records target_modules in its own order (it writes
+        # ['q_proj', 'v_proj']); which modules are adapted is the recipe,
+        # the order is not, so that one field is compared as a set.
+        same = (set(actual) == set(expected)
+                if field == 'target_modules' and isinstance(actual, list)
+                else actual == expected)
+        if not same:
+            problems.append(f'adapter_config.json {field} is {actual!r}, '
                             f'expected {expected!r}')
     if problems:
         print('   WARNING: this adapter does not match its adapter_config.json:')
