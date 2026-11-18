@@ -3674,3 +3674,33 @@ recorded hash.
 
 Bundle published 2026-11-16 05:25 UTC, base arm, 9,837 B prompt.
 
+## 2026-11-18 - loop-v2 on ten tasks: 4/10, and the loop it trained still does not fire
+
+The v39 session (adapter `118c931c`, loop-v2 recipe: 420 rows, 4 turns, 1 epoch
+at 8e-5) resolved **4/10** - `fastapi_15589`, `rich_3676`, `rich_4077`,
+`rich_4079` - one more than the base arm's 3/10 on the same tasks (v37, 28
+calls). It is the best local read this project has produced, tied with the
+2026-11-10 adapter+v30 run.
+
+The run's own numbers:
+
+| | v39 loop-v2, 34 calls |
+|---|---|
+| resolved | **4/10** |
+| counted tool calls | 245 |
+| task time / s per call | 2,789.5 s / **11.4** |
+| clock-outs (>= 330 s) | 5 |
+| empty patches | 2 (`fastapi_15023`, `fastapi_15280`) |
+| `pytest` runs | **6, in 2 of 10 tasks** |
+| malformed calls | 10, of which 9 in `rich_4070` |
+
+The adapter was trained to demonstrate one behaviour v37's traces lacked: run the
+graded test, read the failure, edit, run it again. It fired in two tasks and in
+none of the four that resolved, so the +1 is not that mechanism; it is ordinary
+editing that happened to land, plus six more calls of budget. `rich_4070`'s
+malformed-call storm and the clock-bound empty patches are the v30 failure modes
+unchanged.
+
+What this buys: the bundle (loop-v2 adapter at 34 calls) is the artifact for the
+next submission, and the hidden score decides the arm. What it does not buy: any
+claim that the corpus taught the loop.

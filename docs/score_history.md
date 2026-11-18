@@ -287,3 +287,39 @@ less than one task - which means the spread across our *different* bundles
 (0.12, 0.15, 0.17) is behaviour, not luck, and 0.17 is a real number rather
 than a lucky draw. Ledger entry updated; the resubmission bought exactly that
 one fact.
+
+## 2026-11-18 - loop-v2 adapter reads 4/10: the first local read above the base arm
+
+The v39 session ran the frozen 10-task hold-out with the loop-v2 LoRA mounted:
+Cell R `220 tensors, sha 118c931c...`, `OK: r=8 on ['q_proj', 'v_proj']`; Cell A
+`9,837 B sha 470b8791`, `arm: adapter | 43,859,880 B weights`, `max_tool_calls 34`;
+Cell S `LoRA on: 1 adapter(s) ['main_lora'], max_lora_rank=8`. It resolved **4/10**
+with non-empty patches - `fastapi_15589`, `rich_3676`, `rich_4077`, `rich_4079` -
+against the base arm's **3/10** on the same ten tasks (v37, 28 calls, 2026-11-15).
+
+Read the +1 correctly: **the cap and the arm changed together.** The base arm's
+last local read was at 28 calls, so 4/10 does not separate "the loop-v2 weights"
+from "six more calls"; only the hidden score sees this bundle, and it sees it as
+a bundle.
+
+What the traces say about the adapter's own hypothesis is not good news for it:
+
+- **The test-fix loop fired in 2 of 10 tasks.** Six `pytest` runs in the whole
+  run (`fastapi_15588` 4, `rich_3934` 2), and none of the four resolved tasks ran
+  a test at all. loop-v2 was trained on "run the graded test, read it, edit, run
+  it again"; the resolved set is still edit-without-test.
+- 245 counted calls in 2,789.5 s of task time = **11.4 s per call**, against
+  8.7 s on the base v37 traces: the adapter's ~30% per-call price is unchanged.
+- 5 tasks ended at the 5.5-minute clock, 2 with empty patches
+  (`fastapi_15023`, 34 calls; `fastapi_15280`, 25). `rich_4070` reproduced the
+  malformed `edit_file` storm - 9 of the run's 10 malformed calls - and shipped
+  a patch that failed at the clock.
+
+Decision rule, written before the run: **submit only if local resolved > 3/10**.
+It is 4/10, so this artifact is eligible for the next quota window. The row it
+earns is 16.
+
+**No version number yet.** This artifact's Kaggle version number is not in the
+ledger above; `22340752` is the submission *dataset* version it mounted, not the
+notebook version. It cannot be submitted until the notebook version is read off
+the Versions tab and written there - the rule that table exists for.

@@ -44,11 +44,12 @@ EXPECTED_SOURCES = [
     {'sourceType': 'datasetVersion', 'sourceId': 20645374},
     # Submission dataset gets a new version after the bundle is refreshed; Kaggle's
     # source id here is version-specific and must match that published version.
-    # 22192565 is the 2026-11-15 adapter bundle (loop-v1 LoRA, 43,859,880 B, v37
-    # prompt): that session's Cell R verified `220 tensors, sha ad026bf4...` and
-    # Cell A printed `arm: adapter`, which is the proof the pin only records a
-    # selection. 21982647 was the v32 base version, 21695033 the v31 base.
-    {'sourceType': 'datasetVersion', 'sourceId': 22192565},
+    # 22340752 is the 2026-11-17 loop-v2 bundle (43,859,880 B): that session's
+    # Cell R printed `220 tensors, sha 118c931c...` and `OK: r=8 on ['q_proj',
+    # 'v_proj']`, and Cell A printed `arm: adapter | 43,859,880 B weights`, which
+    # is the proof the pin only records a selection. 22192565 was the loop-v1
+    # adapter, 21982647 the v32 base, 21695033 the v31 base.
+    {'sourceType': 'datasetVersion', 'sourceId': 22340752},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 
