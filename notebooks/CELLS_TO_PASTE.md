@@ -116,42 +116,46 @@ print(
 assert "34 tool calls" in system_flat and "20 tool calls" not in system_flat, (
     "system.md still carries the retired 20-call budget"
 )
+# v40: a stale dataset pin is the one failure that scores the wrong bundle
+# without an error anywhere - the run completes, the patch is graded, and the
+# score belongs to the previous prompt. Pin the bytes so a stale mount stops
+# the session before vLLM starts (a notebook error costs no submission quota).
+assert system_bytes.startswith(b"You are an autonomous software engineering agent"), (
+    "system.md does not start with the harness instruction - wrong file"
+)
+V40_SYSTEM_SHA256 = "fd2d35e09b99abc6b56bf0b53dc5fb1c811db3027fac62f7872ecc707e98f2cc"
+assert hashlib.sha256(system_bytes).hexdigest() == V40_SYSTEM_SHA256, (
+    "the mounted prompts/system.md is not the v40 text: expected sha256 "
+    f"{V40_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
+    f"({len(system_bytes)} B). The attached gemma4-devagent-submission version is "
+    "stale - select the 2026-11-19 version (8,460 B system.md) in the Data panel, "
+    "rerun Cell R, then run this cell again."
+)
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
 # v33: the warning is not a call-10 signal. The 2026-11-11 traces show the
 # field reading "Only 8 tool call(s) remaining (20/28 used)", so a prompt that
 # promised it from call 10 taught the agent to wait for a receipt that lands
 # with two thirds of the clock spent.
-assert "A smoke test is not the graded test" in system_flat, (
-    "system.md rule 12 lost the forced test run the 2026-11-12 traces paid for"
+# v40: the prompt is the v30 text - the only one that ever scored 0.17, and it
+# did it twice on byte-identical bundles (57962857, 58417309) - with the call cap
+# raised 28 -> 34 and the milestones re-timed so the extra six calls are
+# reachable. The test-loop prose the 2026-11-12 census bought is gone with it: at
+# 28 calls it raised the local pytest rate 0 -> 9 and still scored 0.15 (v37), so
+# it was not the lever.
+assert "calls 7-18, verify" in system_flat, (
+    "system.md pace is not scaled to the 34-call budget"
 )
-# v36: rule 12 alone fired on 3 of 10 tasks; the pace script is the part the
-# model follows, so the loop has to be there too.
-assert "the path the task text names" in system_flat, (
-    "system.md pace script does not say which test to run"
+assert "From call 24" in system_flat, (
+    "system.md promises the budget_warning earlier than the harness sends it: at "
+    "34 calls the field first appears at call 24 (tool_calls >= 20 and remaining "
+    "<= 10), and the v33 traces show an agent waiting for a receipt that never came"
 )
-# v37: v36 ran tests, but on two of three tasks it ran a guessed file and
-# a self-authored reproduce_issue.py three times, so the path requirement
-# is now explicit and a self-written test is named as worthless.
-assert "Never run pytest on a file you wrote" in system_flat, (
-    "system.md pace script allows pytest on a self-authored file"
-)
-assert "has never been run against its own test is not done" in system_flat, (
-    "system.md pace script lost the never-tested-is-not-done rule"
-)
-assert "all ten" in system_flat and "without running pytest even once" in system_flat, (
-    "system.md rule 12 no longer reports the measured zero-test census"
-)
-assert "three is the cap" in system_flat, (
-    "system.md rule 12 lost the bounded test-fix loop"
-)
-assert "never empty" in system_flat, (
-    "system.md rule 12 no longer forbids ending with an empty tree"
-)
-# v30 pacing: first edit by call 6, submit by call 22 (the public 0.17-0.24
+# v40 pacing: first edit by call 6, submit by call 26 (the public 0.17-0.24
 # blocks aim their first source edit at call 12 of 28; ours keeps the earlier
-# target that our own traces show is reachable).
+# target that our own traces show is reachable, and 26 of 34 leaves six calls
+# for the one rerun the loop allows).
 assert "calls 4-6, first edit" in system_flat, "system.md lacks the first-edit milestone"
-assert "by call 22" in system_flat, "system.md lacks the submit-by-call-22 milestone"
+assert "by call 26" in system_flat, "system.md lacks the submit-by-call-26 milestone"
 assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
 assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
 assert "No heredocs and no scratch scripts" in system_flat, "system.md lacks the no-heredoc rule"
@@ -168,7 +172,6 @@ assert "Fix the object that owns the wrong behavior" in system_flat, "system.md 
 assert "Docs tasks edit the example, not the prose" in system_flat, "system.md lacks the docs_src rule"
 assert "Never read a path you already read" in system_flat, "system.md lacks the read-cap rule"
 assert "Smoke-test the import" in system_flat, "system.md lacks the import smoke test"
-assert "Two reruns is the cap" in system_flat, "system.md lacks the two-rerun cap"
 assert "sed -n 'X,Yp'" in system_flat, "system.md lacks the truncated-read anchor rule"
 assert "[analyzer v5]" in analyzer_flat, "analyzer.md is not the v5 version"
 assert "{problem_description}" in analyzer_flat
@@ -256,11 +259,10 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v37 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v37 keeps the v30 text and the test-fix loop in the pace script, and names the target: "
-      "the task's own test path or the tests/ file holding its symbol, never a guessed or "
-      "self-authored file - on 2026-11-13 the loop fired 9 times but ran a guess on one task "
-      "and a scratch reproduce_issue.py three times on another")
+print(f"OK: v40 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v40 is the 8,444-byte v30 text that scored 0.17 twice, with the cap 28 -> 34, "
+      "the verify window 7-18, submit by call 26 and the budget_warning sentence moved "
+      "to the call it really arrives (24), and no adapter on the shipped arm")
 print("sampling:", sampling)
 print("eval_config:", ev)
 
@@ -4044,7 +4046,7 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'adapter'
+ARM = 'base'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')

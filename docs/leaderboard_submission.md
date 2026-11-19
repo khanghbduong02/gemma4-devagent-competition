@@ -1,13 +1,18 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-05): ref `58005205`, `COMPLETE`, public 0.13**
-for the v31 bundle - v30 plus two tool-hygiene rules, base model, thinking 4096,
-28 calls / 5.5 min / 80 turns / 240 s, 9,163-byte prompt. That is 0.04 below the
-0.17 arm and lands on the best adapter run, so the pre-registered third band
-fired (`<= 0.14`): **do not add another change next - re-point the session at the
-v30 version and repeat it**, because ~15% of tasks flip between passes and one
-score per arm cannot rank the two. The reasoning and the exact follow-up are in
-[iteration_log.md](iteration_log.md).
+**Latest score (recorded 2026-11-18): ref `58493270`, `COMPLETE`, public 0.13**
+for the v39 bundle - loop-v2 adapter `118c931c`, 9,837 B `470b8791` prompt, 34
+calls / 5.5 min. That is 2.4 tasks under the best base run and two under the best
+adapter run, so Cell R now defaults to `ARM = 'base'` and the shipped bundle
+serves no adapter. Nine adapter submissions have never beaten base; see
+[score_history.md](score_history.md).
+
+**Next artifact: v40** - the 8,444-byte v30 text, the only prompt that has ever
+scored 0.17 (twice, byte-identical, `57962857` and `58417309`), with the call cap
+raised 28 -> 34 and the pace milestones re-timed to match (verify 7-18, submit by
+call 26). Base arm, thinking 4096, `max_output_tokens` 6144, 5.5 min, no
+adapters in the dataset. Bands for its score are in
+[score_history.md](score_history.md).
 
 **Previous score (2026-11-03): ref `57962857`, `COMPLETE`, public 0.17**
 for the v30 bundle - base model, no adapter, thinking 4096, 28 calls / 5.5 min /

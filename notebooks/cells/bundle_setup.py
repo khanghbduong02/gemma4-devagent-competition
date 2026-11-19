@@ -28,7 +28,7 @@ from pathlib import Path
 # 0. which arm is this session?
 # ---------------------------------------------------------------------------
 # 'adapter' = arm A (keep the LoRA)   'base' = arm B (serve the base model)
-ARM = 'adapter'
+ARM = 'base'
 assert ARM in ('adapter', 'base'), f"ARM must be 'adapter' or 'base', not {ARM!r}"
 
 DEST = Path('/kaggle/working/submission')

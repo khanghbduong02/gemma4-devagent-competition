@@ -3704,3 +3704,37 @@ unchanged.
 What this buys: the bundle (loop-v2 adapter at 34 calls) is the artifact for the
 next submission, and the hidden score decides the arm. What it does not buy: any
 claim that the corpus taught the loop.
+
+## 2026-11-18 - loop-v2 scored 0.13: arm retired, and the "16 lifetime" cap was a misread
+
+ref `58493270`, `COMPLETE`, **0.13** for the v39 bundle (loop-v2 adapter
+`118c931c`, 9,837 B `470b8791` prompt, 34 calls / 5.5 min). Seven scored adapter
+runs: 0.08, 0.10, 0.10, 0.12, 0.12, 0.13, 0.13, 0.13, 0.15. The base arm at
+28-34 calls: 0.12, 0.12, 0.13, 0.15, 0.15, 0.15, 0.17, 0.17. The band written before the run said the
+arm stays out at 0.13-0.15 - it fired. Cell R's default is `ARM = 'base'` again.
+
+The local 4/10 did not transfer, as the rule in AGENTS.md says it will not. The
+trace census explains the shape: the four resolved tasks ran no pytest, the loop
+fired in 2 of 10 tasks, 245 counted calls at 11.4 s each produced 5 clock-outs
+and 2 empty patches, and the adapter's ~30% per-call price is on every task.
+
+`competition_get_submission_limits` reads `numTotal: 16`, `numAllowedNow: 1`,
+`limitedByTotal: false` - so sixteen scored rows are a count, not the 16-submission
+cap. No submission was lost; the note in AGENTS.md is corrected.
+
+## 2026-11-19 - v40: the 0.17 text at 34 calls, base arm
+
+The v30 text (8,444 B) is the only prompt with a 0.17 on the board, twice on
+identical bytes. v40 restores it with the cap raised 28 -> 34 and the milestones
+re-timed (verify 7-18, submit by 26, empty-tree escape at 16), and corrects the
+one sentence that was untrue at every budget: the `budget_warning` first appears
+at call 24 under a 34-call cap, not call 10. The v37 test-loop prose comes out
+with the text; it raised local pytest runs 0 -> 9 and scored 0.15.
+
+Checks: `sync_cells.py` plain pass, `py_compile`, `test_lora_preflight.py`,
+`test_truncation.py`, `test_declared_model_fallback.py`, `test_cell_r.py real`,
+`test_notebook_import.py` after staging.
+
+Bands: **>= 0.20** cap paid; **0.16-0.19** cap flat, next is the v31 text at 34;
+**<= 0.15** the 8,444-byte text was not the cause, next is the v37 text at 34.
+

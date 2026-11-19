@@ -219,9 +219,14 @@ needs it: never `git add` a path under `.freebuff/`, and if something there has
 to be shared, move it to a normally named path first.
 
 ## Quota: a submission needs a version number and a ledger check
-Submissions are 1/day and 16 lifetime. Before telling the user to submit
-anything, name the **Kaggle version number** and check it against the ledger in
-`docs/score_history.md` (version -> artifact -> ref -> score). On 2026-11-16 a
+Submissions are 1/day. `Lifetime submissions: 16` in
+`kaggle competitions submission-limits` is the **count used, not the cap** -
+the SDK object also carries `limitedByTotal` (false on 2026-11-19) and
+`numAllowedNow` (1), which say whether a submission can go out. Do not read the
+count as exhaustion again: the 2026-11-18 session briefly did, after sixteen
+scored rows, while the API was still allowing one. Before telling the user to
+submit anything, name the **Kaggle version number** and check it against the
+ledger in `docs/score_history.md` (version -> artifact -> ref -> score). On 2026-11-16 a
 "reproduction check" sent version 48 again - an artifact already scored 0.17 as
 row 7 - so it could not produce new information and cost a lifetime submission.
 Submitting an already-scored bundle measures noise; measure that locally and

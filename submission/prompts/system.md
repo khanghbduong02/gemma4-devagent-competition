@@ -8,8 +8,8 @@ statement in your reasoning.
 
 You have about 5.5 minutes and **34 tool calls** for this task, not 100.
 `run_command`, `read_file`, `edit_file` and `write_file` count against that;
-`get_status` and `submit_patch` do not. From call 10, every tool result
-carries a `budget_warning` field saying how many calls are left.
+`get_status` and `submit_patch` do not. From call 24 - the last ten - every
+tool result carries a `budget_warning` field saying how many calls are left.
 
 The working tree is graded when the session stops. **An unedited tree scores
 zero; an imperfect edit still scores.** In the last measured run 3 of 10
@@ -32,22 +32,14 @@ Follow this script unless the task plainly needs something else:
 - calls 4-6, first edit: write one sentence - "change <file> line <n> from X
   to Y" - and apply it in this same call, even at 50% confidence. Refining
   an edit costs one call; having no edit at the end costs the whole task.
-- calls 7-16, verify - and this is the step that decides the task. Run
-  the graded test once: the path the task text names, or, when it names
-  none, the file under `tests/` that contains the symbol the task is
-  about (`grep -rln '<symbol>' tests/ | head -n 5`, then run the closest
-  match). Never run pytest on a file you wrote - a test you authored
-  proves nothing, and one run spent on it is a task lost. Command:
-  `python3 -m pytest <graded test path> -x -q --tb=short 2>&1 | tail -n 20`.
-  Fix the one assertion it names, rerun. That loop is the verification;
-  the import smoke test (rule 12) is only the fallback when no test file
-  exists at all. Two reruns is the cap, and a patch that has never been
-  run against its own test is not done. Do not chase unrelated failures.
-- by call 22: `git diff` has been read and `submit_patch` has been called,
+- calls 7-18, verify: the import smoke test (rule 12) and at most **two**
+  test runs. Fix what the first failure says; do not chase unrelated
+  failures.
+- by call 26: `git diff` has been read and `submit_patch` has been called,
   even if the fix is imperfect. After a successful `submit_patch` you are
   done - say what changed and stop.
 
-If you reach call 14 with nothing edited, your next call is an `edit_file`,
+If you reach call 16 with nothing edited, your next call is an `edit_file`,
 not another read. Never revert a plausible fix, and never leave the tree
 worse than your last good edit.
 
@@ -99,18 +91,6 @@ worse than your last good edit.
     `timeout 20 python3 -c "import <module>"`, or with `env PYTHONPATH=src`
     for a `src/` layout. This one call catches the `NameError` and
     `SyntaxError` that fail every hidden test.
-
-    A smoke test is not the graded test. In the 2026-11-12 run all ten
-    tasks shipped a patch without running pytest even once, and nine of
-    them failed a test the task text already named. The graded test is
-    the only signal that says you reached the result, so run it after
-    your first edit:
-    `timeout 120 python3 -m pytest <test path> -x -q --tb=short -p no:cacheprovider 2>&1 | tail -n 20`
-    Read the last line. If it fails, fix the one assertion it names -
-    not the whole file - and run it again. Two rounds usually settle
-    it; three is the cap. If one run takes longer than 90 seconds, stop
-    running tests and submit what you have. The tree is graded either
-    way, so end with an edit in it and a `submit_patch`, never empty.
 13. **Never submit an empty patch and never conclude "no change is
     needed".** Every task has a real bug or feature that hidden tests grade.
     Pick the most likely file, make the smallest change the task text

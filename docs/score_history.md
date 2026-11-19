@@ -273,6 +273,9 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | 48 (again) | same bundle, resubmitted in error | same | same | pending | - |
 | 64 | v37-loop1, adapter `ad026bf4` | 9,837 B `90747161` | 28 / 5.5 / 80 / 240 s / 4096 | not recorded | - |
 
+| ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
+| ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | not submitted | - |
+
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
 again measures the noise, not the change, and noise is cheaper to measure
@@ -323,3 +326,55 @@ earns is 16.
 ledger above; `22340752` is the submission *dataset* version it mounted, not the
 notebook version. It cannot be submitted until the notebook version is read off
 the Versions tab and written there - the rule that table exists for.
+
+## 2026-11-18 - loop-v2 scored 0.13: the ninth adapter run still does not beat base
+
+ref `58493270`, `COMPLETE`, **0.13** (7-8 of 58). The v39 bundle - loop-v2 adapter
+`118c931c`, 9,837 B `470b8791` prompt, 34 calls / 5.5 min - landed 2.4 tasks under
+base's 0.17 (`57962857`, and again `58417309`) and two tasks under the best
+adapter run (`58144755`, 0.15). The pre-registered band said 0.13-0.15 keeps the
+arm out, and 0.13 is the bottom of it. The nine scored adapter runs now read
+0.08, 0.10, 0.10, 0.12, 0.12, 0.13, 0.13, 0.13, 0.15; the eight base runs read
+0.12, 0.12, 0.13, 0.15, 0.15, 0.15, 0.17, 0.17. **The adapter is retired from
+the served bundle**; it stays in `submission/adapters/` and behind Cell R's
+`ARM` switch for a later A/B only.
+
+The local read that made the artifact eligible - 4/10, the best this project has
+produced - did not predict the hidden set, for the third time. Its own traces say
+why the gain was not transferable: the four resolved tasks ran no pytest at all,
+the loop fired in 2 of 10 tasks, and 245 calls at 11.4 s each cost five clock-outs
+and two empty patches. The adapter's ~30% per-call price is paid on every task.
+
+**Quota correction.** `competition_get_submission_limits` returns
+`{"numToday": 0, "numTotal": 16, "numAllowedNow": 1, "limitedByTotal": false}`:
+`numTotal` is the count of scored submissions used, not the cap, and the cap was
+not reached. The standing note that "16 lifetime" meant exhausted was wrong and
+is corrected in [AGENTS.md](../AGENTS.md).
+
+## 2026-11-19 - v40: the 0.17 prompt text with the 34-call cap
+
+The decision, written before the score. The only prompt that has ever scored
+0.17 is the 8,444-byte v30 text, and it scored it twice on byte-identical
+bundles (`57962857`, `58417309`). Every later text - v31 9,163 B, v33 9,014 B,
+v36 9,510 B, v37 9,837 B - reads 0.12-0.15 on the base arm. The one budget knob
+never tested on the 0.17 text is the call cap: v37's traces ended 3 of 10 tasks
+exactly at the 28-call cap holding a failing patch, and 34 x 8.7 s = 296 s still
+fits the 330 s clock.
+
+v40 is the v30 text except where the budget moved: `28 -> 34 tool calls`, the
+verify window `7-16 -> 7-18`, submit `by call 22 -> 26`, the empty-tree escape
+`call 14 -> 16`, and the `budget_warning` sentence now says the truth - at 34
+calls the field first arrives at call 24 (`tool_calls >= 20` and remaining
+`<= 10`), not call 10. The test-loop prose v37 added is gone with the text it
+replaced: at 28 calls it raised the local pytest rate 0 -> 9 and still scored
+0.15, so it was not the lever.
+
+The served arm is base: `ARM = 'base'` in Cell R, `agent.yaml` carries no
+adapter line, and the 43 MB upload stays out of the bundle.
+
+Bands for the score: **>= 0.20** the cap paid and the next lever is the
+clock-vs-calls split; **0.16-0.19** the 0.17 arm reproduced and the cap is flat,
+so the next submission is the same 34 calls with the v31 two-rule text;
+**<= 0.15** the 8,444-byte text is not what scored 0.17 and the next submission
+returns to the v37 text at 34 calls.
+
