@@ -3778,3 +3778,23 @@ off the Versions tab; the next build is the same text at `temperature: 0.4` if t
 score lands in 0.16-0.19. The 5.5-minute clock cannot move (120 tasks x 5.5 min =
 11.0 h of the 12 h wall), so the only remaining cheap knob is sampling.
 
+
+## 2026-11-19 evening - a second pass of the identical v40 bundle: 2/10, one task in common, and v40 goes in as row 17
+
+The return downloaded at 15:12 local is a **second independent run** of the v40
+bytes, not a re-download: Cell A `8460 B fd2d35e0`, cap 34, `max_output_tokens`
+6144, arm base, LoRA off, and it carries its own `eval_details_v40-cap34` with a
+different per-task table. It resolved **2/10** (`rich_3676`, `rich_4077`) against
+run 1's (`rich_4077`, `rich_4079`) - same count, **one task in common**, union
+three. 283 calls in 2,773 s = 9.8 s/call; two clock-outs (`fastapi_15589` 340 s,
+`fastapi_15661` 341 s) against run 1's four; four tasks at the 34-call cap.
+
+Read: the local count is a rate (~20%), not a task set, and a one-task local
+difference is noise. Per-task table and the ledger consequence are in
+[score_history.md](score_history.md).
+
+The bundle went in at 19:32 UTC as ref **`58576648`** (row 17); `numAllowedNow`
+is 0, so the next submission is tomorrow's. The returned notebook also moved the
+serving pin from `22340752` (the 2026-11-17 loop-v2 adapter bundle) to
+`22431496` (v40), which `tests/test_notebook_import.py` now expects - the Cell A
+line above is the proof of what that version actually contained.

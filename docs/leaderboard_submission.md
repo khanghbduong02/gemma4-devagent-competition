@@ -7,7 +7,7 @@ adapter run, so Cell R now defaults to `ARM = 'base'` and the shipped bundle
 serves no adapter. Nine adapter submissions have never beaten base; see
 [score_history.md](score_history.md).
 
-**Next artifact: v40** - the 8,444-byte v30 text, the only prompt that has ever
+**Submitted 2026-11-19 19:32 UTC, pending - v40, ref `58576648`, row 17.** The 8,444-byte v30 text, the only prompt that has ever
 scored 0.17 (twice, byte-identical, `57962857` and `58417309`), with the call cap
 raised 28 -> 34 and the pace milestones re-timed to match (verify 7-18, submit by
 call 26). Base arm, thinking 4096, `max_output_tokens` 6144, 5.5 min, no

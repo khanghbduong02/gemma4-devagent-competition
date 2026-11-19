@@ -274,7 +274,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | 64 | v37-loop1, adapter `ad026bf4` | 9,837 B `90747161` | 28 / 5.5 / 80 / 240 s / 4096 | not recorded | - |
 
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
-| ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | not submitted | - |
+| ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | pending 2026-11-19 19:32 UTC (row 17) |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -426,3 +426,51 @@ that has ever scored 0.17. The bands written before the run still stand:
 with `temperature: 0.4`; **<= 0.15** the 8,444-byte text is not what scored 0.17
 and the next submission returns to the v37 text at 34 calls.
 
+
+## 2026-11-19 (evening) - v40 is submitted, ref `58576648`; a second run resolves 2/10 with one task in common
+
+`kaggle competitions submissions gemma-4-developer-agent` reads ref
+**`58576648`**, created **2026-11-19 19:32:09 UTC**, status pending, and
+`submission-limits` reads `numToday 1`, `numTotal 17`, `numAllowedNow 0` - so row
+17 is spent on the v40 bundle: 8,460 B `fd2d35e0`, base arm, 34 calls / 5.5 min,
+thinking 4096, `max_output_tokens` 6144, no adapters in the dataset. The Kaggle
+version number is still unread - the API returns `versionNumber: None` for every
+kernel, public ones included - so the ledger row stays `?` until it is read off
+the Versions tab.
+
+**The second run of the identical bytes resolved 2/10 again - a different two.**
+The session returned at 15:12 local printed Cell A `system.md: 8460 B sha256
+fd2d35e0`, `max_tool_calls 34`, Cell R `arm: base | no adapters/, no adapter
+line`, Cell S `LoRA off`, and mounted submission dataset `22431496`. It resolved
+**`rich_3676`** and **`rich_4077`**; run 1 resolved `rich_4077` and `rich_4079`.
+Two runs of one artifact: **same count, one task of overlap**, union three.
+
+| task | run 1 calls / patch B / s | run 2 calls / patch B / s |
+|---|---|---|
+| fastapi_15023 | 34 / 458 / 213 | 29 / 623 / 331 |
+| fastapi_15280 | 33 / 4,124 / 339 | 34 / 875 / 226 |
+| fastapi_15588 | 24 / 1,396 / 319 | 29 / 1,700 / 301 |
+| fastapi_15589 | 33 / 5,441 / 330 clock | 18 / 3,559 / 340 clock |
+| fastapi_15661 | 22 / 1,166 / 341 clock | 31 / 1,456 / 341 clock |
+| rich_3676 | 28 / 1,983 / 172 | 24 / 1,442 / 190 **resolved** |
+| rich_3934 | 9 / 349 / 338 | 16 / 1,918 / 272 |
+| rich_4070 | 28 / 3,140 / 338 | 34 / 3,510 / 293 |
+| rich_4077 | 22 / 396 / 134 **resolved** | 34 / 2,684 / 253 **resolved** |
+| rich_4079 | 29 / 562 / 246 **resolved** | 34 / 1,103 / 226 |
+
+Run 2: 283 calls in 2,773 s (9.8 s/call, mean 277 s), two clock-outs instead of
+four, and four tasks at the 34-call cap (`fastapi_15280`, `rich_4070`,
+`rich_4077`, `rich_4079`). Run 1: 261 calls in 2,769 s, four clock-outs.
+
+**What that changes.** Nothing about the bands, and one thing about how the local
+number is read: 2/10 is a *rate*, not a set of two tasks the bundle can do. Two
+passes of one fixed artifact share exactly one task, so a one-task local swing is
+uninformative in either direction - the conclusion the hidden record forced, now
+measured locally and for free. It is also the first time the local rate (~20%)
+and the hidden rate (~17%, 10 of 58) agree to within a task.
+
+The pre-registered bands stand unchanged: **>= 0.20** the cap paid and the next
+lever is the clock-vs-calls split; **0.16-0.19** the 0.17 arm reproduced and the
+next submission is the same text with `temperature: 0.4`; **<= 0.15** the
+8,444-byte text was not what scored 0.17 and the next submission returns to the
+v37 text at 34 calls.
