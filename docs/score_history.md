@@ -378,3 +378,51 @@ so the next submission is the same 34 calls with the v31 two-rule text;
 **<= 0.15** the 8,444-byte text is not what scored 0.17 and the next submission
 returns to the v37 text at 34 calls.
 
+
+## 2026-11-19 - v40's local read: 2/10, against 0/10 for the bundle that scored 0.17
+
+The v40 session ran the frozen ten-task hold-out on the base arm end to end:
+Cell R `arm 'base'` with `adapters/` removed, Cell A `system.md: 8460 B sha256
+fd2d35e0...`, `arm: base | no adapters/, no adapter line`, `max_tool_calls 34`,
+Cell S `LoRA off`. It resolved **2/10** with non-empty patches - `rich_4077`,
+`rich_4079` - and shipped a patch on **10/10**, the first clean sweep in this
+project's local runs.
+
+Read it against the bundle it is a variant of: v30, the text that scored 0.17
+twice, read **0/10** on the same ten tasks (2026-11-03, 9/10 patches, 222 calls,
+12.6 s/call). The local number therefore moved up two tasks against a hidden
+number of 0.17 - the project's standing rule as a measurement: a local read is a
+floor, never an A/B.
+
+What the 261 calls (2,769 s, 10.6 s/call, mean 277 s/task) say:
+
+- **The cap is reachable; the clock still is not.** 34 calls at 10.6 s is 360 s
+  against the 330 s clock, so the new cap cannot be spent by a slow task. Three
+  tasks did reach 33-34 calls (`fastapi_15023` 34, `fastapi_15589` 34,
+  `fastapi_15280` 33) because their calls decoded in 6-10 s. First edit by call:
+  33, 30, 4, 7, 13, 17, 4, 4, 4, 22 - median 10.5 - and the three latest are the
+  three tasks that spent the new budget reading.
+- **Four tasks ended on the clock** (`fastapi_15280` 339 s, `fastapi_15661`
+  341 s, `rich_3934` 338 s, `rich_4070` 338 s); empty patches 0/10, so the clock
+  is now the only thing that stops a patch from shipping.
+- **One response generated 20 malformed `edit_file` calls** in `rich_4070` - 48
+  calls, 29 edits, a 12-deep identical-edit streak, two timeouts' worth of
+  seconds, and the task still shipped. v40 carries the v30 text, which has no
+  malformed-call escalation; v31's rule 8 cut the same defect from 38 to 6. The
+  storm is back and costs about one task in ten.
+- **Nine scratch files** (`repro.py`, `repro_alias.py`) shipped inside five
+  patches; `fastapi_15589` wrote five of them, then failed the graded tests it
+  never ran. `pytest` ran in one task of ten (`fastapi_15588`, 4 runs); 4/10 ran
+  an import smoke test, 3/10 edited a test file, and 9 import lines were deleted
+  (all in `rich_4070`).
+
+The artifact is queued as row 17 and is the next submission - its Kaggle version
+number is still to be read off the Versions tab - because local resolves have
+never ranked the arms here (v30 0/10 -> 0.17, v33 1/10 -> 0.12, v37 3/10 -> 0.15,
+v39 4/10 -> 0.13), and this is the only untested budget knob on the only text
+that has ever scored 0.17. The bands written before the run still stand:
+**>= 0.20** the cap paid and the next lever is the clock-vs-calls split;
+**0.16-0.19** the 0.17 arm reproduced and the next submission is the same text
+with `temperature: 0.4`; **<= 0.15** the 8,444-byte text is not what scored 0.17
+and the next submission returns to the v37 text at 34 calls.
+

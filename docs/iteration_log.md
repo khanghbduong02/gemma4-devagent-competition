@@ -3738,3 +3738,43 @@ Checks: `sync_cells.py` plain pass, `py_compile`, `test_lora_preflight.py`,
 Bands: **>= 0.20** cap paid; **0.16-0.19** cap flat, next is the v31 text at 34;
 **<= 0.15** the 8,444-byte text was not the cause, next is the v37 text at 34.
 
+
+## 2026-11-19 - v40 local read: 2/10, clock-outs 4/10, and the 0.17 bundle's own read was 0/10
+
+The session that produced the next submission ran the frozen ten-task hold-out on
+the base arm: Cell R `arm 'base'` (adapters/ removed), Cell A `8460 B sha256
+fd2d35e0`, `max_tool_calls 34`, `max_output_tokens 6144`, thinking 4096, Cell S
+`LoRA off`. 261 counted calls in 2,769 s = **10.6 s/call**; mean 277 s per task;
+slowest 341 s.
+
+| task | resolved | calls | s/call | patch chars | +/- | seconds | what the trace shows |
+|---|---|---|---|---|---|---|---|
+| fastapi_15023 | no | 34 | 6.5 | 458 | +1/-0 | 213 | spent the cap reading, first edit at call 33; collection still dies on `inline_snapshot` |
+| fastapi_15280 | no | 33 | 10.3 | 4,124 | +81/-1 | 339 | first edit at call 30, clock-cut with a patch in flight |
+| fastapi_15588 | no | 24 | 13.3 | 1,396 | +14/-4 | 319 | 3 failed `old_string` edits, 2 test-file edits, 4 pytest runs |
+| fastapi_15589 | no | 33 | 10.0 | 5,441 | +107/-8 | 330 | five scratch files, 8 edits, graded tests never run |
+| fastapi_15661 | no | 22 | 15.5 | 1,166 | +39/-0 | 341 | first edit at call 13, clock-cut |
+| rich_3676 | no | 28 | 6.1 | 1,983 | +12/-0 | 172 | 2 test-file edits, one import smoke test |
+| rich_3934 | no | 9 | 37.5 | 349 | +8/-0 | 338 | 9 calls in 338 s, clock-cut |
+| rich_4070 | no | 28 | 12.1 | 3,140 | +15/-12 | 338 | 20 malformed `edit_file` calls, 29 edits, 12-deep identical streak, 9 import lines deleted |
+| rich_4077 | **yes** | 22 | 6.1 | 396 | +3/-0 | 134 | resolved, fastest of the run |
+| rich_4079 | **yes** | 29 | 8.5 | 562 | +3/-2 | 246 | resolved |
+
+Resolved 2/10, non-empty patches 10/10, clock-outs 4/10, malformed calls 20,
+scratch files 9 in 5 patches, first edits at calls 33/30/4/7/13/17/4/4/4/22.
+
+Two comparisons matter more than the 2/10:
+
+- **The bundle that scored 0.17 read 0/10 on these tasks** (v30, 2026-11-03,
+  222 calls, 12.6 s/call, 9/10 patches). This run is +2 local tasks and -2 s per
+  call against it, so the loose end is the hidden set, not the local one.
+- **v31's rule 8 is the difference in the storm.** The v30 text has no
+  malformed-call escalation; the same defect read 38 malformed calls at v30, 6 at
+  v31, and 20 here in a single response. Rule 8 costs calls when there is nothing
+  to escalate, and saves a task when there is.
+
+Next: submit this artifact (row 17) as soon as its Kaggle version number is read
+off the Versions tab; the next build is the same text at `temperature: 0.4` if the
+score lands in 0.16-0.19. The 5.5-minute clock cannot move (120 tasks x 5.5 min =
+11.0 h of the 12 h wall), so the only remaining cheap knob is sampling.
+
