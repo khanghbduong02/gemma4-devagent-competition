@@ -274,7 +274,8 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | 64 | v37-loop1, adapter `ad026bf4` | 9,837 B `90747161` | 28 / 5.5 / 80 / 240 s / 4096 | not recorded | - |
 
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
-| ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | pending 2026-11-19 19:32 UTC (row 17) |
+| ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
+| ? (v41, published 2026-11-20) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | - | built, not submitted |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -474,3 +475,41 @@ lever is the clock-vs-calls split; **0.16-0.19** the 0.17 arm reproduced and the
 next submission is the same text with `temperature: 0.4`; **<= 0.15** the
 8,444-byte text was not what scored 0.17 and the next submission returns to the
 v37 text at 34 calls.
+
+## 2026-11-20 - v40 scored 0.12: six extra calls cost the gain, and v41 is the 0.17 bytes with temperature 0.4
+
+Row 17 (`58576648`, `COMPLETE`) scored **0.12** - the 8,460-byte v30 text with the
+call cap raised 28 -> 34 paced 2.9 tasks below row 7's 0.17 and 1.7 below row 11's
+0.15, which is the same prompt text at 28 calls. Local and hidden agree in
+direction this time: both v40 runs resolved 2/10, and its traces priced a call at
+9.8-10.6 s, so 34 calls is 333-360 s against a 330 s clock - four tasks in run 1
+and two in run 2 ended on the clock, and four sat at the 34-call cap. Six extra
+calls did not buy a task; they spent clock the last edit needed.
+
+**Band that fired: `<= 0.15`.** The pre-registered action was "revert to the v37
+text at 34 calls". That action is **not** what this session built, and the reason
+is in the ledger: v37's text is 9,837 B and scored 0.15 at 28 calls; v40 moved
+*two* things (text length and cap) and lost 0.05. Every prompt longer than
+8,444 B has scored 0.12-0.15 (9,014 B v33 0.12, 9,163 B v31 0.13, 9,837 B v37
+0.15), while the 8,444-byte text is the only one that ever cleared 0.15 (0.17
+twice on byte-identical versions, 0.15 at 6144 output). So v41 goes back to
+*those exact bytes* - sha `9d6032f9`, which this ledger's own version-48 row
+records as row 7's prompt - and changes one knob: `temperature` 0.2 -> 0.4, the
+only sampling value with a positive ablation on this competition (51/129 vs
+48/129 public).
+
+That makes v41 a one-variable A/B against row 11 (`58252437`, 0.15, the same text
+and budget at `max_output_tokens` 6144) and a near-repeat of row 7's 0.17 with a
+different sampler. It is not a re-submission of a scored artifact: no row in this
+table carries these config bytes.
+
+Bands for v41, written before its run:
+
+- **>= 0.20** temperature is a real lever; the next submission keeps these bytes
+  and moves sampling again (0.6, or `top_p` 0.9) before any prose change.
+- **0.16-0.19** the 0.17 ceiling is back and temperature is worth at most a task;
+  the next lever is the only other monotone signal in the table - prompt size -
+  so prune the 8,444-byte text toward 6.5 KB rather than add a rule.
+- **<= 0.14** the sampler hurt on these bytes; go back to `temperature: 0.2`
+  exactly (row 11's 0.15 is then the floor to beat) and spend the next
+  submission on the pruned text instead.

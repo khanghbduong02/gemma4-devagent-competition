@@ -1,4 +1,9 @@
-temperature: 0.2
+# v41: 0.2 -> 0.4. The only knob on this competition with a positive
+# ablation: a public in-place sweep resolved 51/129 tasks at 0.4 against
+# 48/129 at 0.2. Everything else in this file is the v32 shape that scored
+# 0.15 (row 11) on the same prompt bytes, so v41 is a one-knob A/B against
+# that row rather than a fresh bundle.
+temperature: 0.4
 top_p: 0.95
 top_k: 40
 # 32768-token window minus max_output_tokens is all the prompt may use; a longer

@@ -3798,3 +3798,34 @@ is 0, so the next submission is tomorrow's. The returned notebook also moved the
 serving pin from `22340752` (the 2026-11-17 loop-v2 adapter bundle) to
 `22431496` (v40), which `tests/test_notebook_import.py` now expects - the Cell A
 line above is the proof of what that version actually contained.
+
+## 2026-11-20 - v40 scored 0.12; v41 is the exact 0.17 prompt bytes at 28 calls with temperature 0.4
+
+`kaggle competitions submissions` moved row 17 (`58576648`) to `COMPLETE` at
+**0.12**, 2.9 tasks under row 7 and 1.7 under row 11 on the same prompt text with
+only the call cap changed. The `<= 0.15` band fired.
+
+Built instead of the band's stated action (v37 text at 34 calls), for the reason
+recorded in [score_history.md](score_history.md): prompt length is monotone with
+loss (8,444 B 0.17/0.15; 9,014 B 0.12; 9,163 B 0.13; 9,837 B 0.15), and v40
+confounded text and cap. v41 restores the row-7 bytes exactly - `prompts/system.md`
+8,444 B sha256 `9d6032f9...`, the sha this ledger already records for version 48 -
+and changes one knob:
+
+- `configs/sampling.yaml`: `temperature` 0.2 -> 0.4 (public ablation 51/129
+  against 48/129); `max_output_tokens` stays 6144, thinking 4096.
+- `eval_config.yaml`: `max_tool_calls` 34 -> 28, so the cap expires at 243 s of
+  the 330 s clock instead of 333-360 s.
+- `notebooks/cells/verify_prompts.py`: `V41_SYSTEM_SHA256 = 9d6032f9...`,
+  "28 tool calls", "From call 10", "calls 7-16, verify", "by call 22", the
+  28-call arithmetic, and a new pin that `temperature == 0.4`.
+- `notebooks/cells/eval_phase1.py`: `RUN_TAG = 'v41-temp04'`.
+
+Published as a new `bokhangnghunh/gemma4-devagent-submission` version from
+`.freebuff/staging-v41` (seven files, no `adapters/`); `datasets files` shows
+`prompts/system.md` at 8,444 B. Checks: `sync_cells.py --write` exit 1 by design,
+plain pass `== all in sync ==` exit 0, `py_compile` clean, 124 preflight, 8
+truncation, the fallback suite, `test_cell_r.py real`.
+
+Next: row 17's artifact is spent; v41 needs its Kaggle version number from the
+Versions tab and a submission once quota resets.

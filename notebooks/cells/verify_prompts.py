@@ -72,13 +72,13 @@ assert "drop that edit and make a different one" in system_flat, (
 # v30: the budget in the prompt must equal the budget in eval_config.yaml - a
 # bundle whose prompt still says 20 calls paces to 20 calls while the clock runs
 # to 28, which is exactly the mismatch that produced the v29 empties.
-assert "34 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
+assert "28 tool calls" in system_flat, "system.md pace is not calibrated to the real call budget"
 system_bytes = (AGENT_DIR / "prompts/system.md").read_bytes()
 print(
     f"system.md: {len(system_bytes)} B sha256 "
     f"{hashlib.sha256(system_bytes).hexdigest()[:16]} - a stale mount prints an older size here"
 )
-assert "34 tool calls" in system_flat and "20 tool calls" not in system_flat, (
+assert "28 tool calls" in system_flat and "20 tool calls" not in system_flat, (
     "system.md still carries the retired 20-call budget"
 )
 # v40: a stale dataset pin is the one failure that scores the wrong bundle
@@ -88,12 +88,12 @@ assert "34 tool calls" in system_flat and "20 tool calls" not in system_flat, (
 assert system_bytes.startswith(b"You are an autonomous software engineering agent"), (
     "system.md does not start with the harness instruction - wrong file"
 )
-V40_SYSTEM_SHA256 = "fd2d35e09b99abc6b56bf0b53dc5fb1c811db3027fac62f7872ecc707e98f2cc"
-assert hashlib.sha256(system_bytes).hexdigest() == V40_SYSTEM_SHA256, (
-    "the mounted prompts/system.md is not the v40 text: expected sha256 "
-    f"{V40_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
+V41_SYSTEM_SHA256 = "9d6032f90bd24804070089258efca50fca5d2f34b438ba2b79b8816edf9f3a04"
+assert hashlib.sha256(system_bytes).hexdigest() == V41_SYSTEM_SHA256, (
+    "the mounted prompts/system.md is not the v41 text: expected sha256 "
+    f"{V41_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
     f"({len(system_bytes)} B). The attached gemma4-devagent-submission version is "
-    "stale - select the 2026-11-19 version (8,460 B system.md) in the Data panel, "
+    "stale - select the 2026-11-20 version (8,444 B system.md) in the Data panel, "
     "rerun Cell R, then run this cell again."
 )
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
@@ -107,20 +107,19 @@ assert "budget_warning" in system_flat, "system.md does not name the harness bud
 # reachable. The test-loop prose the 2026-11-12 census bought is gone with it: at
 # 28 calls it raised the local pytest rate 0 -> 9 and still scored 0.15 (v37), so
 # it was not the lever.
-assert "calls 7-18, verify" in system_flat, (
+assert "calls 7-16, verify" in system_flat, (
     "system.md pace is not scaled to the 34-call budget"
 )
-assert "From call 24" in system_flat, (
+assert "From call 10" in system_flat, (
     "system.md promises the budget_warning earlier than the harness sends it: at "
     "34 calls the field first appears at call 24 (tool_calls >= 20 and remaining "
     "<= 10), and the v33 traces show an agent waiting for a receipt that never came"
 )
-# v40 pacing: first edit by call 6, submit by call 26 (the public 0.17-0.24
-# blocks aim their first source edit at call 12 of 28; ours keeps the earlier
-# target that our own traces show is reachable, and 26 of 34 leaves six calls
-# for the one rerun the loop allows).
+# v41 pacing: the v30 text verbatim, which is the 0.17/0.15 schedule - first
+# edit by call 6, `budget_warning` from call 10, submit by call 22 of 28. The
+# 34-call retiming v40 shipped scored 0.12; six extra calls did not buy a task.
 assert "calls 4-6, first edit" in system_flat, "system.md lacks the first-edit milestone"
-assert "by call 26" in system_flat, "system.md lacks the submit-by-call-26 milestone"
+assert "by call 22" in system_flat, "system.md lacks the submit-by-call-22 milestone"
 assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
 assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
 assert "No heredocs and no scratch scripts" in system_flat, "system.md lacks the no-heredoc rule"
@@ -148,6 +147,9 @@ assert sampling["max_output_tokens"] == 6144, (
     "request and lost fastapi_15280 to ContextWindowExceededError, and a stale "
     "dataset version still carries it"
 )
+assert sampling["temperature"] == 0.4, (
+    f"temperature is not the pinned 0.4: {sampling['temperature']} - 0.2 is the value every submission up to v40 shipped"
+)
 assert sampling["thinking_config"]["include_thoughts"] is True, "thinking must stay ON (iter 5 loops)"
 # v30: back to 4096. The 1536 cap was measured on 2026-11-02 and did not pay -
 # it cut the largest step from 4136 to 1988 tokens while total agent time rose
@@ -167,9 +169,9 @@ assert ev["max_time_minutes"] * 120 / 60 <= 11.0, (
     f"120 tasks at this cap break the 12 h wall: {ev}"
 )
 # The call cap must expire BEFORE the clock at the public per-call calibration
-# (8.68 s on 4x L4; 8.7 s measured on our v37 traces): 34 * 8.68 = 295 s < 330 s. If this ever inverts, the clock
+# (8.68 s on 4x L4; 9.8-10.6 s measured on our v40 traces): 28 * 8.68 = 243 s < 330 s. If this ever inverts, the clock
 # kills tasks mid-edit again, which is how 3-5 of every 10 lost their patch.
-assert ev["max_tool_calls"] == 34, f"tool-call cap is not the pinned 34: {ev}"
+assert ev["max_tool_calls"] == 28, f"tool-call cap is not the pinned 28: {ev}"
 assert ev["max_tool_calls"] * 8.68 < ev["max_time_minutes"] * 60, (
     f"call budget no longer fits the clock: {ev}"
 )
@@ -224,7 +226,7 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v40 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+print(f"OK: v41 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
       "v40 is the 8,444-byte v30 text that scored 0.17 twice, with the cap 28 -> 34, "
       "the verify window 7-18, submit by call 26 and the budget_warning sentence moved "
       "to the call it really arrives (24), and no adapter on the shipped arm")

@@ -6,10 +6,10 @@ statement in your reasoning.
 
 ## Pace: spend the clock like this
 
-You have about 5.5 minutes and **34 tool calls** for this task, not 100.
+You have about 5.5 minutes and **28 tool calls** for this task, not 100.
 `run_command`, `read_file`, `edit_file` and `write_file` count against that;
-`get_status` and `submit_patch` do not. From call 24 - the last ten - every
-tool result carries a `budget_warning` field saying how many calls are left.
+`get_status` and `submit_patch` do not. From call 10, every tool result
+carries a `budget_warning` field saying how many calls are left.
 
 The working tree is graded when the session stops. **An unedited tree scores
 zero; an imperfect edit still scores.** In the last measured run 3 of 10
@@ -32,14 +32,14 @@ Follow this script unless the task plainly needs something else:
 - calls 4-6, first edit: write one sentence - "change <file> line <n> from X
   to Y" - and apply it in this same call, even at 50% confidence. Refining
   an edit costs one call; having no edit at the end costs the whole task.
-- calls 7-18, verify: the import smoke test (rule 12) and at most **two**
+- calls 7-16, verify: the import smoke test (rule 12) and at most **two**
   test runs. Fix what the first failure says; do not chase unrelated
   failures.
-- by call 26: `git diff` has been read and `submit_patch` has been called,
+- by call 22: `git diff` has been read and `submit_patch` has been called,
   even if the fix is imperfect. After a successful `submit_patch` you are
   done - say what changed and stop.
 
-If you reach call 16 with nothing edited, your next call is an `edit_file`,
+If you reach call 14 with nothing edited, your next call is an `edit_file`,
 not another read. Never revert a plausible fix, and never leave the tree
 worse than your last good edit.
 

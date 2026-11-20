@@ -1,18 +1,24 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-18): ref `58493270`, `COMPLETE`, public 0.13**
-for the v39 bundle - loop-v2 adapter `118c931c`, 9,837 B `470b8791` prompt, 34
-calls / 5.5 min. That is 2.4 tasks under the best base run and two under the best
-adapter run, so Cell R now defaults to `ARM = 'base'` and the shipped bundle
-serves no adapter. Nine adapter submissions have never beaten base; see
+**Latest score (recorded 2026-11-20): ref `58576648`, `COMPLETE`, public 0.12**
+for the v40 bundle - the v30 8,444-byte text at 34 calls, base arm. That is 2.9
+tasks under the best run (0.17, row 7) and 1.7 under row 11's 0.15 on the same
+text with 28 calls, so the cap is back at 28. Cell R still defaults to
+`ARM = 'base'`: nine adapter submissions have never beaten base; see
 [score_history.md](score_history.md).
 
-**Submitted 2026-11-19 19:32 UTC, pending - v40, ref `58576648`, row 17.** The 8,444-byte v30 text, the only prompt that has ever
-scored 0.17 (twice, byte-identical, `57962857` and `58417309`), with the call cap
-raised 28 -> 34 and the pace milestones re-timed to match (verify 7-18, submit by
-call 26). Base arm, thinking 4096, `max_output_tokens` 6144, 5.5 min, no
-adapters in the dataset. Bands for its score are in
+**Ready to submit - v41, published 2026-11-20, row 18.** The exact prompt bytes
+that scored 0.17 twice (8,444 B, sha `9d6032f9`), back at 28 calls / 5.5 min / 80
+turns / 240 s, thinking 4096, `max_output_tokens` 6144, base arm, with one knob
+changed: `temperature: 0.4` (public ablation 51/129 against 48/129 at 0.2). It is
+a one-knob A/B against row 11's 0.15 on identical text and budget. Bands are in
 [score_history.md](score_history.md).
+
+**Scored 0.12 (2026-11-20) - v40, ref `58576648`, row 17.** The same prompt text
+with the call cap raised 28 -> 34 and the pace milestones re-timed to match
+(verify 7-18, submit by call 26). Two local runs priced a call at 9.8-10.6 s, so
+34 calls could not fit the 330 s clock: 2.9 tasks below row 7 and 1.7 below row
+11. The cap is back at 28.
 
 **Previous score (2026-11-03): ref `57962857`, `COMPLETE`, public 0.17**
 for the v30 bundle - base model, no adapter, thinking 4096, 28 calls / 5.5 min /
