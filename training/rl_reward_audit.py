@@ -14,7 +14,13 @@ patch) plus the ATIF traces, and reports:
   * the same numbers restricted to the variance-carrying tasks (0 < p < 1);
   * reward hygiene: resolved rows with an empty patch or zero tool calls;
   * trace behaviour: how often the policy runs any command at all, and whether
-    it submits at the end.
+    it submits at the end;
+  * the dense alternative: the grader's own pytest log is in `test_output`, so
+    reward = passing tests / all tests can be priced without a new run. The
+    section reports how much of the corpus carries such a log, what a near-miss
+    would be paid, and - the question that decides a GRPO run - how many groups
+    that reward makes non-degenerate, empirically resampled from the observed
+    attempts.
 
 Usage:
     python training/rl_reward_audit.py
@@ -27,11 +33,63 @@ import glob
 import json
 import math
 import os
+import random
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
 DEFAULT_ROOTS = (".freebuff", "results")
 GROUP_SIZES = (2, 4, 8, 16)
+DENSE_DRAWS = 2000
+DENSE_MIN_ATTEMPTS = 4
+
+# "4 passed in 0.05s", "1 failed, 10 passed in 2.31s", "1 error in 0.51s".
+_TEST_COUNT = re.compile(r"\b(\d+) (passed|failed|errors?)\b")
+
+
+def test_fraction(text: str | None) -> float | None:
+    """Share of the graded tests that passed, from the grader's pytest log.
+
+    Reads the summary line of `eval_details_*.json`'s `test_output`. Returns
+    None when there is no summary at all - a clock-out or an empty patch, which
+    is not the same observation as a patch that failed every test (0.0).
+    """
+    best: Counter = Counter()
+    for line in (text or "").splitlines():
+        hits = _TEST_COUNT.findall(line)
+        if not hits:
+            continue
+        line_counts: Counter = Counter()
+        for number, kind in hits:
+            line_counts["error" if kind.startswith("error") else kind] += int(number)
+        if sum(line_counts.values()) >= sum(best.values()):
+            best = line_counts
+    total = sum(best.values())
+    if total == 0:
+        return None
+    return best["passed"] / total
+
+
+def mixed_rates(values: list[float], g: int, draws: int = DENSE_DRAWS,
+                seed: int = 0) -> tuple[float, float]:
+    """(P(a group of g is non-degenerate), P(its spread is <= 0.02)).
+
+    Resamples g rewards with replacement from the attempts actually observed on
+    one task. A task whose attempts all scored the same is degenerate however
+    dense the reward is; that is the fact this function exists to expose.
+    """
+    if not values:
+        return 0.0, 0.0
+    rng = random.Random(seed)
+    mixed = tiny = 0
+    for _ in range(draws):
+        sample = [rng.choice(values) for _ in range(g)]
+        spread = max(sample) - min(sample)
+        if spread > 0.0:
+            mixed += 1
+            if spread <= 0.02:
+                tiny += 1
+    return mixed / draws, (tiny / mixed if mixed else 0.0)
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -46,7 +104,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def load_episodes(roots):
-    """[(batch_dir, task_id, resolved, tool_calls, patch_len)] over returned runs."""
+    """[(batch_dir, task_id, resolved, calls, patch_len, test_fraction)] over runs."""
     episodes = []
     for root in roots:
         for batch in sorted(glob.glob(os.path.join(root, "**", "eval_details_*"), recursive=True)):
@@ -64,6 +122,7 @@ def load_episodes(roots):
                     bool(detail.get("resolved")),
                     int(detail.get("tool_calls") or 0),
                     len(detail.get("patch") or ""),
+                    test_fraction(detail.get("test_output")),
                 ))
     return episodes
 
@@ -110,6 +169,94 @@ def load_holdout(path: Path) -> set[str]:
     return ids
 
 
+def practice_set(by_batch) -> tuple[frozenset, int]:
+    """The task list most returned batches share - the set an online method samples."""
+    sets = Counter(frozenset(r[0] for r in rows) for rows in by_batch.values())
+    return sets.most_common(1)[0]
+
+
+def add_dense_section(add, episodes, practice: frozenset, rewards) -> None:
+    """Price reward = passing tests / all tests against the binary reward."""
+    n = len(episodes)
+    scored = [e for e in episodes if e[5] is not None]
+    unresolved = [e for e in episodes if not e[2]]
+    scored_fail = [e for e in unresolved if e[5] is not None]
+    near = [e for e in scored_fail if e[5] >= 0.5]
+    eligible = sorted(t for t, v in rewards.items()
+                      if len(v["binary"]) >= DENSE_MIN_ATTEMPTS)
+
+    add("## Dense reward: fraction of graded tests")
+    add("")
+    add("`eval_details_*.json` carries the grader's own pytest log in `test_output`.")
+    add("No code in this repo reads it: the reward used everywhere is `resolved`.")
+    add("The alternative is `passed / (passed + failed + errors)` from that log -")
+    add("grader-side, so the policy cannot write it. An episode with no summary")
+    add("line scores 0.0: it never reached the grader.")
+    add("")
+    add(f"- episodes with a pytest summary: {len(scored)}/{n} ({len(scored) / n:.0%})")
+    add(f"- unresolved episodes the grader scored: {len(scored_fail)}/{len(unresolved)}")
+    add(f"- of those, near-misses (>= 50% of the graded tests passing): {len(near)}")
+    add(f"- unresolved episodes with no test output at all: {len(unresolved) - len(scored_fail)}")
+    add("")
+
+    cache: dict[tuple[str, int, str], tuple[float, float]] = {}
+
+    def rate(task: str, g: int, kind: str) -> tuple[float, float]:
+        key = (task, g, kind)
+        if key not in cache:
+            cache[key] = mixed_rates(rewards[task][kind], g, seed=len(cache))
+        return cache[key]
+
+    add(f"### Per task (tasks with >= {DENSE_MIN_ATTEMPTS} attempts)")
+    add("")
+    add("`mixed` is the share of G=8 groups resampled from the observed attempts")
+    add("whose rewards are not all equal - the only groups GRPO can learn from.")
+    add("`*` marks the practice set.")
+    add("")
+    add("| task | n | p | mean fraction | range | mixed: binary | mixed: fraction |")
+    add("|---|---|---|---|---|---|---|")
+    for task in sorted(eligible, key=lambda t: (-sum(rewards[t]["fraction"]) / len(rewards[t]["fraction"]), t)):
+        values = rewards[task]
+        count = len(values["binary"])
+        p = sum(values["binary"]) / count
+        mean_f = sum(values["fraction"]) / count
+        lo, hi = min(values["fraction"]), max(values["fraction"])
+        mark = "*" if task in practice else ""
+        add(f"| `{task}`{mark} | {count} | {p:.2f} | {mean_f:.2f} | "
+            f"[{lo:.2f}, {hi:.2f}] | {rate(task, 8, 'binary')[0]:.0%} | "
+            f"{rate(task, 8, 'fraction')[0]:.0%} |")
+    add("")
+
+    add("### Group variance under each reward (resampled from observed attempts)")
+    add("")
+    add("| task set | G | binary: mixed | fraction: mixed |")
+    add("|---|---|---|---|")
+    for label, tasks in (("practice set", sorted(practice)),
+                         (f"all tasks with >= {DENSE_MIN_ATTEMPTS} attempts", eligible)):
+        for g in GROUP_SIZES:
+            binary = sum(rate(t, g, "binary")[0] for t in tasks) / len(tasks)
+            dense = sum(rate(t, g, "fraction")[0] for t in tasks) / len(tasks)
+            add(f"| {label} | {g} | {binary:.1%} | {dense:.1%} |")
+    add("")
+
+    weight = sum(rate(t, 8, "fraction")[0] for t in sorted(practice))
+    wide = sum(rate(t, 8, "fraction")[0] * rate(t, 8, "fraction")[1]
+               for t in sorted(practice)) / weight if weight else 0.0
+    frozen = [t for t in sorted(practice) if max(rewards[t]["fraction"]) == min(rewards[t]["fraction"])]
+    add(f"Of the practice-set groups the fraction makes non-degenerate, {wide:.1%}")
+    add("differ by 0.02 or less. Standardised by the group's own std such a group")
+    add("yields full +/-1 advantages on a rounding difference - noise at unit scale,")
+    add("which is worse than a dead group - so a dense reward needs a deadband or a")
+    add("threshold before it is used for training.")
+    add("")
+    if frozen:
+        add(f"{len(frozen)} practice task(s) stay degenerate even under the fraction,")
+        add("because every attempt landed on the same score: "
+            + ", ".join(f"`{t}` ({rewards[t]['fraction'][0]:.2f})" for t in frozen)
+            + ". A consistent near-miss is still a zero-variance task.")
+        add("")
+
+
 def group_table(ps: dict[str, float]) -> list[tuple[int, float, float, float]]:
     rows = []
     for g in GROUP_SIZES:
@@ -124,8 +271,16 @@ def render(episodes, traces, holdout: set[str] | None = None) -> str:
     add = lines.append
 
     by_batch = defaultdict(list)
-    for batch, task, resolved, calls, patch in episodes:
+    for batch, task, resolved, calls, patch, frac in episodes:
         by_batch[batch].append((task, resolved, calls, patch))
+
+    # The dense reward wants every attempt, including the ones that never
+    # reached the grader: a clock-out scores 0.0, not "unknown".
+    rewards = defaultdict(lambda: {"binary": [], "fraction": []})
+    for _, task, resolved, _, _, frac in episodes:
+        rewards[task]["binary"].append(1.0 if resolved else 0.0)
+        rewards[task]["fraction"].append(
+            1.0 if resolved else (frac if frac is not None else 0.0))
 
     add("# Reward and variance audit")
     add("")
@@ -167,7 +322,7 @@ def render(episodes, traces, holdout: set[str] | None = None) -> str:
     add("")
 
     per_task = defaultdict(lambda: [0, 0])
-    for _, task, res, _, _ in episodes:
+    for _, task, res, _, _, _ in episodes:
         per_task[task][0] += 1
         per_task[task][1] += 1 if res else 0
     ps = {t: k / c for t, (c, k) in per_task.items()}
@@ -181,8 +336,7 @@ def render(episodes, traces, holdout: set[str] | None = None) -> str:
         add(f"| `{task}` | {count} | {k} | {ps[task]:.2f} | [{lo:.2f}, {hi:.2f}] |")
     add("")
 
-    sets = Counter(frozenset(r[0] for r in rows) for rows in by_batch.values())
-    practice, shared = sets.most_common(1)[0]
+    practice, shared = practice_set(by_batch)
     if len(practice) >= 2:
         add("## Practice set (the task list the daily runs share)")
         add("")
@@ -211,6 +365,8 @@ def render(episodes, traces, holdout: set[str] | None = None) -> str:
     add("A group carries a gradient only when it is *mixed*. All-zero and all-one")
     add("groups contribute exactly zero advantage, so their rollouts are spent.")
     add("")
+
+    add_dense_section(add, episodes, practice, rewards)
 
     informative = {t: p for t, p in ps.items() if 0.0 < p < 1.0}
     add("## Variance-filtered task set (0 < p < 1)")

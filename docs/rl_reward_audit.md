@@ -114,6 +114,70 @@ typed by hand.
 A group carries a gradient only when it is *mixed*. All-zero and all-one
 groups contribute exactly zero advantage, so their rollouts are spent.
 
+## Dense reward: fraction of graded tests
+
+`eval_details_*.json` carries the grader's own pytest log in `test_output`.
+No code in this repo reads it: the reward used everywhere is `resolved`.
+The alternative is `passed / (passed + failed + errors)` from that log -
+grader-side, so the policy cannot write it. An episode with no summary
+line scores 0.0: it never reached the grader.
+
+- episodes with a pytest summary: 141/180 (78%)
+- unresolved episodes the grader scored: 120/159
+- of those, near-misses (>= 50% of the graded tests passing): 61
+- unresolved episodes with no test output at all: 39
+
+### Per task (tasks with >= 4 attempts)
+
+`mixed` is the share of G=8 groups resampled from the observed attempts
+whose rewards are not all equal - the only groups GRPO can learn from.
+`*` marks the practice set.
+
+| task | n | p | mean fraction | range | mixed: binary | mixed: fraction |
+|---|---|---|---|---|---|---|
+| `rich_4077`* | 10 | 0.90 | 0.97 | [0.75, 1.00] | 58% | 58% |
+| `requests_7309` | 8 | 0.00 | 0.97 | [0.97, 0.97] | 0% | 0% |
+| `rich_3934`* | 7 | 0.00 | 0.91 | [0.91, 0.91] | 0% | 0% |
+| `rich_3676`* | 7 | 0.29 | 0.83 | [0.00, 1.00] | 93% | 98% |
+| `rich_4079`* | 7 | 0.29 | 0.79 | [0.00, 1.00] | 93% | 99% |
+| `rich_4070`* | 10 | 0.00 | 0.69 | [0.00, 0.99] | 0% | 98% |
+| `fastapi_15588`* | 10 | 0.00 | 0.68 | [0.00, 0.75] | 0% | 58% |
+| `rich_4075` | 6 | 0.00 | 0.66 | [0.00, 0.99] | 0% | 96% |
+| `rich_4076` | 8 | 0.00 | 0.62 | [0.00, 0.83] | 0% | 91% |
+| `fastapi_15589`* | 10 | 0.10 | 0.53 | [0.00, 1.00] | 56% | 98% |
+| `fastapi_14986` | 8 | 0.00 | 0.34 | [0.00, 0.43] | 0% | 97% |
+| `requests_6629` | 8 | 0.00 | 0.32 | [0.00, 0.42] | 0% | 89% |
+| `requests_7505` | 4 | 0.00 | 0.21 | [0.00, 0.42] | 0% | 99% |
+| `fastapi_14962` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_14964` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_14978` | 8 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15023`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15030` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15280`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15661`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+
+### Group variance under each reward (resampled from observed attempts)
+
+| task set | G | binary: mixed | fraction: mixed |
+|---|---|---|---|
+| practice set | 2 | 11.7% | 26.2% |
+| practice set | 4 | 21.6% | 41.7% |
+| practice set | 8 | 29.9% | 51.0% |
+| practice set | 16 | 36.2% | 56.3% |
+| all tasks with >= 4 attempts | 2 | 5.9% | 24.3% |
+| all tasks with >= 4 attempts | 4 | 10.8% | 40.1% |
+| all tasks with >= 4 attempts | 8 | 14.9% | 49.1% |
+| all tasks with >= 4 attempts | 16 | 18.1% | 53.0% |
+
+Of the practice-set groups the fraction makes non-degenerate, 0.8%
+differ by 0.02 or less. Standardised by the group's own std such a group
+yields full +/-1 advantages on a rounding difference - noise at unit scale,
+which is worse than a dead group - so a dense reward needs a deadband or a
+threshold before it is used for training.
+
+4 practice task(s) stay degenerate even under the fraction,
+because every attempt landed on the same score: `fastapi_15023` (0.00), `fastapi_15280` (0.00), `fastapi_15661` (0.00), `rich_3934` (0.91). A consistent near-miss is still a zero-variance task.
+
 ## Variance-filtered task set (0 < p < 1)
 
 4 of 35 tasks have a mixed outcome record: `fastapi_15589` (0.10), `rich_3676` (0.29), `rich_4077` (0.90), `rich_4079` (0.29)

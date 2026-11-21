@@ -84,6 +84,7 @@ Speaker note: this is the honest part - the textbook DPO recipe has no admissibl
 
 ## Slide 9 - What we would run next, and what it costs
 
+- Reward = fraction of graded tests, read from the grader's `test_output`: practice-set mixed groups at G=8 go **29.9% -> 51.0%**, measured in `docs/rl_reward_audit.md`, with no new rollouts.
 - Mine untried **train-pile** tasks until >= 6 have 0.2 <= p <= 0.8.
 - G=8 on 4 tasks = 32 rollouts; at 4.2 min per rollout that is ~2.2 h of L4 per update.
 - Requires a k-sample rollout loop and per-token log-probs from vLLM (`docs/rl_plan.md` W5).

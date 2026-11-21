@@ -68,6 +68,16 @@ raises the useful-group fraction from 8.6% to 75.1% at the same cost per rollout
 That is a one-line change to the sampling list, and it is the first thing any
 online run should do.
 
+**A dense reward was measured, not assumed.** Every `eval_details_*.json` stores
+the grader's own pytest log in `test_output`, and no code read it. Scoring
+`passed / (passed + failed + errors)` pays **61 of the 159 unresolved episodes**
+at 50% or more of their tests, and raises the practice-set mixed-group fraction
+at G=8 from **29.9% to 51.0%** (`docs/rl_reward_audit.md`). It does not make
+every task trainable: four practice tasks are consistent near-misses - 0.75 nine
+times, 0.91 seven times - and stay at zero variance under any reward. That is
+the difference between a reward that is too sparse and a policy that is too
+consistent; only the second needs a different task list.
+
 ## 3. GRPO, implemented and ablated
 
 `training/grpo.py` is a complete GRPO: group sampling, advantage

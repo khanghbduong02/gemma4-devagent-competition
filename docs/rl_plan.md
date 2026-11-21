@@ -107,15 +107,16 @@ repo, not one flag.
 
 ## W5. Online GRPO on the real harness
 
-**Blocked, with named unblock conditions.** Not on the critical path for the
-presentation.
+**Partly unblocked by measurement.** Not on the critical path for the
+presentation, but the reward question it was blocked on now has an answer.
 
 | Task | File | Status |
 |---|---|---|
+| Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 29.9% -> 51.0% | `training/rl_reward_audit.py` | DONE |
 | k-sample rollout loop (`temperature > 0`, k seeds per task) | `notebooks/cells/eval_phase1.py` | TODO |
 | Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/eval_phase1.py` | TODO |
 | Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` | TODO |
-| Unblock: >= 6 **train-pile** tasks with 0.2 <= p <= 0.8 (mine the untried train-pile tasks, never the practice set - it is hold-out) | audit | BLOCKED |
+| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward (mine untried train-pile tasks, never the practice set - it is hold-out) | audit | BLOCKED |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
 
 ## W6. Presentation deliverables
@@ -133,7 +134,7 @@ presentation.
 
 | Day | Work |
 |---|---|
-| Nov 21 (today) | W1 audit + W2 GRPO + ablations committed |
+| Nov 21 (today) | W1 audit + W2 GRPO + ablations; dense-reward measurement added to the audit |
 | Nov 22 | W3 preference exporter; W6 slide skeleton from the two generated docs |
 | Nov 23 | W4 loader if the two corpora download cleanly; otherwise W5 mining plan |
 | Nov 24-27 | One training session per data change; one submission per day, ledger row each |
