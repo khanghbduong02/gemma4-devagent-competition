@@ -116,7 +116,7 @@ presentation, but the reward question it was blocked on now has an answer.
 | k-sample rollout loop (`temperature > 0`, k seeds per task) | `notebooks/cells/eval_phase1.py` | TODO |
 | Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/eval_phase1.py` | TODO |
 | Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` | TODO |
-| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward (mine untried train-pile tasks, never the practice set - it is hold-out) | audit | BLOCKED |
+| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **5**: `fastapi_14986`, `requests_6629`, `rich_4075`, `rich_4076`, `requests_7505`; one more task, never from the practice set (hold-out) | audit | 5/6 |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
 
 ## W6. Presentation deliverables
