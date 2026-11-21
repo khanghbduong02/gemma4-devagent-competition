@@ -91,8 +91,8 @@ scale, not distribution match, and it cannot fund GRPO (offline, no environment)
 
 | Task | File | Status |
 |---|---|---|
-| Loader: SWE-smith instances filtered to patch <= 8 KB, <= 3 files | `training/import_public_tasks.py` | TODO |
-| Export mode that marks public rows `meta.verified=false` | `training/export_sft.py --no-replay` | TODO |
+| Loader: SWE-smith instances filtered to patch <= 8 KB, <= 3 files, rows stamped `verified: false` | `training/import_public_tasks.py` | DONE (6/6 checks on a fixture; corpus not downloaded) |
+| Exporter path for unverified rows (no snapshot to replay) | `training/export_sft.py --no-replay` | TODO |
 | Trajectory converter with our tool names and 2,000-char caps | `training/mint_public_trajectory.py` | TODO |
 | Publish as `gemma4-devagent-public-sft`, attach to training notebook | Kaggle dataset | TODO (user, CPU session) |
 | One Cell F run, one held-out A/B, recipe frozen at r=8 q/v | `notebooks/gemma-4-developer-agent-lora-sft.ipynb` | TODO |
@@ -114,11 +114,12 @@ presentation.
 
 | Task | File | Status |
 |---|---|---|
-| MDP formulation slide: state, action, reward, horizon | slides | TODO |
-| Reward audit slide: p per task, group-size curve | `docs/rl_reward_audit.md` | TODO (content ready) |
-| GRPO algorithm slide + learning curves + ablations | `docs/rl_grpo_results.md` | TODO |
-| Offline RL slide: RFT and preference pairs, data counts | `docs/rl_report.md` | TODO |
-| Honest limitations slide: sparse reward, 4-repo distribution, clock | slides | TODO |
+| MDP formulation slide: state, action, reward, horizon | `docs/rl_talk.md` | DONE |
+| Reward audit slide: p per task, group-size curve | `docs/rl_reward_audit.md` | DONE |
+| GRPO algorithm slide + ablations table | `docs/rl_grpo_results.md` | DONE |
+| Offline RL slide: RFT and preference pairs, data counts | `docs/rl_report.md` | DONE |
+| Honest limitations slide: sparse reward, hold-out split, clock | `docs/rl_talk.md` | DONE |
+| Rehearsal against a timer, questions on slide 10 | - | TODO (user) |
 
 ## Calendar
 
