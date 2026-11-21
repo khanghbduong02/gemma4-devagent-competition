@@ -11,6 +11,9 @@ typed by hand.
 - resolved: 21 (11.7%)
 - distinct tasks: 35
 - traces: 200 (agent steps: 4483)
+- episodes on hold-out tasks (untrainable): 100
+- episodes on train-pile tasks: 80 (7 resolved)
+- traces on hold-out tasks: 120/200
 
 ## Per configuration
 

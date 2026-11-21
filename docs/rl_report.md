@@ -41,6 +41,14 @@ Two reward-hygiene findings: 2 resolved rows carry an **empty patch** (the
 harness reports a pass the diff does not show), and the median episode runs
 22.4 agent steps, so most of the budget is spent before the last third.
 
+The corpus is also split by the training rule: **100 of the 180 episodes and 120
+of the 200 traces are on frozen hold-out tasks**. Only 80 episodes (7 resolved)
+are trainable, and no train-pile task has both a success and a failure - the four
+that resolved did so on every attempt. That is why the preference exporter
+(`training/export_pairs.py`) emits **0 same-task pairs and 282 cross-task step
+pairs**: same-task pairing is the correct recipe and there is no admissible data
+for it.
+
 The distribution of p across tasks is bimodal, not uniform: `rich_4077` at 0.90,
 `rich_3676` and `rich_4079` at 0.29, `fastapi_15589` at 0.10, and **four of the
 ten practice tasks have never resolved in 7-10 attempts**. That is the shape that

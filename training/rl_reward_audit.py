@@ -88,6 +88,28 @@ def load_traces(roots):
     return out
 
 
+def load_holdout(path: Path) -> set[str]:
+    """Task ids frozen in training/holdout_tasks.json (never trained on)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    ids: set[str] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("id", "task_id", "instance_id") and isinstance(value, str):
+                    ids.add(value)
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(data)
+    return ids
+
+
 def group_table(ps: dict[str, float]) -> list[tuple[int, float, float, float]]:
     rows = []
     for g in GROUP_SIZES:
@@ -97,7 +119,7 @@ def group_table(ps: dict[str, float]) -> list[tuple[int, float, float, float]]:
     return rows
 
 
-def render(episodes, traces) -> str:
+def render(episodes, traces, holdout: set[str] | None = None) -> str:
     lines: list[str] = []
     add = lines.append
 
@@ -122,6 +144,14 @@ def render(episodes, traces) -> str:
     add(f"- resolved: {resolved} ({resolved / n:.1%})" if n else "- resolved: 0")
     add(f"- distinct tasks: {len(tasks)}")
     add(f"- traces: {len(traces)} (agent steps: {sum(t[1] for t in traces)})")
+    if holdout:
+        train_eps = [e for e in episodes if e[1] not in holdout]
+        train_traces = [t for t in traces if t[0] not in holdout]
+        add(f"- episodes on hold-out tasks (untrainable): {n - len(train_eps)}")
+        add(f"- episodes on train-pile tasks: {len(train_eps)} "
+            f"({sum(1 for e in train_eps if e[2])} resolved)")
+        add(f"- traces on hold-out tasks: {len(traces) - len(train_traces)}"
+            f"/{len(traces)}")
     add("")
 
     add("## Per configuration")
@@ -228,13 +258,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--roots", nargs="+", default=list(DEFAULT_ROOTS))
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--holdout", type=Path, default=Path("training/holdout_tasks.json"))
     args = ap.parse_args()
 
     episodes = load_episodes(args.roots)
     if not episodes:
         raise SystemExit(f"no eval_details_* batches under {args.roots}")
     traces = load_traces(args.roots)
-    text = render(episodes, traces)
+    holdout = load_holdout(Path(args.holdout))
+    text = render(episodes, traces, holdout)
     print(text)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

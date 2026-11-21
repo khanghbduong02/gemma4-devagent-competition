@@ -70,9 +70,19 @@ traces (1,297 agent steps) and 153 unresolved (3,186 steps) already on disk.
 | Task | File | Status |
 |---|---|---|
 | Reward-weighted SFT (RFT) over resolved traces | `training/export_outcome_sft.py` | DONE (code), gate met by data now |
-| Per-step preference pairs from same-task success/failure | `training/export_pairs.py` | TODO |
-| DPO/ORPO recipe on the 4 tasks that carry both outcomes | `docs/training_plan.md` | TODO |
-| Frozen hold-out stays untouched by both exporters | `training/holdout_tasks.json` | DONE (guard) |
+| Exporter with a hard hold-out guard, same-task and cross-task modes | `training/export_pairs.py` | DONE |
+| Same-task pairs (resolved rollout vs failed rollout on one task) | - | **BLOCKED: 0 admissible pairs** |
+| Cross-task step pairs matched by tool and budget decile | `training/data/pairs_train.jsonl` | DONE: 282 pairs |
+| DPO/ORPO recipe, frozen at r=8, one change per submission | `docs/training_plan.md` | TODO (needs GPU) |
+| Frozen hold-out stays untouched by every exporter | `training/holdout_tasks.json` | DONE (guard, 120 traces skipped) |
+
+**Measured 2026-11-21, and it changes the plan:** of 180 logged episodes, **100
+are on hold-out tasks** (7 of the 21 successes are train-pile); 120 of 200 traces
+are hold-out. Zero train-pile tasks have both a success and a failure: the four
+that resolved (`fastapi_14851`, `requests_6644`, `fastapi_14786`,
+`fastapi_14873`) resolved on every attempt, and every task with both outcomes is
+frozen. So same-task preference pairs do not exist, and the only admissible
+signal is 282 cross-task step pairs over 1,457 train-pile steps.
 
 ## W4. Public-data scale-up (SWE-smith / SWE-rebench)
 
@@ -97,7 +107,7 @@ presentation.
 | k-sample rollout loop (`temperature > 0`, k seeds per task) | `notebooks/cells/eval_phase1.py` | TODO |
 | Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/eval_phase1.py` | TODO |
 | Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` | TODO |
-| Unblock: >= 6 tasks with 0.2 <= p <= 0.8 (mine the 94 untried tasks) | audit | BLOCKED |
+| Unblock: >= 6 **train-pile** tasks with 0.2 <= p <= 0.8 (mine the untried train-pile tasks, never the practice set - it is hold-out) | audit | BLOCKED |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
 
 ## W6. Presentation deliverables
