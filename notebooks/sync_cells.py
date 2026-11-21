@@ -80,6 +80,12 @@ CELLS = [
     {'file': CELLS_DIR / 'eval_phase1.py',
      'heading': '## Cell D - Eval cell - the one that actually runs the agent',
      'notebook': SERVING, 'cell_id': '2736ffb0'},
+    # W5's data collection: k rollouts per task plus the per-token log-probs.
+    # A separate cell, not an option inside Cell D: Cell D is the scored path and
+    # is imported for submissions, while this one only ever feeds training.
+    {'file': CELLS_DIR / 'collect_rollouts.py',
+     'heading': '## Cell K - Collect k rollouts per task, with log-probs',
+     'notebook': SERVING, 'cell_id': 'grpo-cell-k', 'after': '2736ffb0'},
     {'file': CELLS_DIR / 'diagnose_traces.py',
      'heading': '## Cell E - Diagnostics cell',
      'notebook': SERVING, 'cell_id': '17df7418'},

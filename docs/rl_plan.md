@@ -108,14 +108,15 @@ repo, not one flag.
 ## W5. Online GRPO on the real harness
 
 **Partly unblocked by measurement.** Not on the critical path for the
-presentation, but the reward question it was blocked on now has an answer.
+presentation, but the reward question it was blocked on now has an answer, and
+as of 2026-11-21 the three build items below are code rather than plans.
 
 | Task | File | Status |
 |---|---|---|
 | Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 29.9% -> 51.0% | `training/rl_reward_audit.py` | DONE |
-| k-sample rollout loop (`temperature > 0`, k seeds per task) | `notebooks/cells/eval_phase1.py` | TODO |
-| Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/eval_phase1.py` | TODO |
-| Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` | TODO |
+| k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched; needs one GPU session) |
+| Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/collect_rollouts.py` | DONE (litellm tap -> JSONL; unproven until a session prints a non-zero tap count) |
+| Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` + `tests/test_grpo_real.py` | DONE (dense reward, deadband, clip, KL, `/v1/completions` parser; 33 offline checks) |
 | Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **5**: `fastapi_14986`, `requests_6629`, `rich_4075`, `rich_4076`, `requests_7505`; one more task, never from the practice set (hold-out) | audit | 5/6 |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
 

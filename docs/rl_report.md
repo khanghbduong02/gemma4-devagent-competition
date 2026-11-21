@@ -116,10 +116,13 @@ and the zero-variance no-op. 10/10 checks pass.
 
 ## 4. What we have not done, and why
 
-- **No online GRPO on the real harness.** It needs k rollouts per task with
-  log-probs, and at 4.2 min per rollout a G=8 update over 4 tasks is ~2.2 h of
-  L4. It also needs a task list with variance, which we now know how to build
-  (section 2) but have not mined yet.
+- **No online GRPO on the real harness.** The three pieces now exist as code:
+  the k-sample loop and the litellm log-prob tap
+  (`notebooks/cells/collect_rollouts.py`, Cell K) and the ratio/KL weights
+  (`training/grpo_real.py`, 33 offline checks). What is missing is a session to
+  prove vLLM returns per-token log-probs for this build, and one more
+  non-degenerate train-pile task (5 of 6 measured). At 4.2 min per rollout a G=8
+  update over 4 tasks is still ~2.2 h of L4.
 - **No PPO.** A critic doubles memory for a reward this sparse; the ablation
   shows the group baseline is enough.
 - **No RL from public data.** Public corpora are offline and have no runnable

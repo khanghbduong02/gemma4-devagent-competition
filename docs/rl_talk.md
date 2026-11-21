@@ -87,7 +87,7 @@ Speaker note: this is the honest part - the textbook DPO recipe has no admissibl
 - Reward = fraction of graded tests, read from the grader's `test_output`: practice-set mixed groups at G=8 go **29.9% -> 51.0%**, measured in `docs/rl_reward_audit.md`, with no new rollouts.
 - Mine untried **train-pile** tasks until >= 6 have 0.2 <= p <= 0.8.
 - G=8 on 4 tasks = 32 rollouts; at 4.2 min per rollout that is ~2.2 h of L4 per update.
-- Requires a k-sample rollout loop and per-token log-probs from vLLM (`docs/rl_plan.md` W5).
+- The loop and trainer now exist (Cell K, `training/grpo_real.py`, 33 offline checks); what is missing is a session to prove the log-probs and one more non-degenerate task (`docs/rl_plan.md` W5).
 
 Speaker note: we can state the cost because the last 18 runs measured 4.2 min per episode, clock-bound not cap-bound.
 
