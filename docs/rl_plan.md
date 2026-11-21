@@ -92,10 +92,18 @@ scale, not distribution match, and it cannot fund GRPO (offline, no environment)
 | Task | File | Status |
 |---|---|---|
 | Loader: SWE-smith instances filtered to patch <= 8 KB, <= 3 files, rows stamped `verified: false` | `training/import_public_tasks.py` | DONE (6/6 checks on a fixture; corpus not downloaded) |
-| Exporter path for unverified rows (no snapshot to replay) | `training/export_sft.py --no-replay` | TODO |
+| Public-row export | `training/export_sft.py` | **REJECTED as designed** (see below) |
 | Trajectory converter with our tool names and 2,000-char caps | `training/mint_public_trajectory.py` | TODO |
 | Publish as `gemma4-devagent-public-sft`, attach to training notebook | Kaggle dataset | TODO (user, CPU session) |
 | One Cell F run, one held-out A/B, recipe frozen at r=8 q/v | `notebooks/gemma-4-developer-agent-lora-sft.ipynb` | TODO |
+
+**Why the no-replay export was rejected, not built:** `export_sft.py` replays
+`edit_file` calls against the snapshot to derive each `old_string`. With no
+snapshot it can only emit whole-file `write_file` calls - the blind-write
+behaviour that `build_loop_sft.py` was written to remove. So a public row is only
+usable after a snapshot exists (clone the repo at `base_commit` and tar it, the
+same shape as `snapshots/<id>.tgz`), which is the real cost of W4: one clone per
+repo, not one flag.
 
 ## W5. Online GRPO on the real harness
 
