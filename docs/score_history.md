@@ -275,7 +275,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
-| ? (v41, published 2026-11-20) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | - | built, not submitted |
+| ? (v41, published 2026-11-20) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | - | ran `v41-temp04` 1/10; not submitted |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -513,3 +513,22 @@ Bands for v41, written before its run:
 - **<= 0.14** the sampler hurt on these bytes; go back to `temperature: 0.2`
   exactly (row 11's 0.15 is then the floor to beat) and spend the next
   submission on the pruned text instead.
+
+Run before submission (2026-11-21, `v41-temp04`, `Save & Run All` on the Kaggle
+L4). Cell A printed `system.md: 8444 B sha256 9d6032f9`, `max_tool_calls 28`,
+`temperature: 0.4` and `arm: base`; the committed run moved the submission pin
+in `metadata.kaggle.dataSources` to `22520947`. It resolved **1/10** in 42.1 min
+over 214 tool calls - 11.8 s per call against the 8.68 s public calibration.
+
+The failure mode that sank v40 is back, and it is not the call cap: four tasks
+(`fastapi_15589` 21 calls, `fastapi_15661` 25, `rich_3934` 18, `rich_4070` 20)
+ended at 338-342 s with calls to spare, and only two (`fastapi_15280`,
+`rich_4079`) reached the 28-call cap. At `temperature: 0.4` a call costs 12-19 s
+on the slow tasks, so a 28-call budget fits the 330 s clock only when the calls
+are cheap; the clock binds first on the long ones. The one resolved task
+(`rich_4077`) took 13 calls and 95 s.
+
+That does not move the bands. A local read is a floor, and this table's own
+pairs run against it: 0/10 scored 0.17 (row 7) while 4/10 scored 0.13 (row 16).
+Except for the sampler this artifact is row 7's bytes at row 11's budget, so the
+hidden delta is the only measurement that can price it.

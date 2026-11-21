@@ -3829,3 +3829,23 @@ truncation, the fallback suite, `test_cell_r.py real`.
 
 Next: row 17's artifact is spent; v41 needs its Kaggle version number from the
 Versions tab and a submission once quota resets.
+
+## 2026-11-21 - v41 ran before submitting: 1/10, and the clock beat the cap again
+
+`v41-temp04` committed on the L4 (`Save & Run All`, 42.1 min, 214 calls). Cell A
+printed the v41 fingerprint - `system.md: 8444 B sha256 9d6032f9`,
+`max_tool_calls 28`, `temperature: 0.4`, `arm: base` - and the committed run
+re-pointed `metadata.kaggle.dataSources` at submission dataset version
+`22520947`, so the scored rerun mounts v41 rather than v40.
+
+Resolved 1/10 (`rich_4077`, 13 calls, 95 s). Four tasks hit the 330 s clock at
+18-25 calls, not at the cap: at this sampler a call costs 12-19 s on the long
+tasks (11.8 s mean against the 8.68 s public figure), so a 28-call budget no
+longer fits inside the clock for them. Two more (`fastapi_15280`,
+`rich_4079`) ended at the 28-call cap with failing tests.
+
+Ingested the return with `sync_cells.py --write` (eight cells adopted, 44
+outputs kept, plain pass `== all in sync ==`), bumped
+`tests/test_notebook_import.py` to `22520947`, and recorded the run in
+`docs/score_history.md`. The local 1/10 does not gate the submission - 0/10
+scored 0.17 and 4/10 scored 0.13 on this same table.

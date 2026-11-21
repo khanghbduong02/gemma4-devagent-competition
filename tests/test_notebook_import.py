@@ -44,13 +44,14 @@ EXPECTED_SOURCES = [
     {'sourceType': 'datasetVersion', 'sourceId': 20645374},
     # Submission dataset gets a new version after the bundle is refreshed; Kaggle's
     # source id here is version-specific and must match that published version.
-    # 22431496 is the 2026-11-19 v40 base bundle: that session's Cell A printed
-    # `system.md: 8460 B sha256 fd2d35e0` and `max_tool_calls 34`, and Cell R
-    # printed `arm: base | no adapters/, no adapter line` - which is what makes
-    # the pin a selection rather than proof. 22340752 was the 2026-11-17 loop-v2
-    # adapter bundle, 22192565 the loop-v1 adapter, 21982647 the v32 base,
-    # 21695033 the v31 base.
-    {'sourceType': 'datasetVersion', 'sourceId': 22431496},
+    # 22520947 is the 2026-11-20 v41 base bundle: the v41-temp04 run's Cell A
+    # printed `system.md: 8444 B sha256 9d6032f9` and `max_tool_calls 28`, and
+    # Cell R printed `arm: base | no adapters/, no adapter line` - which is what
+    # makes the pin a selection rather than proof. 22431496 was the 2026-11-19
+    # v40 base bundle (8460 B fd2d35e0, 34 calls), 22340752 the 2026-11-17
+    # loop-v2 adapter bundle, 22192565 the loop-v1 adapter, 21982647 the v32
+    # base, 21695033 the v31 base.
+    {'sourceType': 'datasetVersion', 'sourceId': 22520947},
     {'sourceType': 'modelInstanceVersion', 'sourceId': 897258},
 ]
 

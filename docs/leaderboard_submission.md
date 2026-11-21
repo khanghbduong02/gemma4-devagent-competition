@@ -7,11 +7,16 @@ text with 28 calls, so the cap is back at 28. Cell R still defaults to
 `ARM = 'base'`: nine adapter submissions have never beaten base; see
 [score_history.md](score_history.md).
 
-**Ready to submit - v41, published 2026-11-20, row 18.** The exact prompt bytes
-that scored 0.17 twice (8,444 B, sha `9d6032f9`), back at 28 calls / 5.5 min / 80
-turns / 240 s, thinking 4096, `max_output_tokens` 6144, base arm, with one knob
-changed: `temperature: 0.4` (public ablation 51/129 against 48/129 at 0.2). It is
-a one-knob A/B against row 11's 0.15 on identical text and budget. Bands are in
+**Ready to submit - v41, published 2026-11-20, row 18; ran 1/10 on 2026-11-21.**
+The exact prompt bytes that scored 0.17 twice (8,444 B, sha `9d6032f9`), back at
+28 calls / 5.5 min / 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144,
+base arm, with one knob changed: `temperature: 0.4` (public ablation 51/129
+against 48/129 at 0.2). The `v41-temp04` committed run printed the v41 Cell A
+fingerprint, re-pointed the notebook's submission pin to dataset version
+`22520947`, and resolved 1/10: four tasks spent the 330 s clock at 18-25 calls,
+because a call costs 12-19 s at this sampler. A local read is a floor, not a
+gate (0/10 scored 0.17, 4/10 scored 0.13). It is a one-knob A/B against row
+11's 0.15 on identical text and budget. Bands are in
 [score_history.md](score_history.md).
 
 **Scored 0.12 (2026-11-20) - v40, ref `58576648`, row 17.** The same prompt text
