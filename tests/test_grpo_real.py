@@ -49,6 +49,9 @@ check("a clock-out with no pytest summary is 0.0, not missing",
       reward_of({"resolved": False, "test_output": ""}) == 0.0)
 check("an explicit frac overrides the parse",
       reward_of({"resolved": False, "frac": 0.25, "test_output": ""}) == 0.25)
+check("a log truncated before its summary is unknown, not 0.0",
+      reward_of({"resolved": False, "test_output": "STDOUT:\n....F....\n"}) is None,
+      "the grader stores 6016 chars; the summary is the part that falls off")
 
 # -- advantage --------------------------------------------------------------
 constant = group_advantages([0.62] * 8)
@@ -117,6 +120,20 @@ check("the resolved rollout gets a negative coefficient sum (ascent)",
 check("a zero-reward rollout gets a positive coefficient sum",
       weights[2]["coef_sum"] > 0, f"{weights[2]['coef_sum']:+.3f}")
 check("the group is mixed, not flat", report["flat_groups"] == 0)
+
+# The 2026-11-21 collection's only "mixed" group was three identical 0.43s and
+# one log cut off before its summary; scoring that fourth 0.00 invented the
+# variance. Three equal rewards plus one unknown must stay flat.
+truncated = [rollout("t_trunc", i, [-0.5, -0.6], test_output="4 failed, 3 passed")
+             for i in range(3)]
+truncated.append(rollout("t_trunc", 3, [-0.5, -0.6],
+                         test_output="STDOUT:\n" + "." * 200))
+report = summarise(truncated)
+check("a truncated fourth sample does not manufacture variance",
+      report["unknown"] == 1 and report["flat_groups"] == 1
+      and report["tasks"]["t_trunc"]["n"] == 3,
+      f"unknown={report['unknown']} flat={report['flat_groups']} "
+      f"n={report['tasks']['t_trunc']['n']}")
 
 # ratio against a 'current policy' that likes the tokens 0.1 more: exp(0.1) is
 # inside the 0.2 clip, so the advantage still moves the weights.

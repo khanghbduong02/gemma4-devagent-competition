@@ -57,13 +57,19 @@ MIN_SPREAD = 0.05
 
 
 # -- reward -----------------------------------------------------------------
-def reward_of(row: dict) -> float:
-    """The dense reward of one rollout.
+def reward_of(row: dict) -> float | None:
+    """The dense reward of one rollout, or None when its log cannot say.
 
-    A resolved episode is 1.0. Otherwise the grader's pytest summary decides,
-    and a rollout with no summary at all (clock-out, empty patch) is 0.0.
-    `frac` overrides the parse when present, which is what the unit tests use
-    to build groups without inventing logs.
+    A resolved episode is 1.0. Otherwise the grader's pytest summary decides.
+    An episode that wrote no test output at all (clock-out, empty patch) graded
+    nothing and is 0.0. A non-empty log with no summary in it is a third case:
+    the harness stores only the first 6,016 characters of `test_output`
+    (measured on the 2026-11-21 collection - 9 of 20 logs end exactly there), so
+    a long failure list loses the summary line. Scoring that 0.0 invents a
+    failure, and one such record was the only reason a group in that collection
+    looked mixed: it read 0.43, 0.00, 0.43, 0.43 when the three parseable
+    samples all failed the same four tests. So it is None and the group drops
+    the rollout instead of paying it. `frac` overrides the parse when present.
     """
     if row.get("resolved"):
         return 1.0
@@ -71,7 +77,7 @@ def reward_of(row: dict) -> float:
     if frac is None:
         frac = test_fraction(row.get("test_output"))
     if frac is None:
-        return 0.0
+        return None if (row.get("test_output") or "").strip() else 0.0
     return float(min(max(frac, 0.0), 1.0))
 
 
@@ -222,17 +228,24 @@ def summarise(rollouts, new_lp_fn=None, clip: float = CLIP,
 
     report = {"tasks": {}, "flat_groups": 0, "groups": 0, "rollouts": len(rollouts),
               "tokens": 0, "dropped_turns": 0, "clipped": 0, "scored": 0,
-              "ratio_max": 1.0, "kl_sum": 0.0, "kl_tokens": 0,
+              "ratio_max": 1.0, "kl_sum": 0.0, "kl_tokens": 0, "unknown": 0,
               "rewards": [], "weights": []}
     for task in sorted(groups):
-        rows = groups[task]
-        rewards = [reward_of(row) for row in rows]
+        rows, rewards = [], []
+        for row in groups[task]:
+            reward = reward_of(row)
+            if reward is None:  # the log was truncated before its summary
+                report["unknown"] += 1
+                continue
+            rows.append(row)
+            rewards.append(reward)
         advs = group_advantages(rewards, min_spread)
         flat = bool(np.all(advs == 0.0))
         report["groups"] += 1
         report["flat_groups"] += int(flat)
         report["tasks"][task] = {
-            "n": len(rows), "rewards": [round(r, 4) for r in rewards],
+            "n": len(rows), "unknown": len(groups[task]) - len(rows),
+            "rewards": [round(r, 4) for r in rewards],
             "adv": [round(float(a), 4) for a in advs], "flat": flat,
         }
         for row, adv in zip(rows, advs):
@@ -278,12 +291,14 @@ def render(report: dict) -> str:
     for task, row in report["tasks"].items():
         rewards = " ".join(f"{r:.2f}" for r in row["rewards"])
         advs = " ".join(f"{a:+.2f}" for a in row["adv"])
+        unknown = f" ?{row['unknown']}" if row["unknown"] else ""
         lines.append(f"{task:<26}  {row['n']:>3}  {rewards:<25}  {advs:<19}  "
-                     f"{'yes' if row['flat'] else 'no'}")
+                     f"{'yes' if row['flat'] else 'no'}{unknown}")
     ratio = "n/a (no current policy)" if not report["scored"] else f"{report['ratio_max']:.3f}"
     lines += ["",
               f"rollouts {report['rollouts']}, groups {report['groups']}, "
-              f"flat groups {report['flat_groups']}, tokens {report['tokens']}",
+              f"flat groups {report['flat_groups']}, tokens {report['tokens']}, "
+              f"unknown reward {report['unknown']}",
               f"scored turns {report['scored']}, dropped {report['dropped_turns']}, "
               f"tokens outside the clip {report['clipped']}, max ratio {ratio}"]
     if report["kl_tokens"]:

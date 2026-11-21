@@ -78,6 +78,21 @@ times, 0.91 seven times - and stay at zero variance under any reward. That is
 the difference between a reward that is too sparse and a policy that is too
 consistent; only the second needs a different task list.
 
+**The dense reward has a blind spot, measured on the real rollouts.** The
+grader stores only the first 6,016 characters of `test_output` and the pytest
+summary is the last line, so a long failure list loses it: 9 of the 20 rollouts
+in the 2026-11-21 collection end exactly at 6,016 characters, and 3 of those
+lost the summary. `test_fraction` returns None for such a log, and `reward_of`
+used to pay that None 0.0 - which invented a failure and, in that collection,
+produced the only non-flat group. It now returns None, `summarise` drops the
+rollout from its group, and `--inspect` prints `unknown reward N`. The audit's
+141-of-180 parseable share has the same cause and is a floor, not a defect:
+where the summary survives, the fraction is exact. Where it does not, filler
+text can win the match instead - `rich_4076`'s four 0.00s come from a
+fixture's own string, `Found 4 errors in 2 files` - so a parse is only
+authoritative when a pytest summary is present, and the four 0.00s in that
+group are really four unknowns.
+
 ## 3. GRPO, implemented and ablated
 
 `training/grpo.py` is a complete GRPO: group sampling, advantage
@@ -116,14 +131,24 @@ and the zero-variance no-op. 10/10 checks pass.
 
 ## 4. What we have not done, and why
 
-- **No online GRPO on the real harness.** The three pieces now exist as code:
-  the k-sample loop and the litellm log-prob tap
-  (`notebooks/cells/collect_rollouts.py`, Cell K) and the ratio/KL weights
-  (`training/grpo_real.py`, 33 offline checks). What is missing is a session to
-  prove vLLM returns per-token log-probs for this build, and one more
-  non-degenerate train-pile task (5 of 6 measured). At 4.2 min per rollout a G=8
-  update over 4 tasks is still ~2.2 h of L4.
-- **No PPO.** A critic doubles memory for a reward this sparse; the ablation
+- **No online GRPO on the real harness - and the collection says why.** Both
+  halves now exist and have run: Cell K collected 5 tasks x k=4 at
+  `temperature: 1.0` on the base arm (20 rollouts, 80 minutes), and the
+  litellm tap returned **137,135 per-token log-probs across 584 completions,
+  none missing**; `training/grpo_real.py` turns them into advantages (35
+  offline checks). The same 20 rollouts also show there was nothing to learn
+  from: **all five groups are flat.** Four tasks failed the *identical* tests
+  in all four samples - `rich_4075` only `test_print_empty_with_end` (0.99
+  four times), `rich_4076` the same three decode tests, `fastapi_14986` the
+  same four root-path tests - and the two `requests` tasks never reach a test
+  at all, because their snapshot's `conftest.py` declares `httpbin` in terms
+  of itself and every test errors. The only group that looked mixed (0.43,
+  0.00, 0.43, 0.43) was an artifact: the harness stores just the first 6,016
+  characters of `test_output`, that sample's summary was cut off, and the
+  scorer paid the cut log 0.0. Cut logs are now dropped as unknown, which
+  leaves 3 x 0.43 and a flat group. The variance the audit measured was
+  **between** policies, not within one, and a group-relative method needs the
+  second kind.
   shows the group baseline is enough.
 - **No RL from public data.** Public corpora are offline and have no runnable
   environment here (see `docs/rl_plan.md` W4 for the SFT path).
@@ -137,9 +162,11 @@ and the zero-variance no-op. 10/10 checks pass.
 3. We implemented GRPO from scratch and reproduced the same wall in a controlled
    environment, then showed the three things that fix it: a group baseline, a
    warm start, and reward shaping.
-4. We then applied that diagnosis to the real system: the variance-filtered task
-   set lifts the mixed-group fraction to 75.1%, which is the precondition for an
-   online run.
+4. We then tested it on the real system. The variance-filtered set lifts the
+   pooled mixed-group fraction to 75.1%, and the first collection on the harness
+   showed what that number is made of: at G=4 on one policy all five groups were
+   flat (section 4), so the pool supplies the sampling change but not yet the
+   within-policy variance an update needs.
 
 ## 6. Limitations to state plainly
 

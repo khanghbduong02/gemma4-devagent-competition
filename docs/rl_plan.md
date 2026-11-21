@@ -114,11 +114,33 @@ as of 2026-11-21 the three build items below are code rather than plans.
 | Task | File | Status |
 |---|---|---|
 | Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 29.9% -> 51.0% | `training/rl_reward_audit.py` | DONE |
-| k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched; needs one GPU session) |
-| Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/collect_rollouts.py` | DONE (litellm tap -> JSONL; unproven until a session prints a non-zero tap count) |
-| Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` + `tests/test_grpo_real.py` | DONE (dense reward, deadband, clip, KL, `/v1/completions` parser; 33 offline checks) |
-| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **5**: `fastapi_14986`, `requests_6629`, `rich_4075`, `rich_4076`, `requests_7505`; one more task, never from the practice set (hold-out) | audit | 5/6 |
+| k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched); **ran 2026-11-21**: 20 rollouts, 5 tasks, k=4, 80 min wall, 4.0 min per rollout |
+| Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/collect_rollouts.py` | DONE, **PROVEN 2026-11-21**: the tap patched `litellm` + `google.adk.models.lite_llm`, 584 completions, 137,135 tokens, **0 with no log-probs** |
+| Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` + `tests/test_grpo_real.py` | DONE (dense reward, deadband, clip, KL, `/v1/completions` parser; 35 offline checks) |
+| Reference pass (KL against adapter-off) | `notebooks/cells/collect_rollouts.py` | BUILT, never run: `REFERENCE_PASS=False` in the only collection, so no record carries `ref_logprobs` and the trainer runs KL-off |
+| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **5**: `fastapi_14986`, `requests_6629`, `rich_4075`, `rich_4076`, `requests_7505`; one more task, never from the practice set (hold-out) | audit | 5/6 **pooled**, **0/5 within one policy** (below) |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
+
+**The first real collection closed the code question and opened a worse one.**
+Five tasks x k=4 at `temperature: 1.0` on the base arm, 20 rollouts in 80
+minutes. The tap worked and the dense reward parsed, but **every group is flat**
+under it. The failures are not random: `rich_4075` failed exactly
+`test_print_empty_with_end` in all four samples (0.99 four times), `rich_4076`
+the same three decode tests, `fastapi_14986` the same four root-path tests, and
+both `requests` tasks never reach a test because their snapshot's `conftest.py`
+declares `httpbin` in terms of itself, so every test errors. The one group that
+looked mixed - 0.43, 0.00, 0.43, 0.43 - was an artifact of the harness storing
+only the first 6,016 characters of `test_output`: that sample's summary line was
+cut, so `reward_of` paid a cut log 0.0. It now returns None for a cut log and
+drops the rollout (`--inspect` prints `unknown reward N`), which leaves the
+group at 3 x 0.43 and flat.
+
+So the variance behind the 5/6 gate is **between** policies - 18 bundles, several
+temperatures, 141 episodes - not within one, and a group-relative method needs
+the second kind. Nothing in this pile supplies it: the train-pile tasks either
+resolve or fail deterministically, and the tasks that sit near p=0.5
+(`rich_3676`, `rich_4079`) are hold-out. That is a measured dead end for online
+GRPO, not a missing flag, and it is the answer W5 existed to produce.
 
 ## W6. Presentation deliverables
 

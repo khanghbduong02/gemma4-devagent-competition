@@ -275,7 +275,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
-| ? (v41, published 2026-11-20) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | - | ran `v41-temp04` 1/10; not submitted |
+| ? (v41, submitted 2026-11-21) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | row 18, PENDING; `v41-temp04` read 1/10 twice |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -532,3 +532,24 @@ That does not move the bands. A local read is a floor, and this table's own
 pairs run against it: 0/10 scored 0.17 (row 7) while 4/10 scored 0.13 (row 16).
 Except for the sampler this artifact is row 7's bytes at row 11's budget, so the
 hidden delta is the only measurement that can price it.
+
+## 2026-11-21 (evening) - row 18 is v41, pending; the second local read is 1/10 again; GRPO's first collection is flat
+
+`kaggle competitions submissions` shows ref **`58648772`** (`submission.zip`,
+2026-11-21 03:43) as `PENDING`, and `submission-limits` reports `Lifetime
+submissions: 18` with `Remaining today: 0`. So v41 is **row 18** and today's
+quota is spent: the score is the next thing this ledger learns, and no
+submission can go out today.
+
+A second `v41-temp04` run (the 16:35 return) re-read the same ten-task hold-out
+end to end on the base arm at `temperature: 0.4`: **1/10**, the same task
+(`rich_4077`, 11 calls, 222 s), 43.4 min over 218 calls. Two passes of the same
+bytes, the same single pass - the local floor for v41 is stable and still does
+not rank arms (row 7's 0.17 bundle read 0/10).
+
+The same session ran Cell K, W5's collector, for the first time: 5 tasks x k=4
+at `temperature: 1.0`, 20 rollouts, 80 min, **584 completions and 137,135
+per-token log-probs with none missing**. Every group is flat under the dense
+reward - the same tests fail in all four samples of every task - so the pooled
+variance behind the W5 gate was between policies, not within one. Details in
+[rl_plan.md](rl_plan.md) W5 and [rl_report.md](rl_report.md) section 4.
