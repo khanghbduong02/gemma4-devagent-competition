@@ -1,0 +1,131 @@
+# RL plan: finished work, remaining work, 11 days
+
+**Written 2026-11-21. Competition deadline 2026-12-02 23:59 UTC. Presentation due the same week.**
+
+This plan is the single index of the RL workstream. Every task names its file, its
+status, and what proves it done. Anything not on this page is not planned work.
+
+## 0. One paragraph
+
+We built the environment, the reward, the rollout log and the training loop, and
+we trained the policy twice with supervised data (hidden 0.10 -> 0.13). What we
+never built is the RL algorithm itself: there is no advantage, no log-probability
+and no policy-gradient loss anywhere in the repo. The measured reward says why:
+180 logged episodes resolve 11.7% of the time, four of the ten practice tasks have
+never resolved in seven attempts, and at G=8 roughly two thirds of rollout groups
+are all-zero, so their advantage is exactly zero. The plan therefore does the two
+things that are still honest under that reward — audit it, and implement the
+algorithm where it can demonstrably learn — then spends the remaining days on the
+offline methods (RFT, preferences) that do not need within-group variance.
+
+## W0. Baseline agent and submission line
+
+**Owner: user (one manual submit per day).** The agent is a prompt + config bundle
+served on the competition harness; the model is fixed and LoRA is optional.
+
+| Task | File | Status |
+|---|---|---|
+| Prompt restored to the best-scoring bytes, 8,444 B `9d6032f9` | `submission/prompts/system.md` | DONE |
+| Budget 28 calls / 240 s command / 5.5 min / 80 turns | `submission/eval_config.yaml` | DONE |
+| Sampling `temperature: 0.4`, `top_p 0.95`, 6144 output | `submission/configs/sampling.yaml` | DONE |
+| v41 dataset published and pinned in the notebook | `datasetVersion 22520947` | DONE |
+| v41 run ingested: 1/10, four clock-outs at 18-25 calls | `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` | DONE |
+| Submit the `v41-temp04` notebook version, record ref + score | `docs/score_history.md` row 18 | **PENDING (user)** |
+| Two SFT adapters trained and scored (0.12, 0.13) | `submission/adapters/main_lora/` | DONE |
+
+## W1. Reward and variance audit
+
+**The question:** is the reward a trainable signal at all? This is the experiment
+that decides every later workstream, and it needs no GPU.
+
+| Task | File | Status |
+|---|---|---|
+| Collect every returned batch into one episode table | `training/rl_reward_audit.py` | DONE |
+| Per-run pass@1, mean calls, resolved task ids | `docs/rl_reward_audit.md` | DONE |
+| Per-task p with Wilson 95% intervals | `docs/rl_reward_audit.md` | DONE |
+| Group-size table: all-zero / mixed / all-one for G=2,4,8,16 | `docs/rl_reward_audit.md` | DONE |
+| Variance-filtered task set (0 < p < 1) and its G=8 numbers | `docs/rl_reward_audit.md` | DONE |
+| Reward hygiene: resolved rows with empty patch or no calls | `docs/rl_reward_audit.md` | DONE |
+| Trace behaviour: how often the agent runs a test at all | `docs/rl_reward_audit.md` | DONE |
+
+## W2. GRPO implemented from scratch, with ablations
+
+**The question:** can we show the algorithm working, and show the exact condition
+under which it cannot? numpy only, no torch, runs in seconds.
+
+| Task | File | Status |
+|---|---|---|
+| Miniature SWE MDP distilled from our failure modes | `training/mini_swe_env.py` | DONE |
+| Softmax policy, behaviour-cloning warm start (`SFT`) | `training/mini_swe_env.py` | DONE |
+| GRPO: group advantage, PPO clip, KL to reference, entropy | `training/grpo.py` | DONE |
+| Ablation: cold start, G=1/2/4/8, sparse vs shaped reward | `training/grpo.py --ablation` | DONE |
+| Ablation: zero-variance reward (our 0/10 tasks) kills the gradient | `training/grpo.py --ablation` | DONE |
+| Regression test, script style like the rest of `tests/` | `tests/test_grpo.py` | DONE |
+
+## W3. Offline RL on our own 200 traces
+
+**Why:** offline methods do not need within-group variance. We have 47 resolved
+traces (1,297 agent steps) and 153 unresolved (3,186 steps) already on disk.
+
+| Task | File | Status |
+|---|---|---|
+| Reward-weighted SFT (RFT) over resolved traces | `training/export_outcome_sft.py` | DONE (code), gate met by data now |
+| Per-step preference pairs from same-task success/failure | `training/export_pairs.py` | TODO |
+| DPO/ORPO recipe on the 4 tasks that carry both outcomes | `docs/training_plan.md` | TODO |
+| Frozen hold-out stays untouched by both exporters | `training/holdout_tasks.json` | DONE (guard) |
+
+## W4. Public-data scale-up (SWE-smith / SWE-rebench)
+
+**Why:** the corpus is 105 tasks from 4 repos. Public data buys repo diversity and
+scale, not distribution match, and it cannot fund GRPO (offline, no environment).
+
+| Task | File | Status |
+|---|---|---|
+| Loader: SWE-smith instances filtered to patch <= 8 KB, <= 3 files | `training/import_public_tasks.py` | TODO |
+| Export mode that marks public rows `meta.verified=false` | `training/export_sft.py --no-replay` | TODO |
+| Trajectory converter with our tool names and 2,000-char caps | `training/mint_public_trajectory.py` | TODO |
+| Publish as `gemma4-devagent-public-sft`, attach to training notebook | Kaggle dataset | TODO (user, CPU session) |
+| One Cell F run, one held-out A/B, recipe frozen at r=8 q/v | `notebooks/gemma-4-developer-agent-lora-sft.ipynb` | TODO |
+
+## W5. Online GRPO on the real harness
+
+**Blocked, with named unblock conditions.** Not on the critical path for the
+presentation.
+
+| Task | File | Status |
+|---|---|---|
+| k-sample rollout loop (`temperature > 0`, k seeds per task) | `notebooks/cells/eval_phase1.py` | TODO |
+| Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/eval_phase1.py` | TODO |
+| Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` | TODO |
+| Unblock: >= 6 tasks with 0.2 <= p <= 0.8 (mine the 94 untried tasks) | audit | BLOCKED |
+| Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
+
+## W6. Presentation deliverables
+
+| Task | File | Status |
+|---|---|---|
+| MDP formulation slide: state, action, reward, horizon | slides | TODO |
+| Reward audit slide: p per task, group-size curve | `docs/rl_reward_audit.md` | TODO (content ready) |
+| GRPO algorithm slide + learning curves + ablations | `docs/rl_grpo_results.md` | TODO |
+| Offline RL slide: RFT and preference pairs, data counts | `docs/rl_report.md` | TODO |
+| Honest limitations slide: sparse reward, 4-repo distribution, clock | slides | TODO |
+
+## Calendar
+
+| Day | Work |
+|---|---|
+| Nov 21 (today) | W1 audit + W2 GRPO + ablations committed |
+| Nov 22 | W3 preference exporter; W6 slide skeleton from the two generated docs |
+| Nov 23 | W4 loader if the two corpora download cleanly; otherwise W5 mining plan |
+| Nov 24-27 | One training session per data change; one submission per day, ledger row each |
+| Nov 28-30 | Presentation build; freeze claims to numbers that exist in `docs/` |
+| Dec 1-2 | Buffer: only ledger updates and slides, no new experiments |
+
+## Non-goals
+
+- No PPO with a critic: the value model doubles memory for a reward this sparse.
+- No RL on the hidden set: it is unscored until submission time.
+- No prompt rewrite in the same submission as an adapter change.
+- No training on the frozen hold-out (`training/holdout_tasks.json`).
+- No GRPO run on the 10-task practice set: the audit shows two thirds of groups
+  would carry zero advantage.
