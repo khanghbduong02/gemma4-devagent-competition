@@ -30,11 +30,13 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import math
 import os
 import random
 import re
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -103,14 +105,38 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return max(0.0, centre - half), min(1.0, centre + half)
 
 
+def _digest(paths) -> str:
+    """Content fingerprint of a file set, independent of where it is stored."""
+    h = hashlib.sha256()
+    for path in sorted(paths):
+        h.update(Path(path).name.encode("utf-8"))
+        h.update(Path(path).read_bytes())
+    return h.hexdigest()
+
+
 def load_episodes(roots):
-    """[(batch_dir, task_id, resolved, calls, patch_len, test_fraction)] over runs."""
+    """([(batch_dir, task_id, resolved, calls, patch_len, test_fraction)], skipped).
+
+    A returned run is often kept twice (`.freebuff/returns/iter11` and
+    `.freebuff/backup/return-2026-10-19-iter11` hold byte-identical copies), so
+    batches are deduplicated by content, not by path: counting a copy as a
+    second configuration doubles its episodes and its traces.
+    """
     episodes = []
+    seen: dict[str, str] = {}
+    skipped = 0
     for root in roots:
         for batch in sorted(glob.glob(os.path.join(root, "**", "eval_details_*"), recursive=True)):
             if "sandbox" in batch.split(os.sep):
                 continue
-            for path in sorted(glob.glob(os.path.join(batch, "*.json"))):
+            files = sorted(glob.glob(os.path.join(batch, "*.json")))
+            if files:
+                digest = _digest(files)
+                if digest in seen:
+                    skipped += 1
+                    continue
+                seen[digest] = batch
+            for path in files:
                 try:
                     detail = json.loads(Path(path).read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -124,18 +150,26 @@ def load_episodes(roots):
                     len(detail.get("patch") or ""),
                     test_fraction(detail.get("test_output")),
                 ))
-    return episodes
+    return episodes, skipped
 
 
 def load_traces(roots):
-    """[(task_id, n_agent_steps, n_run_command, submitted_last)] from ATIF traces."""
+    """([(task_id, n_agent_steps, n_run_command, submitted_last)], skipped)."""
     out = []
+    seen: set[str] = set()
+    skipped = 0
     for root in roots:
         for path in sorted(glob.glob(os.path.join(root, "**", "trace_*.json"), recursive=True)):
             try:
-                data = json.loads(Path(path).read_text(encoding="utf-8"))
+                raw = Path(path).read_bytes()
+                data = json.loads(raw.decode("utf-8"))
             except (OSError, ValueError):
                 continue
+            digest = hashlib.sha256(raw).hexdigest()
+            if digest in seen:
+                skipped += 1
+                continue
+            seen.add(digest)
             steps = [s for s in (data.get("steps") or []) if s.get("source") == "agent"]
             names = []
             for step in steps:
@@ -144,7 +178,7 @@ def load_traces(roots):
             task = Path(path).stem[len("trace_"):]
             out.append((task, len(steps), sum(1 for n in names if n == "run_command"),
                         bool(names) and names[-1] == "submit_patch"))
-    return out
+    return out, skipped
 
 
 def load_holdout(path: Path) -> set[str]:
@@ -313,11 +347,17 @@ def render(episodes, traces, holdout: set[str] | None = None) -> str:
     add("")
     add("| batch | eps | resolved | pass@1 | mean calls | resolved tasks |")
     add("|---|---|---|---|---|---|")
+    # One tag is often reused across returns (the notebook's tag cell is not
+    # always edited), so a repeated name is qualified with its run directory.
+    names = Counter(Path(b).name for b in by_batch)
     for batch, rows in sorted(by_batch.items()):
         k = sum(1 for r in rows if r[1])
         calls = sum(r[2] for r in rows) / len(rows)
         ids = ", ".join(sorted(r[0] for r in rows if r[1])) or "-"
-        add(f"| `{Path(batch).name}` | {len(rows)} | {k} | {k / len(rows):.2f} | "
+        p = Path(batch)
+        run = p.parent.parent.name if p.parent.name == "results" else p.parent.name
+        label = p.name if names[p.name] == 1 else f"{p.name} @{run}"
+        add(f"| `{label}` | {len(rows)} | {k} | {k / len(rows):.2f} | "
             f"{calls:.1f} | {ids} |")
     add("")
 
@@ -417,10 +457,13 @@ def main() -> None:
     ap.add_argument("--holdout", type=Path, default=Path("training/holdout_tasks.json"))
     args = ap.parse_args()
 
-    episodes = load_episodes(args.roots)
+    episodes, batches_skipped = load_episodes(args.roots)
     if not episodes:
         raise SystemExit(f"no eval_details_* batches under {args.roots}")
-    traces = load_traces(args.roots)
+    traces, traces_skipped = load_traces(args.roots)
+    if batches_skipped or traces_skipped:
+        print(f"deduplicated: skipped {batches_skipped} copied batch(es), "
+              f"{traces_skipped} copied trace(s)", file=sys.stderr)
     holdout = load_holdout(Path(args.holdout))
     text = render(episodes, traces, holdout)
     print(text)

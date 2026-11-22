@@ -11,8 +11,8 @@ We built the environment, the reward, the rollout log and the training loop, and
 we trained the policy twice with supervised data (hidden 0.10 -> 0.13). What we
 never built is the RL algorithm itself: there is no advantage, no log-probability
 and no policy-gradient loss anywhere in the repo. The measured reward says why:
-180 logged episodes resolve 11.7% of the time, four of the ten practice tasks have
-never resolved in seven attempts, and at G=8 roughly two thirds of rollout groups
+190 logged episodes resolve 13.2% of the time, six of the ten practice tasks have
+never resolved in nine to twelve attempts, and at G=8 roughly two thirds of rollout groups
 are all-zero, so their advantage is exactly zero. The plan therefore does the two
 things that are still honest under that reward — audit it, and implement the
 algorithm where it can demonstrably learn — then spends the remaining days on the
@@ -51,6 +51,11 @@ that decides every later workstream, and it needs no GPU.
 | Reward hygiene: resolved rows with empty patch or no calls | `docs/rl_reward_audit.md` | DONE |
 | Trace behaviour: how often the agent runs a test at all | `docs/rl_reward_audit.md` | DONE |
 
+The generator skips byte-identical copies of a returned batch: `iter11` was kept
+twice (once under `backup/`), so before 2026-11-22 the audit counted 200 episodes
+where the corpus has 190, and 20 traces twice. Regenerating the audit is the only
+way a number in the talk moves.
+
 ## W2. GRPO implemented from scratch, with ablations
 
 **The question:** can we show the algorithm working, and show the exact condition
@@ -79,8 +84,8 @@ traces (1,297 agent steps) and 153 unresolved (3,186 steps) already on disk.
 | DPO/ORPO recipe, frozen at r=8, one change per submission | `docs/training_plan.md` | TODO (needs GPU) |
 | Frozen hold-out stays untouched by every exporter | `training/holdout_tasks.json` | DONE (guard, 120 traces skipped) |
 
-**Measured 2026-11-21, and it changes the plan:** of 180 logged episodes, **100
-are on hold-out tasks** (7 of the 21 successes are train-pile); 120 of 200 traces
+**Measured 2026-11-21, and it changes the plan:** of 190 logged episodes, **120
+are on hold-out tasks** (7 of the 25 successes are train-pile); 130 of 210 traces
 are hold-out. Zero train-pile tasks have both a success and a failure: the four
 that resolved (`fastapi_14851`, `requests_6644`, `fastapi_14786`,
 `fastapi_14873`) resolved on every attempt, and every task with both outcomes is
@@ -116,12 +121,12 @@ as of 2026-11-21 the three build items below are code rather than plans.
 
 | Task | File | Status |
 |---|---|---|
-| Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 29.9% -> 51.0% | `training/rl_reward_audit.py` | DONE |
+| Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 30.8% -> 55.4% | `training/rl_reward_audit.py` | DONE |
 | k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched); **ran 2026-11-21**: 20 rollouts, 5 tasks, k=4, 80 min wall, 4.0 min per rollout; **re-ran 2026-11-22**: 20 rollouts, 581 completions, same flat groups |
 | Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/collect_rollouts.py` | DONE, **PROVEN 2026-11-21**: the tap patched `litellm` + `google.adk.models.lite_llm`, 584 completions, 137,135 tokens, **0 with no log-probs** |
 | Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` + `tests/test_grpo_real.py` | DONE (dense reward, deadband, clip, KL, `/v1/completions` parser; 35 offline checks) |
 | Reference pass (KL against adapter-off) | `notebooks/cells/collect_rollouts.py` | BUILT, never run: `REFERENCE_PASS=False` in the only collection, so no record carries `ref_logprobs` and the trainer runs KL-off |
-| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **5**: `fastapi_14986`, `requests_6629`, `rich_4075`, `rich_4076`, `requests_7505`; one more task, never from the practice set (hold-out) | audit | 5/6 **pooled**, **0/5 within one policy** (below) |
+| Unblock: >= 6 **train-pile** tasks with a non-degenerate group at G=8 under the dense reward - measured **4** at n>=4 (`rich_4075` 0.59, `rich_4076` 0.60, `fastapi_14986` 0.35, `requests_6629` 0.30) plus `requests_7505` at n=3; one more task, never from the practice set (hold-out) | audit | 4/6 **pooled**, **0/5 within one policy** (below) |
 | Unblock: ~2.2 h of L4 per update at G=8 over 4 variance tasks | arithmetic | BLOCKED |
 
 **The first real collection closed the code question and opened a worse one.**
@@ -138,8 +143,8 @@ cut, so `reward_of` paid a cut log 0.0. It now returns None for a cut log and
 drops the rollout (`--inspect` prints `unknown reward N`), which leaves the
 group at 3 x 0.43 and flat.
 
-So the variance behind the 5/6 gate is **between** policies - 18 bundles, several
-temperatures, 141 episodes - not within one, and a group-relative method needs
+So the variance behind the 5/6 gate is **between** policies - 19 bundles, several
+temperatures, 190 episodes - not within one, and a group-relative method needs
 the second kind. Nothing in this pile supplies it: the train-pile tasks either
 resolve or fail deterministically, and the tasks that sit near p=0.5
 (`rich_3676`, `rich_4079`) are hold-out. That is a measured dead end for online

@@ -25,58 +25,65 @@ the correct choice: a proxy reward would let the policy learn the proxy.
 
 ## 2. What the reward actually looks like
 
-From 180 logged episodes across 18 returned batches, 35 distinct tasks:
+From 190 logged episodes across 19 returned batches, 35 distinct tasks (the
+audit skips byte-identical copies of a returned batch - `iter11` was stored
+twice, once under `backup/`):
 
 | Quantity | Value |
 |---|---|
-| Episodes | 180 |
-| Resolved | 21 (11.7%) |
+| Episodes | 190 |
+| Resolved | 25 (13.2%) |
 | Distinct tasks | 35 |
 | Tasks that ever resolved | 8 |
-| Traces | 200 (4,483 agent steps) |
-| Traces that run any command | 197/200 (98.5%) |
-| Traces whose last call is `submit_patch` | 115/200 (57.5%) |
+| Traces | 210 (4,934 agent steps) |
+| Traces that run any command | 207/210 (98.6%) |
+| Traces whose last call is `submit_patch` | 127/210 (60.5%) |
 
 Two reward-hygiene findings: 2 resolved rows carry an **empty patch** (the
-harness reports a pass the diff does not show), and the median episode runs
-22.4 agent steps, so most of the budget is spent before the last third.
+harness reports a pass the diff does not show), and the mean episode runs
+23.5 agent steps, so most of the budget is spent before the last third.
 
-The corpus is also split by the training rule: **100 of the 180 episodes and 120
-of the 200 traces are on frozen hold-out tasks**. Only 80 episodes (7 resolved)
+The corpus is also split by the training rule: **120 of the 190 episodes and 130
+of the 210 traces are on frozen hold-out tasks**. Only 70 episodes (7 resolved)
 are trainable, and no train-pile task has both a success and a failure - the four
 that resolved did so on every attempt. That is why the preference exporter
 (`training/export_pairs.py`) emits **0 same-task pairs and 282 cross-task step
 pairs**: same-task pairing is the correct recipe and there is no admissible data
 for it.
 
-The distribution of p across tasks is bimodal, not uniform: `rich_4077` at 0.90,
-`rich_3676` and `rich_4079` at 0.29, `fastapi_15589` at 0.10, and **four of the
-ten practice tasks have never resolved in 7-10 attempts**. That is the shape that
+The distribution of p across tasks is bimodal, not uniform: `rich_4077` at 0.92,
+`rich_4079` at 0.33, `rich_3676` at 0.22, `fastapi_15589` at 0.17, and **six of
+the ten practice tasks have never resolved in 9-12 attempts**. That is the shape that
 decides whether a group-relative method can learn.
 
 Group outcomes at G=8, using measured p per task:
 
 | Task set | all-zero groups | mixed (non-zero advantage) | all-one |
 |---|---|---|---|
-| all 35 tasks | 78.8% | 8.6% | 12.7% |
-| the 10-task practice set | 65.7% | 30.0% | 4.3% |
-| the 4 tasks with 0 < p < 1 | 14.1% | **75.1%** | 10.8% |
+| all 35 tasks | 78.3% | 8.8% | 12.9% |
+| the 10-task practice set | 64.1% | 31.0% | 5.0% |
+| the 4 tasks with 0 < p < 1 | 10.1% | **77.4%** | 12.5% |
 
 The conclusion is not "RL is impossible"; it is "RL is only possible on a
 different task subset". Restricting the batch to tasks that have ever resolved
-raises the useful-group fraction from 8.6% to 75.1% at the same cost per rollout.
+raises the useful-group fraction from 8.8% to 77.4% at the same cost per rollout.
 That is a one-line change to the sampling list, and it is the first thing any
-online run should do.
+online run should do - except that **all four tasks in that last row are in the
+frozen practice set**, so the 77.4% is arithmetic on tasks the split forbids us
+to sample for training. The filter is a precondition, not yet an available one.
 
 **A dense reward was measured, not assumed.** Every `eval_details_*.json` stores
 the grader's own pytest log in `test_output`, and no code read it. Scoring
-`passed / (passed + failed + errors)` pays **61 of the 159 unresolved episodes**
+`passed / (passed + failed + errors)` pays **65 of the 165 unresolved episodes**
 at 50% or more of their tests, and raises the practice-set mixed-group fraction
-at G=8 from **29.9% to 51.0%** (`docs/rl_reward_audit.md`). It does not make
-every task trainable: four practice tasks are consistent near-misses - 0.75 nine
-times, 0.91 seven times - and stay at zero variance under any reward. That is
-the difference between a reward that is too sparse and a policy that is too
-consistent; only the second needs a different task list.
+at G=8 from **30.8% to 55.4%** (`docs/rl_reward_audit.md`). It does not make
+every task trainable: three practice tasks score the same fraction every time -
+`fastapi_15023`, `fastapi_15280`, `fastapi_15661` at 0.00 - and stay at zero
+variance under any reward. `rich_3934` used to look like one of them (0.91 on
+every attempt) and the newest attempts spread it over 0.36-0.91, so the fraction
+makes it 62% mixed: a near-miss is only zero-variance while the policy is
+consistent about it. That is the difference between a reward that is too sparse
+and a policy that is too consistent; only the second needs a different task list.
 
 **The dense reward has a blind spot, measured on the real rollouts.** The
 grader stores only the first 6,016 characters of `test_output` and the pytest
@@ -86,7 +93,7 @@ lost the summary. `test_fraction` returns None for such a log, and `reward_of`
 used to pay that None 0.0 - which invented a failure and, in that collection,
 produced the only non-flat group. It now returns None, `summarise` drops the
 rollout from its group, and `--inspect` prints `unknown reward N`. The audit's
-141-of-180 parseable share has the same cause and is a floor, not a defect:
+150-of-190 parseable share has the same cause and is a floor, not a defect:
 where the summary survives, the fraction is exact. Where it does not, filler
 text can win the match instead - `rich_4076`'s four 0.00s come from a
 fixture's own string, `Found 4 errors in 2 files` - so a parse is only
@@ -158,12 +165,12 @@ and the zero-variance no-op. 10/10 checks pass.
 1. This is an RLVR setting: the reward is executable tests, the policy is a 31B
    agent, the horizon is 28 calls.
 2. We measured the reward before choosing the algorithm, and found it bimodal
-   and sparse: 78.8% of G=8 groups carry zero advantage over all tasks.
+   and sparse: 78.3% of G=8 groups carry zero advantage over all tasks.
 3. We implemented GRPO from scratch and reproduced the same wall in a controlled
    environment, then showed the three things that fix it: a group baseline, a
    warm start, and reward shaping.
 4. We then tested it on the real system. The variance-filtered set lifts the
-   pooled mixed-group fraction to 75.1%, and the first collection on the harness
+   pooled mixed-group fraction to 77.4%, and the first collection on the harness
    showed what that number is made of: at G=4 on one policy all five groups were
    flat (section 4), so the pool supplies the sampling change but not yet the
    within-policy variance an update needs.
@@ -172,9 +179,9 @@ and the zero-variance no-op. 10/10 checks pass.
 
 - The mini environment is a distillation, not the competition harness; its role
   is to test the estimator, not to predict the score.
-- The p estimates come from 1-10 attempts per task; the Wilson intervals in the
+- The p estimates come from 1-12 attempts per task; the Wilson intervals in the
   audit are wide (see `docs/rl_reward_audit.md`).
 - Two resolved rows have empty patches, so the reward has a small false-positive
   rate that has not been audited task by task.
-- 18 batches are not 18 independent policies: several are prompt or budget
+- 19 batches are not 19 independent policies: several are prompt or budget
   variants of the same adapter.

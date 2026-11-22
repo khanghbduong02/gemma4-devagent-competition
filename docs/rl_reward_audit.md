@@ -6,14 +6,14 @@ typed by hand.
 
 ## Summary
 
-- configurations (returned batches): 18
-- episodes: 180
-- resolved: 21 (11.7%)
+- configurations (returned batches): 19
+- episodes: 190
+- resolved: 25 (13.2%)
 - distinct tasks: 35
-- traces: 200 (agent steps: 4483)
-- episodes on hold-out tasks (untrainable): 100
-- episodes on train-pile tasks: 80 (7 resolved)
-- traces on hold-out tasks: 120/200
+- traces: 210 (agent steps: 4934)
+- episodes on hold-out tasks (untrainable): 120
+- episodes on train-pile tasks: 70 (7 resolved)
+- traces on hold-out tasks: 130/210
 
 ## Per configuration
 
@@ -23,17 +23,18 @@ typed by hand.
 | `eval_details_iter12` | 10 | 0 | 0.00 | 17.9 | - |
 | `eval_details_iter13` | 10 | 1 | 0.10 | 16.5 | fastapi_14851 |
 | `eval_details_iter14` | 10 | 2 | 0.20 | 16.8 | fastapi_14786, fastapi_14873 |
-| `eval_details_iter10` | 10 | 1 | 0.10 | 16.9 | rich_4077 |
+| `eval_details_iter10 @return-2026-10-24-iter10-newadapter` | 10 | 1 | 0.10 | 16.9 | rich_4077 |
 | `eval_details_iter15` | 10 | 0 | 0.00 | 18.0 | - |
-| `eval_details_iter10` | 10 | 1 | 0.10 | 17.8 | rich_4077 |
+| `eval_details_iter10 @return-2026-10-25-scored-676cb68b-v41` | 10 | 1 | 0.10 | 17.8 | rich_4077 |
 | `eval_details_candidate-v23` | 10 | 2 | 0.20 | 17.3 | fastapi_14851, requests_6644 |
 | `eval_details_trained-v27` | 10 | 2 | 0.20 | 17.2 | fastapi_14851, requests_6644 |
 | `eval_details_v30-budget28` | 10 | 0 | 0.00 | 22.2 | - |
 | `eval_details_adapter-swap` | 10 | 1 | 0.10 | 17.0 | rich_4077 |
 | `eval_details_v36-adapter-v31` | 10 | 1 | 0.10 | 21.1 | rich_4077 |
 | `eval_details_v32-headroom` | 10 | 1 | 0.10 | 21.0 | rich_4077 |
-| `eval_details_v41-temp04` | 10 | 1 | 0.10 | 21.4 | rich_4077 |
-| `eval_details_iter11` | 10 | 0 | 0.00 | 15.1 | - |
+| `eval_details_v41-temp04 @return-2026-11-21` | 10 | 1 | 0.10 | 21.8 | rich_4077 |
+| `eval_details_v41-temp04 @return-2026-11-22` | 10 | 3 | 0.30 | 24.4 | fastapi_15589, rich_4077, rich_4079 |
+| `eval_details_v41-temp04 @return` | 10 | 1 | 0.10 | 21.4 | rich_4077 |
 | `eval_details_v39-loop2` | 10 | 4 | 0.40 | 24.5 | fastapi_15589, rich_3676, rich_4077, rich_4079 |
 | `eval_details_v37-loop1` | 10 | 1 | 0.10 | 7.9 | rich_4077 |
 | `eval_details_v37-testpath` | 10 | 3 | 0.30 | 24.1 | rich_3676, rich_4077, rich_4079 |
@@ -42,74 +43,74 @@ typed by hand.
 
 | task | attempts | resolved | p | Wilson 95% |
 |---|---|---|---|---|
-| `rich_4077` | 10 | 9 | 0.90 | [0.60, 0.98] |
+| `rich_4077` | 12 | 11 | 0.92 | [0.65, 0.99] |
 | `fastapi_14851` | 3 | 3 | 1.00 | [0.44, 1.00] |
+| `rich_4079` | 9 | 3 | 0.33 | [0.12, 0.65] |
+| `fastapi_15589` | 12 | 2 | 0.17 | [0.05, 0.45] |
 | `requests_6644` | 2 | 2 | 1.00 | [0.34, 1.00] |
-| `rich_3676` | 7 | 2 | 0.29 | [0.08, 0.64] |
-| `rich_4079` | 7 | 2 | 0.29 | [0.08, 0.64] |
+| `rich_3676` | 9 | 2 | 0.22 | [0.06, 0.55] |
 | `fastapi_14786` | 1 | 1 | 1.00 | [0.21, 1.00] |
 | `fastapi_14873` | 1 | 1 | 1.00 | [0.21, 1.00] |
-| `fastapi_15589` | 10 | 1 | 0.10 | [0.02, 0.40] |
 | `fastapi_14258` | 2 | 0 | 0.00 | [0.00, 0.66] |
 | `fastapi_14953` | 1 | 0 | 0.00 | [0.00, 0.79] |
-| `fastapi_14962` | 4 | 0 | 0.00 | [0.00, 0.49] |
-| `fastapi_14964` | 4 | 0 | 0.00 | [0.00, 0.49] |
-| `fastapi_14978` | 8 | 0 | 0.00 | [0.00, 0.32] |
-| `fastapi_14986` | 8 | 0 | 0.00 | [0.00, 0.32] |
-| `fastapi_15023` | 10 | 0 | 0.00 | [0.00, 0.28] |
-| `fastapi_15030` | 4 | 0 | 0.00 | [0.00, 0.49] |
-| `fastapi_15280` | 10 | 0 | 0.00 | [0.00, 0.28] |
-| `fastapi_15588` | 10 | 0 | 0.00 | [0.00, 0.28] |
-| `fastapi_15661` | 10 | 0 | 0.00 | [0.00, 0.28] |
+| `fastapi_14962` | 3 | 0 | 0.00 | [0.00, 0.56] |
+| `fastapi_14964` | 3 | 0 | 0.00 | [0.00, 0.56] |
+| `fastapi_14978` | 7 | 0 | 0.00 | [0.00, 0.35] |
+| `fastapi_14986` | 7 | 0 | 0.00 | [0.00, 0.35] |
+| `fastapi_15023` | 12 | 0 | 0.00 | [0.00, 0.24] |
+| `fastapi_15030` | 3 | 0 | 0.00 | [0.00, 0.56] |
+| `fastapi_15280` | 12 | 0 | 0.00 | [0.00, 0.24] |
+| `fastapi_15588` | 12 | 0 | 0.00 | [0.00, 0.24] |
+| `fastapi_15661` | 12 | 0 | 0.00 | [0.00, 0.24] |
 | `httpx_3672` | 3 | 0 | 0.00 | [0.00, 0.56] |
-| `requests_6629` | 8 | 0 | 0.00 | [0.00, 0.32] |
-| `requests_7309` | 8 | 0 | 0.00 | [0.00, 0.32] |
+| `requests_6629` | 7 | 0 | 0.00 | [0.00, 0.35] |
+| `requests_7309` | 7 | 0 | 0.00 | [0.00, 0.35] |
 | `requests_7315` | 3 | 0 | 0.00 | [0.00, 0.56] |
 | `requests_7427` | 3 | 0 | 0.00 | [0.00, 0.56] |
 | `requests_7433` | 1 | 0 | 0.00 | [0.00, 0.79] |
 | `requests_7502` | 1 | 0 | 0.00 | [0.00, 0.79] |
-| `requests_7505` | 4 | 0 | 0.00 | [0.00, 0.49] |
-| `rich_3934` | 7 | 0 | 0.00 | [0.00, 0.35] |
+| `requests_7505` | 3 | 0 | 0.00 | [0.00, 0.56] |
+| `rich_3934` | 9 | 0 | 0.00 | [0.00, 0.30] |
 | `rich_3938` | 1 | 0 | 0.00 | [0.00, 0.79] |
 | `rich_3944` | 1 | 0 | 0.00 | [0.00, 0.79] |
 | `rich_3953` | 1 | 0 | 0.00 | [0.00, 0.79] |
 | `rich_4006` | 3 | 0 | 0.00 | [0.00, 0.56] |
-| `rich_4070` | 10 | 0 | 0.00 | [0.00, 0.28] |
-| `rich_4075` | 6 | 0 | 0.00 | [0.00, 0.39] |
-| `rich_4076` | 8 | 0 | 0.00 | [0.00, 0.32] |
+| `rich_4070` | 12 | 0 | 0.00 | [0.00, 0.24] |
+| `rich_4075` | 5 | 0 | 0.00 | [0.00, 0.43] |
+| `rich_4076` | 7 | 0 | 0.00 | [0.00, 0.35] |
 
 ## Practice set (the task list the daily runs share)
 
-7 of 18 batches run the same 10 tasks. This is the batch an online method would sample from today.
+9 of 19 batches run the same 10 tasks. This is the batch an online method would sample from today.
 
 | task | attempts | resolved | p |
 |---|---|---|---|
-| `fastapi_15023` | 10 | 0 | 0.00 |
-| `fastapi_15280` | 10 | 0 | 0.00 |
-| `fastapi_15588` | 10 | 0 | 0.00 |
-| `fastapi_15589` | 10 | 1 | 0.10 |
-| `fastapi_15661` | 10 | 0 | 0.00 |
-| `rich_3676` | 7 | 2 | 0.29 |
-| `rich_3934` | 7 | 0 | 0.00 |
-| `rich_4070` | 10 | 0 | 0.00 |
-| `rich_4077` | 10 | 9 | 0.90 |
-| `rich_4079` | 7 | 2 | 0.29 |
+| `fastapi_15023` | 12 | 0 | 0.00 |
+| `fastapi_15280` | 12 | 0 | 0.00 |
+| `fastapi_15588` | 12 | 0 | 0.00 |
+| `fastapi_15589` | 12 | 2 | 0.17 |
+| `fastapi_15661` | 12 | 0 | 0.00 |
+| `rich_3676` | 9 | 2 | 0.22 |
+| `rich_3934` | 9 | 0 | 0.00 |
+| `rich_4070` | 12 | 0 | 0.00 |
+| `rich_4077` | 12 | 11 | 0.92 |
+| `rich_4079` | 9 | 3 | 0.33 |
 
 | G | all-zero | mixed (non-zero advantage) | all-one |
 |---|---|---|---|
-| 2 | 78.4% | 11.8% | 9.8% |
-| 4 | 71.8% | 21.5% | 6.7% |
-| 8 | 65.7% | 30.0% | 4.3% |
-| 16 | 61.9% | 36.2% | 1.9% |
+| 2 | 77.5% | 12.2% | 10.3% |
+| 4 | 70.5% | 22.3% | 7.2% |
+| 8 | 64.1% | 31.0% | 5.0% |
+| 16 | 60.7% | 36.8% | 2.5% |
 
 ## Group variance (empirical p, independent rollouts)
 
 | G | all-zero | mixed (non-zero advantage) | all-one |
 |---|---|---|---|
-| 2 | 82.4% | 3.4% | 14.2% |
-| 4 | 80.5% | 6.2% | 13.3% |
-| 8 | 78.8% | 8.6% | 12.7% |
-| 16 | 77.7% | 10.3% | 12.0% |
+| 2 | 82.1% | 3.5% | 14.4% |
+| 4 | 80.1% | 6.4% | 13.5% |
+| 8 | 78.3% | 8.8% | 12.9% |
+| 16 | 77.4% | 10.5% | 12.1% |
 
 A group carries a gradient only when it is *mixed*. All-zero and all-one
 groups contribute exactly zero advantage, so their rollouts are spent.
@@ -122,10 +123,10 @@ The alternative is `passed / (passed + failed + errors)` from that log -
 grader-side, so the policy cannot write it. An episode with no summary
 line scores 0.0: it never reached the grader.
 
-- episodes with a pytest summary: 141/180 (78%)
-- unresolved episodes the grader scored: 120/159
-- of those, near-misses (>= 50% of the graded tests passing): 61
-- unresolved episodes with no test output at all: 39
+- episodes with a pytest summary: 150/190 (79%)
+- unresolved episodes the grader scored: 125/165
+- of those, near-misses (>= 50% of the graded tests passing): 65
+- unresolved episodes with no test output at all: 40
 
 ### Per task (tasks with >= 4 attempts)
 
@@ -135,59 +136,55 @@ whose rewards are not all equal - the only groups GRPO can learn from.
 
 | task | n | p | mean fraction | range | mixed: binary | mixed: fraction |
 |---|---|---|---|---|---|---|
-| `rich_4077`* | 10 | 0.90 | 0.97 | [0.75, 1.00] | 58% | 58% |
-| `requests_7309` | 8 | 0.00 | 0.97 | [0.97, 0.97] | 0% | 0% |
-| `rich_3934`* | 7 | 0.00 | 0.91 | [0.91, 0.91] | 0% | 0% |
-| `rich_3676`* | 7 | 0.29 | 0.83 | [0.00, 1.00] | 93% | 98% |
-| `rich_4079`* | 7 | 0.29 | 0.79 | [0.00, 1.00] | 93% | 99% |
-| `rich_4070`* | 10 | 0.00 | 0.69 | [0.00, 0.99] | 0% | 98% |
-| `fastapi_15588`* | 10 | 0.00 | 0.68 | [0.00, 0.75] | 0% | 58% |
-| `rich_4075` | 6 | 0.00 | 0.66 | [0.00, 0.99] | 0% | 96% |
-| `rich_4076` | 8 | 0.00 | 0.62 | [0.00, 0.83] | 0% | 91% |
-| `fastapi_15589`* | 10 | 0.10 | 0.53 | [0.00, 1.00] | 56% | 98% |
-| `fastapi_14986` | 8 | 0.00 | 0.34 | [0.00, 0.43] | 0% | 97% |
-| `requests_6629` | 8 | 0.00 | 0.32 | [0.00, 0.42] | 0% | 89% |
-| `requests_7505` | 4 | 0.00 | 0.21 | [0.00, 0.42] | 0% | 99% |
-| `fastapi_14962` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_14964` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_14978` | 8 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_15023`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_15030` | 4 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_15280`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
-| `fastapi_15661`* | 10 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `rich_4077`* | 12 | 0.92 | 0.98 | [0.75, 1.00] | 49% | 51% |
+| `requests_7309` | 7 | 0.00 | 0.97 | [0.97, 0.97] | 0% | 0% |
+| `rich_3676`* | 9 | 0.22 | 0.86 | [0.00, 1.00] | 86% | 96% |
+| `rich_3934`* | 9 | 0.00 | 0.85 | [0.36, 0.91] | 0% | 62% |
+| `rich_4079`* | 9 | 0.33 | 0.82 | [0.00, 1.00] | 96% | 98% |
+| `fastapi_15588`* | 12 | 0.00 | 0.69 | [0.00, 0.75] | 0% | 48% |
+| `rich_4076` | 7 | 0.00 | 0.60 | [0.00, 0.83] | 0% | 93% |
+| `rich_4075` | 5 | 0.00 | 0.59 | [0.00, 0.99] | 0% | 98% |
+| `fastapi_15589`* | 12 | 0.17 | 0.58 | [0.00, 1.00] | 76% | 99% |
+| `rich_4070`* | 12 | 0.00 | 0.58 | [0.00, 0.99] | 0% | 100% |
+| `fastapi_14986` | 7 | 0.00 | 0.35 | [0.00, 0.43] | 0% | 94% |
+| `requests_6629` | 7 | 0.00 | 0.30 | [0.00, 0.42] | 0% | 93% |
+| `fastapi_14978` | 7 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15023`* | 12 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15280`* | 12 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
+| `fastapi_15661`* | 12 | 0.00 | 0.00 | [0.00, 0.00] | 0% | 0% |
 
 ### Group variance under each reward (resampled from observed attempts)
 
 | task set | G | binary: mixed | fraction: mixed |
 |---|---|---|---|
-| practice set | 2 | 11.7% | 26.2% |
-| practice set | 4 | 21.6% | 41.7% |
-| practice set | 8 | 29.9% | 51.0% |
-| practice set | 16 | 36.2% | 56.3% |
-| all tasks with >= 4 attempts | 2 | 5.9% | 24.3% |
-| all tasks with >= 4 attempts | 4 | 10.8% | 40.1% |
-| all tasks with >= 4 attempts | 8 | 14.9% | 49.1% |
-| all tasks with >= 4 attempts | 16 | 18.1% | 53.0% |
+| practice set | 2 | 12.3% | 27.1% |
+| practice set | 4 | 22.6% | 44.4% |
+| practice set | 8 | 30.8% | 55.4% |
+| practice set | 16 | 36.8% | 63.3% |
+| all tasks with >= 4 attempts | 2 | 7.7% | 27.8% |
+| all tasks with >= 4 attempts | 4 | 14.1% | 46.7% |
+| all tasks with >= 4 attempts | 8 | 19.2% | 58.2% |
+| all tasks with >= 4 attempts | 16 | 23.0% | 64.5% |
 
-Of the practice-set groups the fraction makes non-degenerate, 0.8%
+Of the practice-set groups the fraction makes non-degenerate, 0.2%
 differ by 0.02 or less. Standardised by the group's own std such a group
 yields full +/-1 advantages on a rounding difference - noise at unit scale,
 which is worse than a dead group - so a dense reward needs a deadband or a
 threshold before it is used for training.
 
-4 practice task(s) stay degenerate even under the fraction,
-because every attempt landed on the same score: `fastapi_15023` (0.00), `fastapi_15280` (0.00), `fastapi_15661` (0.00), `rich_3934` (0.91). A consistent near-miss is still a zero-variance task.
+3 practice task(s) stay degenerate even under the fraction,
+because every attempt landed on the same score: `fastapi_15023` (0.00), `fastapi_15280` (0.00), `fastapi_15661` (0.00). A consistent near-miss is still a zero-variance task.
 
 ## Variance-filtered task set (0 < p < 1)
 
-4 of 35 tasks have a mixed outcome record: `fastapi_15589` (0.10), `rich_3676` (0.29), `rich_4077` (0.90), `rich_4079` (0.29)
+4 of 35 tasks have a mixed outcome record: `fastapi_15589` (0.17), `rich_3676` (0.22), `rich_4077` (0.92), `rich_4079` (0.33)
 
 | G | all-zero | mixed (non-zero advantage) | all-one |
 |---|---|---|---|
-| 2 | 46.0% | 29.4% | 24.6% |
-| 4 | 29.4% | 53.8% | 16.7% |
-| 8 | 14.1% | 75.1% | 10.8% |
-| 16 | 4.9% | 90.5% | 4.6% |
+| 2 | 43.8% | 30.5% | 25.7% |
+| 4 | 26.1% | 55.8% | 18.0% |
+| 8 | 10.1% | 77.4% | 12.5% |
+| 16 | 1.8% | 91.9% | 6.2% |
 
 This is the task set an online group-relative method can actually
 learn from today; the zero tasks are excluded by measurement, not by
@@ -197,11 +194,11 @@ choice, and mining more tasks is the only way to grow it.
 
 - resolved rows with an empty patch: 2
 - resolved rows with zero recorded tool calls: 0
-- unresolved rows: 159
+- unresolved rows: 165
 
 ## Trace behaviour
 
-- traces that ran any command: 197/200 (98.5%)
-- traces whose last tool call is `submit_patch`: 115/200 (57.5%)
-- mean agent steps per trace: 22.4
+- traces that ran any command: 207/210 (98.6%)
+- traces whose last tool call is `submit_patch`: 127/210 (60.5%)
+- mean agent steps per trace: 23.5
 
