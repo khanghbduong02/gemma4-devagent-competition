@@ -49,6 +49,8 @@ Speaker note: GRPO's advantage is `(R - mean)/std`; an all-zero group has exactl
 | 10-task practice set | 64.1% | 31.0% | 5.0% |
 | 4 tasks with 0<p<1 | 10.1% | **77.4%** | 12.5% |
 
+The catch: all four are in the frozen practice set - the filter is arithmetic on tasks we may not sample for training.
+
 Speaker note: sampling from tasks with observed variance raises useful groups from 8.8% to 77.4% at the same rollout cost - a sampling change, not a training change. **The catch:** all four tasks in that last row are in the frozen practice set, so the arithmetic is on tasks we may not sample for training. Growing that list by mining train-pile tasks is the only way to use the filter.
 
 ## Slide 6 - GRPO, implemented from scratch
