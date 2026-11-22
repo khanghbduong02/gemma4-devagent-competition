@@ -276,7 +276,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
-| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not yet (dataset pin `22603223`) | row 19, not submitted; local read 3/10 |
+| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58729477` (row 19, `PENDING` 2026-11-22 15:55Z) | not scored yet; local read 3/10 |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -630,8 +630,11 @@ tapped, 0 with no log-probs**. That is the second independent collection with th
 same flat group structure, so W5's gate stays closed - the reward has no
 within-policy variance on these tasks.
 
-**Not submitted yet.** `kaggle competitions submissions` still reads
-`58648772` as the newest row, so row 19 is the v42 submission and the bands
-written in the section above are the ones that apply: >= 0.20 keep pruning
-toward 5.5 KB, 0.16-0.19 hold 6,816 B and move `top_p` 0.9 or `temperature` 0.6,
-<= 0.15 restore the 8,444-byte text and take the schedule knob.
+**Submitted 2026-11-22 15:55Z: ref `58729477`, `SubmissionStatus.PENDING`.** The
+ledger now reads `Submissions today: 1`, `Lifetime submissions: 19`,
+`Remaining today: 0`, so row 19 is spent and nothing else can go out today.
+The notebook version number is not exposed by the API; it goes in the ledger
+table when the user reads it off the Versions tab. The bands written above are
+the ones that apply: >= 0.20 keep pruning toward 5.5 KB, 0.16-0.19 hold
+6,816 B and move `top_p` 0.9 or `temperature` 0.6, <= 0.15 restore the
+8,444-byte text and take the schedule knob.

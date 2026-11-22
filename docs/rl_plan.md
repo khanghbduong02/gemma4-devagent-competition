@@ -33,7 +33,7 @@ served on the competition harness; the model is fixed and LoRA is optional.
 | Row 18: v41 submitted, ref `58648772` scored **0.17** (0.16-0.19 band fired) | `docs/score_history.md` row 18 | DONE |
 | v42: prompt pruned 8,444 -> 6,816 B `7aa9d164`, dataset published | `submission/prompts/system.md` | DONE |
 | v42 pinned in the notebook (`datasetVersion 22603223`) and run: 2 h 14 m, Cell A `6816 B 7aa9d164`, local read **3/10** | `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` | DONE |
-| Submit v42 (row 19), record ref + score | `docs/score_history.md` row 19 | **PENDING (user)** |
+| v42 submitted 2026-11-22 15:55Z as row 19, ref `58729477` `PENDING` | `docs/score_history.md` row 19 | **SCORE PENDING (user)** |
 | Two SFT adapters trained and scored (0.12, 0.13) | `submission/adapters/main_lora/` | DONE |
 
 ## W1. Reward and variance audit
@@ -117,7 +117,7 @@ as of 2026-11-21 the three build items below are code rather than plans.
 | Task | File | Status |
 |---|---|---|
 | Dense reward measured: `passed / all tests` from the grader's `test_output`; practice-set mixed groups at G=8 go 29.9% -> 51.0% | `training/rl_reward_audit.py` | DONE |
-| k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched); **ran 2026-11-21**: 20 rollouts, 5 tasks, k=4, 80 min wall, 4.0 min per rollout |
+| k-sample rollout loop (`temperature > 0`, k samples per task) | `notebooks/cells/collect_rollouts.py` | DONE (Cell K, a separate cell so the scored Cell D is untouched); **ran 2026-11-21**: 20 rollouts, 5 tasks, k=4, 80 min wall, 4.0 min per rollout; **re-ran 2026-11-22**: 20 rollouts, 581 completions, same flat groups |
 | Per-token log-probs from vLLM, stored with each rollout | `notebooks/cells/collect_rollouts.py` | DONE, **PROVEN 2026-11-21**: the tap patched `litellm` + `google.adk.models.lite_llm`, 584 completions, 137,135 tokens, **0 with no log-probs** |
 | Trainer: ratio against adapter-on vs adapter-off log-probs | `training/grpo_real.py` + `tests/test_grpo_real.py` | DONE (dense reward, deadband, clip, KL, `/v1/completions` parser; 35 offline checks) |
 | Reference pass (KL against adapter-off) | `notebooks/cells/collect_rollouts.py` | BUILT, never run: `REFERENCE_PASS=False` in the only collection, so no record carries `ref_logprobs` and the trainer runs KL-off |
@@ -143,7 +143,9 @@ temperatures, 141 episodes - not within one, and a group-relative method needs
 the second kind. Nothing in this pile supplies it: the train-pile tasks either
 resolve or fail deterministically, and the tasks that sit near p=0.5
 (`rich_3676`, `rich_4079`) are hold-out. That is a measured dead end for online
-GRPO, not a missing flag, and it is the answer W5 existed to produce.
+GRPO, not a missing flag, and it is the answer W5 existed to produce. A second
+collection in the v42 session (2026-11-22, 5,283 s) reproduced it: 20 rollouts,
+581 completions tapped, 0 with no log-probs, and every group flat again.
 
 ## W6. Presentation deliverables
 
