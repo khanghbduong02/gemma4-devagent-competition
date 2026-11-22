@@ -8,14 +8,16 @@ nothing: 0.2 and 0.4 both score 0.17 on these bytes. That is the pre-registered
 table. Cell R still defaults to `ARM = 'base'`: nine adapter submissions have
 never beaten base; see [score_history.md](score_history.md).
 
-**Next to submit - v42, published 2026-11-22, row 19.** The same 28 calls / 5.5
-min / 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144, base arm and
-`temperature: 0.4` as row 18, with one knob changed: the prompt pruned 8,444 ->
-6,816 B (sha `7aa9d164`, -19.3%, deletion only - no rule dropped, no rule
-added). Every text over 9 KB in this table scored 0.12-0.15 and both 0.17s are
-8,444 B, so size is the one lever the ledger has never moved. Cell A pins the
-new bytes and fails loudly on a stale mount. Bands are in
-[score_history.md](score_history.md).
+**Next to submit - v42, published 2026-11-22, row 19.** Its session has already
+run clean: **2 h 14 m**, 21 cells, 125 outputs, Cell A printing `system.md: 6816
+B sha256 7aa9d164` and `OK: v42 ... base arm`. One knob differs from row 18 - the
+prompt pruned 8,444 -> 6,816 B (sha `7aa9d164`, -19.3%, deletion only, no rule
+dropped and none added); the budget and sampler are row 18's: 28 calls / 5.5 min
+/ 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144, base arm,
+`temperature: 0.4`. Its frozen ten-task read came back **3/10**, the first local
+read above 1/10 (v41 read 1/10 twice, row 7's 0.17 bundle read 0/10). Submit the
+newest saved version of the serving notebook; row 19 records its number and the
+bands are in [score_history.md](score_history.md).
 
 **Scored 0.12 (2026-11-20) - v40, ref `58576648`, row 17.** The same prompt text
 with the call cap raised 28 -> 34 and the pace milestones re-timed to match

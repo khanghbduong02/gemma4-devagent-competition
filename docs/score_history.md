@@ -276,7 +276,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
-| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not yet | row 19, not submitted |
+| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not yet (dataset pin `22603223`) | row 19, not submitted; local read 3/10 |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -601,3 +601,37 @@ Bands for v42, written before its run:
   restore the 8,444-byte text and spend the next submission on the schedule
   instead (first edit by call 4 rather than 6), because prompt size is then flat
   and the clock is the only measured failure mode.
+
+## 2026-11-22 (afternoon) - the v42 run is back: 3/10 locally, the first local read above 1/10
+
+The v42 session (papermill start 09:35:24Z, end 11:49:29Z, **8,044 s = 2 h 14 m**)
+returned 21 cells, 125 outputs and **no error output**. Cell R rebuilt the bundle
+from `datasetVersion 22603223` (`adapters/ was present: False`, `agent.yaml` has
+no adapter line) and Cell A printed
+
+    system.md: 6816 B sha256 7aa9d1644a876c39
+    OK: v42 prompts and configs are in place on the base arm, all !include tags resolved
+
+with `{'temperature': 0.4, 'top_p': 0.95, 'top_k': 40, 'max_output_tokens': 6144,
+'thinking_budget': 4096}` and `{'timeout_seconds': 240, 'max_time_minutes': 5.5,
+'max_turns': 80, 'max_tool_calls': 28}`. The shipped bytes are the pruned text,
+at row 18's budget and sampler: one variable against row 18.
+
+**The frozen ten-task read is 3/10** - `fastapi` 1/5 and `rich` 2/5 (resolved: `fastapi_15589`, `rich_4077`, `rich_4079`). 5 of the ten tasks
+stopped at exactly 28 calls, and the ten took 2307 s of agent time
+(181-338 s each, 244 calls). v41 read 1/10 twice on this
+same hold-out and row 7's 0.17 bundle read 0/10, so this is the first time the
+local read has moved at all. It is one pass of ten tasks, not a ranking; it is
+the first evidence that deleting 1,628 bytes of anecdote did not cost a task
+here.
+
+Cell K re-ran in the same session (5,283 s): 20 rollouts, **581 completions
+tapped, 0 with no log-probs**. That is the second independent collection with the
+same flat group structure, so W5's gate stays closed - the reward has no
+within-policy variance on these tasks.
+
+**Not submitted yet.** `kaggle competitions submissions` still reads
+`58648772` as the newest row, so row 19 is the v42 submission and the bands
+written in the section above are the ones that apply: >= 0.20 keep pruning
+toward 5.5 KB, 0.16-0.19 hold 6,816 B and move `top_p` 0.9 or `temperature` 0.6,
+<= 0.15 restore the 8,444-byte text and take the schedule knob.
