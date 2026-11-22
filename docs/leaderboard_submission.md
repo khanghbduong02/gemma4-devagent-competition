@@ -1,22 +1,20 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-20): ref `58576648`, `COMPLETE`, public 0.12**
-for the v40 bundle - the v30 8,444-byte text at 34 calls, base arm. That is 2.9
-tasks under the best run (0.17, row 7) and 1.7 under row 11's 0.15 on the same
-text with 28 calls, so the cap is back at 28. Cell R still defaults to
-`ARM = 'base'`: nine adapter submissions have never beaten base; see
-[score_history.md](score_history.md).
+**Latest score (recorded 2026-11-22): ref `58648772`, `COMPLETE`, public 0.17**
+for the v41 bundle - the v30 8,444-byte text at 28 calls, base arm,
+`temperature: 0.4`. It is row 7's number to the decimal, so the sampler moved
+nothing: 0.2 and 0.4 both score 0.17 on these bytes. That is the pre-registered
+0.16-0.19 band, and its action is prompt size - the only monotone column in the
+table. Cell R still defaults to `ARM = 'base'`: nine adapter submissions have
+never beaten base; see [score_history.md](score_history.md).
 
-**Ready to submit - v41, published 2026-11-20, row 18; ran 1/10 on 2026-11-21.**
-The exact prompt bytes that scored 0.17 twice (8,444 B, sha `9d6032f9`), back at
-28 calls / 5.5 min / 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144,
-base arm, with one knob changed: `temperature: 0.4` (public ablation 51/129
-against 48/129 at 0.2). The `v41-temp04` committed run printed the v41 Cell A
-fingerprint, re-pointed the notebook's submission pin to dataset version
-`22520947`, and resolved 1/10: four tasks spent the 330 s clock at 18-25 calls,
-because a call costs 12-19 s at this sampler. A local read is a floor, not a
-gate (0/10 scored 0.17, 4/10 scored 0.13). It is a one-knob A/B against row
-11's 0.15 on identical text and budget. Bands are in
+**Next to submit - v42, published 2026-11-22, row 19.** The same 28 calls / 5.5
+min / 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144, base arm and
+`temperature: 0.4` as row 18, with one knob changed: the prompt pruned 8,444 ->
+6,816 B (sha `7aa9d164`, -19.3%, deletion only - no rule dropped, no rule
+added). Every text over 9 KB in this table scored 0.12-0.15 and both 0.17s are
+8,444 B, so size is the one lever the ledger has never moved. Cell A pins the
+new bytes and fails loudly on a stale mount. Bands are in
 [score_history.md](score_history.md).
 
 **Scored 0.12 (2026-11-20) - v40, ref `58576648`, row 17.** The same prompt text

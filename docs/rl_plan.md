@@ -30,7 +30,9 @@ served on the competition harness; the model is fixed and LoRA is optional.
 | Sampling `temperature: 0.4`, `top_p 0.95`, 6144 output | `submission/configs/sampling.yaml` | DONE |
 | v41 dataset published and pinned in the notebook | `datasetVersion 22520947` | DONE |
 | v41 run ingested: 1/10, four clock-outs at 18-25 calls | `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` | DONE |
-| Submit the `v41-temp04` notebook version, record ref + score | `docs/score_history.md` row 18 | **PENDING (user)** |
+| Row 18: v41 submitted, ref `58648772` scored **0.17** (0.16-0.19 band fired) | `docs/score_history.md` row 18 | DONE |
+| v42: prompt pruned 8,444 -> 6,816 B `7aa9d164`, dataset published | `submission/prompts/system.md` | DONE |
+| Pin v42 in the notebook, run Cell R/A/S, submit, record ref + score | `docs/score_history.md` row 19 | **PENDING (user)** |
 | Two SFT adapters trained and scored (0.12, 0.13) | `submission/adapters/main_lora/` | DONE |
 
 ## W1. Reward and variance audit

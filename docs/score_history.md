@@ -275,7 +275,8 @@ contradict itself, and it spent one of 16 lifetime submissions.
 
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
-| ? (v41, submitted 2026-11-21) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | row 18, PENDING; `v41-temp04` read 1/10 twice |
+| ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
+| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not yet | row 19, not submitted |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -553,3 +554,50 @@ per-token log-probs with none missing**. Every group is flat under the dense
 reward - the same tests fail in all four samples of every task - so the pooled
 variance behind the W5 gate was between policies, not within one. Details in
 [rl_plan.md](rl_plan.md) W5 and [rl_report.md](rl_report.md) section 4.
+
+## 2026-11-22 - row 18 (v41) scored 0.17: the sampler is flat, and v42 is the pruned text
+
+`kaggle competitions submissions gemma-4-developer-agent` reads ref
+**`58648772`**: `COMPLETE`, publicScore **0.17**, and `submission-limits` now
+reports `Remaining today: 1` with `Lifetime submissions: 18`. Row 18 is a
+decimal-for-decimal repeat of row 7: on the same 8,444-byte v30 bytes, at the
+same 28 calls, changing `temperature` 0.2 -> 0.4 moved nothing. Two sampler
+values, one number, and the ledger's own note that ~15% of tasks flip between
+two passes of one bundle - so the honest reading is "the sampler is worth less
+than a task", not "0.4 helps and 0.2 helps equally".
+
+**Band that fired: 0.16-0.19.** The action written before the run was "the 0.17
+ceiling is back and temperature is worth at most a task; the next lever is the
+only other monotone signal in the table - prompt size - so prune the 8,444-byte
+text toward 6.5 KB rather than add a rule." Nothing in the score contradicts
+that, so it is the change v42 ships.
+
+**v42 is deletion only: 8,444 -> 6,816 B (-19.3%, 1,131 words).** What went: the
+anecdotes that justified rules 2, 5, 7, 10 and 11, the duplicated context
+advice (the "keep output small" bullet the locate milestone already carries),
+the "3 of 10 tasks ended with no edit" restatement, and the second half of rule
+1's rationale. What stayed: all thirteen rules, the pace schedule and its four
+milestones (`calls 1-3, locate`, `calls 4-6, first edit`, `calls 7-16, verify`,
+`by call 22`), the `budget_warning` call number, the 5,000-character output
+trap, the `sed -n 'X,Yp'` anchor rule and the import smoke test - every phrase
+`notebooks/cells/verify_prompts.py` pins, now against sha `7aa9d164` at 6,816 B.
+That cell was run against the staging tree before publishing (`OK: v42 ...
+base arm`), so a stale mount can no longer serve the old prompt silently.
+
+The bundle is otherwise row 18's: 28 calls / 5.5 min / 80 turns / 240 s,
+thinking 4096, `max_output_tokens` 6144, base arm, `temperature: 0.4`. That
+makes v42 a one-variable A/B against row 18, the only row whose text was this
+same 8,444-byte body at this sampler.
+
+Bands for v42, written before its run:
+
+- **>= 0.20** prompt size is the lever; the next submission keeps every rule and
+  prunes again toward 5.5 KB before touching any other knob.
+- **0.16-0.19** the ceiling is the schedule, not the prose: hold these 6,816
+  bytes and move the one dimension this table has never tested - `top_p` 0.95 ->
+  0.9, or `temperature` 0.6 - because two texts and two samplers have now landed
+  on the same 0.17.
+- **<= 0.15** deleting the anecdotes cost something the rules were carrying;
+  restore the 8,444-byte text and spend the next submission on the schedule
+  instead (first edit by call 4 rather than 6), because prompt size is then flat
+  and the clock is the only measured failure mode.

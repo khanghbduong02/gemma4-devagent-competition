@@ -88,12 +88,17 @@ assert "28 tool calls" in system_flat and "20 tool calls" not in system_flat, (
 assert system_bytes.startswith(b"You are an autonomous software engineering agent"), (
     "system.md does not start with the harness instruction - wrong file"
 )
-V41_SYSTEM_SHA256 = "9d6032f90bd24804070089258efca50fca5d2f34b438ba2b79b8816edf9f3a04"
-assert hashlib.sha256(system_bytes).hexdigest() == V41_SYSTEM_SHA256, (
-    "the mounted prompts/system.md is not the v41 text: expected sha256 "
-    f"{V41_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
+# v42: the pruned text. Row 18 scored 0.17 on the 8,444-byte v30 bytes at this
+# sampler, which put the score in the 0.16-0.19 band - the pre-registered action
+# there is prompt size, the only monotone column in the ledger (every text over
+# 9 KB scored 0.12-0.15, both 0.17s are 8,444 B). The prune is deletion only:
+# anecdotes and duplicated context advice, no rule dropped, no rule added.
+V42_SYSTEM_SHA256 = "7aa9d1644a876c392fa6f96690db95af6eee8dc36bb6c4368376e5e872b32892"
+assert hashlib.sha256(system_bytes).hexdigest() == V42_SYSTEM_SHA256, (
+    "the mounted prompts/system.md is not the v42 text: expected sha256 "
+    f"{V42_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
     f"({len(system_bytes)} B). The attached gemma4-devagent-submission version is "
-    "stale - select the 2026-11-20 version (8,444 B system.md) in the Data panel, "
+    "stale - select the 2026-11-22 version (6,816 B system.md) in the Data panel, "
     "rerun Cell R, then run this cell again."
 )
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
@@ -226,10 +231,10 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v41 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v40 is the 8,444-byte v30 text that scored 0.17 twice, with the cap 28 -> 34, "
-      "the verify window 7-18, submit by call 26 and the budget_warning sentence moved "
-      "to the call it really arrives (24), and no adapter on the shipped arm")
+print(f"OK: v42 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v42 is the 8,444-byte v30 text that scored 0.17 twice (rows 7 and 18) pruned to "
+      "6,816 B by deleting anecdotes and duplicated context advice, every rule kept, "
+      "at 28 calls / 5.5 min / 4096 thinking and no adapter on the shipped arm")
 print("sampling:", sampling)
 print("eval_config:", ev)
 
