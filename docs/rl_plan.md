@@ -33,7 +33,10 @@ served on the competition harness; the model is fixed and LoRA is optional.
 | Row 18: v41 submitted, ref `58648772` scored **0.17** (0.16-0.19 band fired) | `docs/score_history.md` row 18 | DONE |
 | v42: prompt pruned 8,444 -> 6,816 B `7aa9d164`, dataset published | `submission/prompts/system.md` | DONE |
 | v42 pinned in the notebook (`datasetVersion 22603223`) and run: 2 h 14 m, Cell A `6816 B 7aa9d164`, local read **3/10** | `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` | DONE |
-| v42 submitted 2026-11-22 15:55Z as row 19, ref `58729477` `PENDING` | `docs/score_history.md` row 19 | **SCORE PENDING (user)** |
+| Row 19: v42 submitted 2026-11-22 15:55Z, ref `58729477` scored **0.13** (the `<= 0.15` band fired) | `docs/score_history.md` row 19 | DONE |
+| v43: row 18's 8,444 B bytes `6736d4cd`, locate 1-2 / first edit 3-4, built and published | `submission/prompts/system.md` | DONE |
+| v43 pinned in the notebook and run on the frozen hold-out | `notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb` | **NEXT (user)** |
+| v43 submitted as row 20 | `docs/score_history.md` | pending run |
 | Two SFT adapters trained and scored (0.12, 0.13) | `submission/adapters/main_lora/` | DONE |
 
 ## W1. Reward and variance audit

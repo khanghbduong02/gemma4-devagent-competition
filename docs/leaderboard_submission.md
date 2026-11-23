@@ -1,24 +1,22 @@
 # Submitting the trained adapter to the real leaderboard
 
-**Latest score (recorded 2026-11-22): ref `58648772`, `COMPLETE`, public 0.17**
-for the v41 bundle - the v30 8,444-byte text at 28 calls, base arm,
-`temperature: 0.4`. It is row 7's number to the decimal, so the sampler moved
-nothing: 0.2 and 0.4 both score 0.17 on these bytes. That is the pre-registered
-0.16-0.19 band, and its action is prompt size - the only monotone column in the
-table. Cell R still defaults to `ARM = 'base'`: nine adapter submissions have
+**Latest score (recorded 2026-11-23): ref `58729477`, `COMPLETE`, public 0.13**
+for the v42 bundle - the 8,444-byte text pruned to 6,816 B, at 28 calls, base
+arm, `temperature: 0.4`. It is 0.04 (~2.4 tasks) under row 18's 0.17 with only
+`prompts/system.md` changed, so the pre-registered `<= 0.15` band fired: the
+deletion cost something the anecdotes were carrying, and the 8,444-byte body is
+back. Cell R still defaults to `ARM = 'base'`: nine adapter submissions have
 never beaten base; see [score_history.md](score_history.md).
 
-**Submitted 2026-11-22 15:55Z, pending - v42, row 19, ref `58729477`.** Its
-session had already run clean: **2 h 14 m**, 21 cells, 125 outputs, Cell A
-printing `system.md: 6816 B sha256 7aa9d164` and `OK: v42 ... base arm`. One
-knob differs from row 18 - the prompt pruned 8,444 -> 6,816 B (sha `7aa9d164`,
--19.3%, deletion only, no rule dropped and none added); the budget and sampler
-are row 18's: 28 calls / 5.5 min / 80 turns / 240 s, thinking 4096,
-`max_output_tokens` 6144, base arm, `temperature: 0.4`. Its frozen ten-task
-read came back **3/10**, the first local read above 1/10 (v41 read 1/10 twice,
-row 7's 0.17 bundle read 0/10). `submission-limits` now reads `Submissions
-today: 1`, `Lifetime submissions: 19`, `Remaining today: 0`; the bands for its
-score are in [score_history.md](score_history.md).
+**Next bundle - v43, published 2026-11-23, not yet run or submitted.** It is the
+v41 bytes (8,444 B, sha `6736d4cd`) with one schedule change: `calls 1-3,
+locate` -> `calls 1-2, locate` and `calls 4-6, first edit` -> `calls 3-4, first
+edit`; every other byte, the budget (28 calls / 5.5 min / 80 turns / 240 s,
+thinking 4096, `max_output_tokens` 6144) and the sampler (0.4 / 0.95) are row
+18's. That makes it a one-variable A/B against the only bundle that has scored
+0.17 twice on identical bytes. Its bands are at the end of
+[score_history.md](score_history.md). `submission-limits` reads `Remaining
+today: 1` with `Lifetime submissions: 19`.
 
 **Scored 0.12 (2026-11-20) - v40, ref `58576648`, row 17.** The same prompt text
 with the call cap raised 28 -> 34 and the pace milestones re-timed to match

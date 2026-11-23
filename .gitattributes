@@ -4,3 +4,8 @@
 # checks read: on 2026-10-11 the serving notebook was CRLF in the worktree while
 # its blob was LF, and the import lost the session and its inputs.
 *.ipynb text eol=lf
+
+# The submission prompt is sha-pinned by Cell A and shipped as dataset bytes. A
+# Windows checkout once turned it CRLF (6,816 -> 6,943 B on one commit), so the
+# worktree file, the blob and the published bundle must stay comparable by size.
+submission/prompts/*.md text eol=lf

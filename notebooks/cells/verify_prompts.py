@@ -88,17 +88,19 @@ assert "28 tool calls" in system_flat and "20 tool calls" not in system_flat, (
 assert system_bytes.startswith(b"You are an autonomous software engineering agent"), (
     "system.md does not start with the harness instruction - wrong file"
 )
-# v42: the pruned text. Row 18 scored 0.17 on the 8,444-byte v30 bytes at this
-# sampler, which put the score in the 0.16-0.19 band - the pre-registered action
-# there is prompt size, the only monotone column in the ledger (every text over
-# 9 KB scored 0.12-0.15, both 0.17s are 8,444 B). The prune is deletion only:
-# anecdotes and duplicated context advice, no rule dropped, no rule added.
-V42_SYSTEM_SHA256 = "7aa9d1644a876c392fa6f96690db95af6eee8dc36bb6c4368376e5e872b32892"
-assert hashlib.sha256(system_bytes).hexdigest() == V42_SYSTEM_SHA256, (
-    "the mounted prompts/system.md is not the v42 text: expected sha256 "
-    f"{V42_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
+# v43: the 8,444-byte v30 body is back. The v42 prune (6,816 B) scored 0.13
+# (row 19), 2.4 tasks under row 18's 0.17 on the same budget and sampler, so the
+# deletion was not free - and this body is still the only text that has ever
+# scored above 0.15 (0.17 on rows 7, 15 and 18). One knob moves against row 18:
+# the first-edit milestone 4-6 -> 3-4 (locate 1-3 -> 1-2), because the v40/v41
+# traces land the first edit at a median of call 10.5 and four tasks ended on the
+# clock still reading.
+V43_SYSTEM_SHA256 = "6736d4cd99074bf7c3bab5e4c2d2df0d29a0a8c1518a1e8958a10a076132609b"
+assert hashlib.sha256(system_bytes).hexdigest() == V43_SYSTEM_SHA256, (
+    "the mounted prompts/system.md is not the v43 text: expected sha256 "
+    f"{V43_SYSTEM_SHA256[:16]}, got {hashlib.sha256(system_bytes).hexdigest()[:16]} "
     f"({len(system_bytes)} B). The attached gemma4-devagent-submission version is "
-    "stale - select the 2026-11-22 version (6,816 B system.md) in the Data panel, "
+    "stale - select the 2026-11-23 version (8,444 B system.md) in the Data panel, "
     "rerun Cell R, then run this cell again."
 )
 assert "budget_warning" in system_flat, "system.md does not name the harness budget_warning field"
@@ -123,7 +125,8 @@ assert "From call 10" in system_flat, (
 # v41 pacing: the v30 text verbatim, which is the 0.17/0.15 schedule - first
 # edit by call 6, `budget_warning` from call 10, submit by call 22 of 28. The
 # 34-call retiming v40 shipped scored 0.12; six extra calls did not buy a task.
-assert "calls 4-6, first edit" in system_flat, "system.md lacks the first-edit milestone"
+assert "calls 1-2, locate" in system_flat, "system.md does not shorten the locate window"
+assert "calls 3-4, first edit" in system_flat, "system.md lacks the call-4 first-edit milestone"
 assert "by call 22" in system_flat, "system.md lacks the submit-by-call-22 milestone"
 assert "136 seconds" in system_flat, "system.md pace lacks the measured burst cost"
 assert "15.6 s" not in system_flat, "system.md still quotes the retracted 15.6 s per-call average"
@@ -231,10 +234,10 @@ assert "search_similar_code" not in analyzer_cfg["tools"], "analyzer must not ha
 assert "[analyzer v5]" in analyzer_cfg["instruction"], "analyzer instruction did not resolve to prompts/analyzer.md"
 assert analyzer_cfg["generate_content_config"] == sampling, "analyzer sampling include did not resolve"
 
-print(f"OK: v42 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
-      "v42 is the 8,444-byte v30 text that scored 0.17 twice (rows 7 and 18) pruned to "
-      "6,816 B by deleting anecdotes and duplicated context advice, every rule kept, "
-      "at 28 calls / 5.5 min / 4096 thinking and no adapter on the shipped arm")
+print(f"OK: v43 prompts and configs are in place on the {arm} arm, all !include tags resolved - "
+      "v43 is the 8,444-byte v30 text that has scored 0.17 three times (rows 7, 15 and 18), "
+      "with the first-edit milestone moved to call 4 (locate 1-2, edit 3-4) and every other "
+      "byte unchanged, at 28 calls / 5.5 min / 4096 thinking and no adapter on the shipped arm")
 print("sampling:", sampling)
 print("eval_config:", ev)
 

@@ -48,7 +48,17 @@ writes LF JSON only, and `tests/test_notebook_import.py` proves the file on
 disk equals the bytes staged to commit and that the serving notebook still
 carries its four `metadata.kaggle.dataSources`. Never strip the inputs to
 "fix" an import: that list is a decision, and a session that loses it starts
-with nothing attached. Every script that reads or writes a notebook or log
+with nothing attached.
+
+The **submission bundle** is bytes too. On 2026-11-23 the working-tree
+`submission/prompts/system.md` read 6,943 B sha `2ce57bd5` while its blob and the
+published dataset were the same text at 6,816 B `7aa9d164`: 127 CR bytes from the
+checkout's line endings, which `git status` cannot see because autocrlf
+normalises them away. A bundle staged from the working tree would ship a
+different sha than the one that was tested, and Cell A would (rightly) refuse
+it. `.gitattributes` pins `submission/prompts/*.md` to LF, and a staging tree is
+written from git blobs as LF bytes, then checked with `wc -c` and `sha256sum`
+before publish. Every script that reads or writes a notebook or log
 passes `encoding='utf-8'` explicitly: on 2026-10-20 a rename script that
 `open()`ed the notebook with the Windows default (cp1252) double-encoded
 every non-ASCII output byte, and only a byte-compare against the raw return

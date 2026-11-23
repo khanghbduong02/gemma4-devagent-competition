@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Twelve scored submissions, 2026-10-10 to 2026-11-13, plus two that errored before
+Nineteen scored submissions, 2026-10-10 to 2026-11-23, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -276,7 +276,8 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | ? (v39 return) | v39-loop2, adapter `118c931c` | 9,837 B `470b8791` | 34 / 5.5 / 80 / 240 s / 4096 | `58493270` | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
-| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58729477` (row 19, `PENDING` 2026-11-22 15:55Z) | not scored yet; local read 3/10 |
+| ? (v42, scored 2026-11-23) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58729477` (row 19) | **0.13**; local read 3/10 |
+| ? (v43, dataset published 2026-11-23 21:48Z) | v43, base arm, no adapter | 8,444 B `6736d4cd` - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not run yet | - |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -638,3 +639,68 @@ table when the user reads it off the Versions tab. The bands written above are
 the ones that apply: >= 0.20 keep pruning toward 5.5 KB, 0.16-0.19 hold
 6,816 B and move `top_p` 0.9 or `temperature` 0.6, <= 0.15 restore the
 8,444-byte text and take the schedule knob.
+
+## 2026-11-23 - row 19 (v42) scored 0.13: the prune cost ~2 tasks, and v43 restores the 8,444-byte text with the first edit at call 4
+
+`kaggle competitions submissions gemma-4-developer-agent` reads ref
+**`58729477`**: `COMPLETE`, publicScore **0.13** - 7-8 of 58 visible tasks.
+Row 19 is the 6,816-byte pruned text at row 18's budget and sampler: 28 calls /
+5.5 min / 80 turns / 240 s, thinking 4096, `max_output_tokens` 6144,
+`temperature: 0.4`, base arm. It is 0.04 - about 2.4 tasks - under row 18's
+0.17 with only `prompts/system.md` changed, which is just past the ~0.03
+one-or-two-task flip band this ledger uses. `submission-limits` reads
+`Remaining today: 1` with `Lifetime submissions: 19`.
+
+**Band that fired: `<= 0.15`.** The action written on 2026-11-22, before the
+score: "deleting the anecdotes cost something the rules were carrying; restore
+the 8,444-byte text and spend the next submission on the schedule instead (first
+edit by call 4 rather than 6), because prompt size is then flat and the clock is
+the only measured failure mode." Nothing in 0.13 argues against it: the prune is
+the only bundle ever built on the 6,816-byte text, and it lost 0.04.
+
+That also keeps the ledger's size column honest. Every scored text above 9 KB
+sits at 0.12-0.15 (v33 9,014 B 0.12, v31 9,163 B 0.13, v36 9,510 B 0.15, v37
+9,837 B 0.15), and the 8,444-byte v30 body is still the only text that has ever
+cleared 0.15 (0.17 on rows 7, 15 and 18). A 6,816-byte text did not clear it
+either, so "shorter is better" is not the rule; the body at this budget is the
+ceiling, and deletion is not free.
+
+**Fifth time the local read did not rank the arm.** v42's session resolved 3/10
+on the frozen hold-out - the best local read this project has - and scored 0.13;
+row 7's 0.17 bundle resolved 0/10. The local number is a floor plus per-task
+failure descriptions, as AGENTS.md says, and 3/10 did not buy a task.
+
+**v43 is the same bytes with one schedule change.** `prompts/system.md` is the
+v41 text (`9d6032f9`, restored from commit `c35e1d6`) edited in two milestones
+only: `calls 1-3, locate` -> `calls 1-2, locate` and `calls 4-6, first edit` ->
+`calls 3-4, first edit`. Every other byte is row 18's, including `calls 7-16,
+verify` and `by call 22`; the size stays 8,444 B and the new sha is `6736d4cd`.
+The budget and sampler are row 18's: 28 calls / 5.5 min / 80 turns / 240 s,
+thinking 4096, `max_output_tokens` 6144, `temperature: 0.4`, base arm. That
+makes v43 a one-variable A/B against the only bundle that has scored 0.17 twice
+on identical bytes with this sampler, and it is not a re-submission: no row
+carries these prompt bytes.
+
+Why the schedule rather than another rewrite: the v40 and v41 traces land the
+first edit at calls 4, 4, 4, 4, 7, 13, 17, 22, 30 and 33 - median 10.5 - against
+a prompt that says 4-6, and four tasks in the v41 run ended at 338-342 s with
+18-25 calls. The clock, not the cap, is what stops a patch; moving the milestone
+to call 4 is the one prose change the traces still support.
+
+Bands for v43, written before its run:
+
+- **>= 0.20** the earlier edit is a real lever; the next bundle moves the verify
+  window with it (calls 7-16 -> 6-15) and keeps everything else.
+- **0.16-0.19** the 0.17 ceiling holds and the schedule is flat like every other
+  prose change; the next submission moves the sampler on these bytes (`top_p`
+  0.9 or `temperature` 0.6), and the prose is frozen for the class deadline.
+- **<= 0.15** the earlier edit cost something; restore row 18's exact bytes and
+  stop tuning prose - with six days to the class deadline, the remaining
+  submissions go to sampler and clock knobs only.
+
+**Byte note.** v43 was staged from the git blob as LF (8,444 B `6736d4cd`). The
+working-tree `submission/prompts/system.md` had drifted to 6,943 B `2ce57bd5` on
+this Windows checkout - the same text with CRLF endings - while the blob and the
+published v42 dataset were 6,816 B `7aa9d164`, and `git status` could not show
+it. Publish from a staging tree written from blobs, check `wc -c` and
+`sha256sum`, and keep the `.gitattributes` prompt pin.

@@ -47,7 +47,9 @@ EXPECTED_SOURCES = [
     # 22603223 is the 2026-11-22 v42 base bundle: the v42 run's Cell A printed
     # `system.md: 6816 B sha256 7aa9d164` and `max_tool_calls 28`, and Cell R
     # printed `arm: base | no adapters/, no adapter line` - which is what makes
-    # the pin a selection rather than proof. 22520947 was the 2026-11-20 v41
+    # the pin a selection rather than proof. v43 (2026-11-23, 8,444 B 6736d4cd)
+    # is published; this pin moves only when a v43 run returns with its id.
+    # 22520947 was the 2026-11-20 v41
     # base bundle (8444 B 9d6032f9, 28 calls), 22431496 the 2026-11-19
     # v40 base bundle (8460 B fd2d35e0, 34 calls), 22340752 the 2026-11-17
     # loop-v2 adapter bundle, 22192565 the loop-v1 adapter, 21982647 the v32
