@@ -166,6 +166,7 @@ specs = [
     ("## 2026-11-18 - loop-v2 scored 0.13", r"ref `(\d+)`, `COMPLETE`, \*\*([\d.]+)\*\*", 16),
     ("## 2026-11-20 - v40 scored 0.12", r"Row 17 \(`(\d+)`, `COMPLETE`\) scored \*\*([\d.]+)\*\*", 17),
     ("## 2026-11-22 - row 18 (v41) scored 0.17", r"ref\s+\*\*`(\d+)`\*\*: `COMPLETE`, publicScore \*\*([\d.]+)\*\*", 18),
+    ("## 2026-11-23 - row 19 (v42) scored 0.13", r"ref\s+\*\*`(\d+)`\*\*: `COMPLETE`, publicScore \*\*([\d.]+)\*\*", 19),
 ]
 for heading, pat, row in specs:
     block = section(SCORES, heading)
@@ -178,7 +179,7 @@ m = need(r"The same artifact scored twice: \*\*([\d.]+) again\*\*", SCORES, "rep
 REPEAT = {"row": 15, "ref": "58417309", "score": m.group(1), "date": "2026-11-16"}
 LATE.insert(2, REPEAT)
 LATE.sort(key=lambda r: r["row"])
-if [r["row"] for r in LATE] != [13, 14, 15, 16, 17, 18]:
+if [r["row"] for r in LATE] != [13, 14, 15, 16, 17, 18, 19]:
     raise SystemExit(f"build failed: late rows out of order: {[r['row'] for r in LATE]}")
 
 LATE_BY = {r["row"]: r for r in LATE}
@@ -221,12 +222,12 @@ LATE_DESC = {
     16: "v39 loop-v2 adapter, 34 calls, local 4/10",
     17: "v40, 8,460 B text with 34-call cap",
     18: "v41, 8,444 B <span class=\"mono\">9d6032f9</span>, temperature 0.4",
-    19: f"v42, 6,816 B <span class=\"mono\">7aa9d164</span>, base arm — <b>PENDING</b>",
+    19: "v42, 6,816 B <span class=\"mono\">7aa9d164</span>, base arm",
 }
 APPX_C_ROWS = ""
 for row in range(13, 20):
-    ref = V42_REF if row == 19 else LATE_BY[row]["ref"]
-    score = "—" if row == 19 else LATE_BY[row]["score"]
+    ref = LATE_BY[row]["ref"]
+    score = LATE_BY[row]["score"]
     APPX_C_ROWS += (
         f'<tr><td class="num">{row}</td><td class="mono">{ref}</td>'
         f'<td>{LATE_DESC[row]}</td><td class="num">{score}</td></tr>'
@@ -547,7 +548,8 @@ exec_summary = f"""
   <p><strong>What it means.</strong> The binding constraint is reward variance, not algorithm choice. That is a
   measured dead end for online GRPO on the current task pile, not a missing flag. The competition arm has
   plateaued at 0.12–0.17: the best base-arm bundles reached 0.17 three times, no adapter reached 0.17, and the
-  current v42 bundle (6,816 B, base arm) is submitted and pending. The report's
+  pruned v42 bundle (6,816 B, base arm) scored 0.13 — 2.4 tasks below the body it came from — so v43 restores
+  the 8,444-byte text with the first edit moved to call 4. The report's
   contribution is therefore the measurement that explains the plateau, the working implementation that
   reproduces the failure mode, and a precise list of what would have to change to make the next RL run
   informative.</p>
@@ -925,8 +927,9 @@ part3 = f"""
   rebuilt base-arm bundle
   (v30) reached <strong>0.17</strong>, the project's best, and repeated 0.17 on byte-identical bytes. Since then
   the score has sat at 0.12–0.15: four prompt variants, a 34-call budget, an adapter at 0.13, and the v41
-  sampler at 0.17 again. The current v42 bundle was submitted on 22 November as ref
-  <span class="mono">{V42_REF}</span> and is pending.</p>
+  sampler at 0.17 again. The pruned v42 bundle was submitted on 22 November as ref
+  <span class="mono">{V42_REF}</span> and scored 0.13, 2.4 tasks below the 8,444-byte body it came from;
+  v43 restores that body with the first edit at call 4.</p>
   <div class="figure">
     {score_line()}
     {cap("3", "The scored submission record. The dashed line is the project's best public score (0.17, reached on rows 7, 15 and 18); row 15 is a byte-identical repeat of row 7. The public leader is 0.24, about four visible tasks above the best arm.", "docs/score_history.md")}
@@ -977,9 +980,9 @@ part3 = f"""
     <caption>Next actions, 23 November – 2 December</caption>
     <thead><tr><th style="width:15%">When</th><th>Action</th><th style="width:14%">Owner</th><th style="width:15%">Proof it is done</th></tr></thead>
     <tbody>
-      <tr><td>Now</td><td>Read ref <span class="mono">58729477</span> (v42). If it has left PENDING, record the score and apply the pre-registered band in <span class="mono">docs/score_history.md</span>.</td><td>Member 3</td><td>Ledger row 19 complete</td></tr>
-      <tr><td>Now</td><td>Read v42's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version that is not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
-      <tr><td>24 Nov</td><td>Apply the band: <b>≥ 0.20</b> prune 6,816 B toward 5.5 KB; <b>0.16–0.19</b> hold bytes and move <span class="mono">top_p</span> 0.9 or <span class="mono">temperature</span> 0.6; <b>≤ 0.15</b> restore the 8,444 B text and take the schedule knob.</td><td>Member 1</td><td>Next bundle differs by one knob</td></tr>
+      <tr><td>Now</td><td>Run v43 (8,444 B <span class="mono">6736d4cd</span>) on the frozen hold-out and submit it as row 20; the bundle is published, so the step left is the Kaggle version and the submission.</td><td>Member 3</td><td>Ledger row 20 complete</td></tr>
+      <tr><td>Now</td><td>Read v43's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version that is not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
+      <tr><td>24 Nov</td><td>Apply v43's band: <b>≥ 0.20</b> move the verify window with the earlier edit; <b>0.16–0.19</b> freeze the prose and move the sampler (<span class="mono">top_p</span> 0.9 or <span class="mono">temperature</span> 0.6); <b>≤ 0.15</b> restore row 18's exact bytes and stop tuning prose.</td><td>Member 1</td><td>Next bundle differs by one knob</td></tr>
       <tr><td>24–26 Nov</td><td>Mine two more <em>train-pile</em> tasks with a non-degenerate dense reward (4/6 today). Never sample the practice set. This is the only legal path to an online GRPO batch.</td><td>Member 2</td><td>6 tasks at n ≥ 4, all 0.2 ≤ fraction ≤ 0.8</td></tr>
       <tr><td>26 Nov</td><td>Integrate the three parts and appendices into one PDF; each member cross-reviews one other part against its source doc.</td><td>All</td><td>No number without a source path</td></tr>
       <tr><td>28–30 Nov</td><td>Freeze claims to numbers that exist in <span class="mono">docs/</span>; rehearse the 10-minute talk twice; submit the report and supporting docs.</td><td>All</td><td>Timer + final PDF</td></tr>

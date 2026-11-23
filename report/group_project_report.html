@@ -465,8 +465,9 @@ the base policy on the hidden set.</p>
   calls cost the gain, because 34 calls cannot fit 330 seconds at 9.8–10.6 s per call, and the pace
   milestones had to move with it. v41 returned to the 8,444-byte text with temperature 0.4 and scored
   <strong>0.17</strong> again, a decimal-for-decimal repeat of row 7. v42 pruned the prompt to 6,816
-  bytes (deletion only, all thirteen rules kept) and is submitted as ref
-  <span class="mono">58729477</span>, pending; its local read is 3/10, the first base-arm read above 1/10.</p>
+  bytes (deletion only, all thirteen rules kept) and scored <strong>0.13</strong> as ref
+  <span class="mono">58729477</span> — 2.4 tasks below the body it came from, with a local read of 3/10,
+  the first base-arm read above 1/10. v43 restores the 8,444-byte text and moves the first edit to call 4.</p>
 
   <p>The adapter arm has nine scored runs: 0.10, 0.13, 0.12, 0.10, 0.12, 0.08, 0.15, 0.13 and 0.15.
   The first adapter swap moved 0.10 → 0.13, which was real but small; the best adapter, 0.15, is one
@@ -488,7 +489,7 @@ the base policy on the hidden set.</p>
       <tr><td>v37</td><td>pacing rewrite, adapter loop-v1</td><td class="num">0.15</td><td>Best adapter, still below base.</td></tr>
       <tr><td>v40</td><td>34-call cap</td><td class="num">0.12</td><td>Extra calls do not fit the clock.</td></tr>
       <tr><td>v41</td><td>v30 bytes, temperature 0.4</td><td class="num">0.17</td><td>Sampler is flat.</td></tr>
-      <tr><td>v42</td><td>prompt pruned to 6,816 B</td><td class="num">pending</td><td>One-variable A/B against row 18.</td></tr>
+      <tr><td>v42</td><td>prompt pruned to 6,816 B</td><td class="num">0.13</td><td>The deletion cost 0.04; the 0.17 body is back.</td></tr>
     </tbody>
   </table>
 
@@ -499,11 +500,10 @@ the base policy on the hidden set.</p>
   new idea. About 15% of tasks flip between two passes of one bundle, so ±0.03 is not evidence; one
   visible task is 0.017, and the public leader is 0.24, about four tasks above our best.</p>
 
-  <p>The decision bands are the other half of the ledger. Before v42's score exists, its bands are
-  already written: <b>≥ 0.20</b> means prompt size is the lever, so prune toward 5.5 KB; <b>0.16–0.19</b>
-  means the schedule, not the prose, is the ceiling, so hold 6,816 bytes and move <span class="mono">top_p</span>
-  or <span class="mono">temperature</span>; <b>≤ 0.15</b> means deleting the anecdotes cost something,
-  so restore the 8,444-byte text and move the first-edit milestone instead. Writing the bands before
+  <p>The decision bands are the other half of the ledger. v42's bands were written before its score:
+  <b>≥ 0.20</b> prompt size is the lever; <b>0.16–0.19</b> the schedule is the ceiling; <b>≤ 0.15</b>
+  deleting the anecdotes cost something. It scored 0.13, so the third band fired and v43 restores the
+  8,444-byte text with the first-edit milestone moved from call 6 to call 4. Writing the bands before
   the score is what stops a result from being reinterpreted after the fact.</p>
 
   <p>The ledger is also a gate against wasted quota. A submission needs a Kaggle version number, and
@@ -547,44 +547,45 @@ the base policy on the hidden set.</p>
 <text x="720" y="36.6" class="ax" text-anchor="end">public leader 0.24</text>
 <line x1="58" y1="122.6" x2="724" y2="122.6" stroke="#0f4c5c" stroke-dasharray="6 4" opacity="0.55"/>
 <text x="64" y="116.6" class="ax" fill="#0f4c5c">best 0.17</text>
-<polyline points="58.0,203.7 97.2,168.9 136.4,180.5 175.5,203.7 214.7,180.5 253.9,226.8 293.1,122.6 332.2,168.9 371.4,145.8 410.6,168.9 449.8,145.8 488.9,180.5 528.1,145.8 567.3,145.8 606.5,122.6 645.6,168.9 684.8,180.5 724.0,122.6" fill="none" stroke="#0f4c5c" stroke-width="2.2" opacity="0.85"/>
+<polyline points="58.0,203.7 95.0,168.9 132.0,180.5 169.0,203.7 206.0,180.5 243.0,226.8 280.0,122.6 317.0,168.9 354.0,145.8 391.0,168.9 428.0,145.8 465.0,180.5 502.0,145.8 539.0,145.8 576.0,122.6 613.0,168.9 650.0,180.5 687.0,122.6 724.0,168.9" fill="none" stroke="#0f4c5c" stroke-width="2.2" opacity="0.85"/>
 <circle cx="58.0" cy="203.7" r="4.2" fill="#0f4c5c"/>
 <text x="58.0" y="192.7" class="val" text-anchor="middle">0.10</text>
-<circle cx="97.2" cy="168.9" r="4.2" fill="#0f4c5c"/>
-<circle cx="136.4" cy="180.5" r="4.2" fill="#0f4c5c"/>
-<circle cx="175.5" cy="203.7" r="4.2" fill="#0f4c5c"/>
-<circle cx="214.7" cy="180.5" r="4.2" fill="#0f4c5c"/>
-<circle cx="253.9" cy="226.8" r="4.2" fill="#0f4c5c"/>
-<circle cx="293.1" cy="122.6" r="6" fill="#c26d3f"/>
-<text x="293.1" y="111.6" class="val" text-anchor="middle">0.17</text>
-<circle cx="332.2" cy="168.9" r="4.2" fill="#0f4c5c"/>
-<circle cx="371.4" cy="145.8" r="4.2" fill="#0f4c5c"/>
-<circle cx="410.6" cy="168.9" r="4.2" fill="#0f4c5c"/>
-<circle cx="449.8" cy="145.8" r="4.2" fill="#0f4c5c"/>
-<circle cx="488.9" cy="180.5" r="4.2" fill="#0f4c5c"/>
-<circle cx="528.1" cy="145.8" r="4.2" fill="#0f4c5c"/>
-<circle cx="567.3" cy="145.8" r="4.2" fill="#0f4c5c"/>
-<circle cx="606.5" cy="122.6" r="6" fill="#c26d3f"/>
-<text x="606.5" y="111.6" class="val" text-anchor="middle">0.17</text>
-<circle cx="645.6" cy="168.9" r="4.2" fill="#0f4c5c"/>
-<circle cx="684.8" cy="180.5" r="4.2" fill="#0f4c5c"/>
-<circle cx="724.0" cy="122.6" r="6" fill="#c26d3f"/>
-<text x="724.0" y="111.6" class="val" text-anchor="middle">0.17</text>
+<circle cx="95.0" cy="168.9" r="4.2" fill="#0f4c5c"/>
+<circle cx="132.0" cy="180.5" r="4.2" fill="#0f4c5c"/>
+<circle cx="169.0" cy="203.7" r="4.2" fill="#0f4c5c"/>
+<circle cx="206.0" cy="180.5" r="4.2" fill="#0f4c5c"/>
+<circle cx="243.0" cy="226.8" r="4.2" fill="#0f4c5c"/>
+<circle cx="280.0" cy="122.6" r="6" fill="#c26d3f"/>
+<text x="280.0" y="111.6" class="val" text-anchor="middle">0.17</text>
+<circle cx="317.0" cy="168.9" r="4.2" fill="#0f4c5c"/>
+<circle cx="354.0" cy="145.8" r="4.2" fill="#0f4c5c"/>
+<circle cx="391.0" cy="168.9" r="4.2" fill="#0f4c5c"/>
+<circle cx="428.0" cy="145.8" r="4.2" fill="#0f4c5c"/>
+<circle cx="465.0" cy="180.5" r="4.2" fill="#0f4c5c"/>
+<circle cx="502.0" cy="145.8" r="4.2" fill="#0f4c5c"/>
+<circle cx="539.0" cy="145.8" r="4.2" fill="#0f4c5c"/>
+<circle cx="576.0" cy="122.6" r="6" fill="#c26d3f"/>
+<text x="576.0" y="111.6" class="val" text-anchor="middle">0.17</text>
+<circle cx="613.0" cy="168.9" r="4.2" fill="#0f4c5c"/>
+<circle cx="650.0" cy="180.5" r="4.2" fill="#0f4c5c"/>
+<circle cx="687.0" cy="122.6" r="6" fill="#c26d3f"/>
+<text x="687.0" y="111.6" class="val" text-anchor="middle">0.17</text>
+<circle cx="724.0" cy="168.9" r="4.2" fill="#0f4c5c"/>
 <text x="58.0" y="270" class="ax" text-anchor="middle">#1</text>
-<text x="214.7" y="270" class="ax" text-anchor="middle">#5</text>
-<text x="410.6" y="270" class="ax" text-anchor="middle">#10</text>
-<text x="606.5" y="270" class="ax" text-anchor="middle">#15</text>
-<text x="724.0" y="270" class="ax" text-anchor="middle">#18</text>
+<text x="206.0" y="270" class="ax" text-anchor="middle">#5</text>
+<text x="391.0" y="270" class="ax" text-anchor="middle">#10</text>
+<text x="576.0" y="270" class="ax" text-anchor="middle">#15</text>
+<text x="687.0" y="270" class="ax" text-anchor="middle">#18</text>
 <text x="391.0" y="294" class="ax" text-anchor="middle">scored submission (ledger row; #19, v42, pending)</text>
 </svg>
-    <div class="figcap"><b>Figure 2.</b> The scored submission record. The dashed line is the project's best public score (0.17, reached on rows 7, 15 and 18); row 15 is a byte-identical repeat of row 7. Row 19 (v42) is pending and not plotted as a score. <span class="mono">docs/score_history.md</span></div>
+    <div class="figcap"><b>Figure 2.</b> The scored submission record. The dashed line is the project's best public score (0.17, reached on rows 7, 15 and 18); row 15 is a byte-identical repeat of row 7. Row 19 (v42) scored 0.13, the only bundle built on the pruned text. <span class="mono">docs/score_history.md</span></div>
   </div>
 
   <h2>2.4 What Part 2 establishes</h2>
   <p>The competition arm has a working serving pipeline, a reproducible ledger, and a measured
   plateau at 0.12–0.17. The only large move came from fixing the budget and rebuilding the prompt, not
-  from weights. v42 is the one open cell: if the pruned 6,816-byte text holds 0.17, the ceiling is the
-  schedule and the next test is a sampler knob; if it drops, the deleted anecdotes were carrying a rule. The 0.17 bundle is base, 28 calls, 5.5 minutes, thinking 4,096 and 8,444 bytes. The
+  from weights. v42 closed the size question: the pruned 6,816-byte text scored 0.13, so the deleted
+  anecdotes were carrying something and the 8,444-byte body is back for v43 with the first edit at call 4. The 0.17 bundle is base, 28 calls, 5.5 minutes, thinking 4,096 and 8,444 bytes. The
   open question is now the RL one: if the score is this insensitive to weights, is the competition's
   reward even a trainable signal? Part 3 answers that with the audit and the GRPO ablation.</p>
 </section>
@@ -823,7 +824,7 @@ the base policy on the hidden set.</p>
   the miniature environment is a distillation, not the harness; the dense reward parses only
   150/190 episodes; the KL reference pass was never collected; 19 batches
   are not 19 independent policies; the 77.4% variance filter is arithmetic on hold-out tasks and is
-  not available for training; and v42's score is still pending. None of these reverses the conclusion,
+  not available for training; and v42's 0.13 is one submission on a text we have now retired. None of these reverses the conclusion,
   and each is a place a reviewer should push.</p>
 
   <h2>3.6 What to do next</h2>
@@ -833,9 +834,9 @@ the base policy on the hidden set.</p>
     <caption>Next actions, 23 November – 2 December</caption>
     <thead><tr><th style="width:14%">When</th><th>Action</th><th style="width:13%">Owner</th><th style="width:17%">Proof it is done</th></tr></thead>
     <tbody>
-      <tr><td>Now</td><td>Read ref <span class="mono">58729477</span> (v42). If it has left PENDING, record the score and apply the pre-registered band in <span class="mono">docs/score_history.md</span>.</td><td>Member 3</td><td>Ledger row 19 complete</td></tr>
-      <tr><td>Now</td><td>Read v42's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
-      <tr><td>24 Nov</td><td>Apply the band: <b>≥ 0.20</b> prune 6,816 B toward 5.5 KB; <b>0.16–0.19</b> hold bytes and move <span class="mono">top_p</span> 0.9 or <span class="mono">temperature</span> 0.6; <b>≤ 0.15</b> restore the 8,444 B text and take the schedule knob.</td><td>Member 2</td><td>Next bundle differs by one knob</td></tr>
+      <tr><td>Now</td><td>Run v43 (8,444 B <span class="mono">6736d4cd</span>) on the frozen hold-out and submit it as row 20.</td><td>Member 3</td><td>Ledger row 20 complete</td></tr>
+      <tr><td>Now</td><td>Read v43's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
+      <tr><td>24 Nov</td><td>Apply v43's band: <b>≥ 0.20</b> move the verify window with the earlier edit; <b>0.16–0.19</b> freeze the prose and move the sampler; <b>≤ 0.15</b> restore row 18's exact bytes.</td><td>Member 2</td><td>Next bundle differs by one knob</td></tr>
       <tr><td>24–26 Nov</td><td>Scale the SFT data on the 181-row set: add repository-diverse gold rows and verified trajectory prefixes; never train on the hold-out. Publish a new dataset version and train once.</td><td>Member 1</td><td>Train rows &gt; 181; adapter REAL; hold-out untouched</td></tr>
       <tr><td>24–26 Nov</td><td>For RL, mine only train-pile tasks with a non-degenerate dense reward (4/6 today). Never sample the practice set. This is the only legal path to an online GRPO batch.</td><td>Member 3</td><td>6 tasks at n ≥ 4, all 0.2 ≤ fraction ≤ 0.8</td></tr>
       <tr><td>26 Nov</td><td>Integrate the three parts and appendices into one PDF; each member cross-reviews one other part against its source doc.</td><td>All</td><td>No number without a source path</td></tr>
@@ -874,13 +875,13 @@ the base policy on the hidden set.</p>
         <td>Member 2<br/><span class="small">name: ______</span></td>
         <td>WP2 · Serving, tuning, score ledger</td>
         <td><b>T4–T6:</b> §2.1–2.4; Figure 2; Appendix B; sources <span class="mono">leaderboard_submission.md</span>, <span class="mono">score_history.md</span>, <span class="mono">iteration_log.md</span></td>
-        <td class="num">1,917</td><td class="num">10</td><td class="num">33.3%</td>
+        <td class="num">1,932</td><td class="num">10</td><td class="num">33.3%</td>
       </tr>
       <tr>
         <td>Member 3<br/><span class="small">name: ______</span></td>
         <td>WP3 · Reward, GRPO, real system</td>
         <td><b>T7–T9:</b> §3.1–3.6; Figures 3–4; Appendix C; sources <span class="mono">rl_reward_audit.md</span>, <span class="mono">rl_grpo_results.md</span>, <span class="mono">collect_rollouts.py</span></td>
-        <td class="num">1,980</td><td class="num">10</td><td class="num">33.3%</td>
+        <td class="num">1,978</td><td class="num">10</td><td class="num">33.3%</td>
       </tr>
     </tbody>
   </table>
@@ -1015,12 +1016,12 @@ the base policy on the hidden set.</p>
       <tr><td class="num">16</td><td class="mono">58493270</td><td>v39 loop-v2 adapter, 34 calls, local 4/10</td><td class="num">0.13</td></tr>
       <tr><td class="num">17</td><td class="mono">58576648</td><td>v40, 8,460 B with 34-call cap</td><td class="num">0.12</td></tr>
       <tr><td class="num">18</td><td class="mono">58648772</td><td>v41, 8,444 B <span class="mono">9d6032f9</span>, temperature 0.4</td><td class="num"><b>0.17</b></td></tr>
-      <tr><td class="num">19</td><td class="mono">58729477</td><td>v42, 6,816 B <span class="mono">7aa9d164</span>, base arm — <b>PENDING</b></td><td class="num">—</td></tr>
+      <tr><td class="num">19</td><td class="mono">58729477</td><td>v42, 6,816 B <span class="mono">7aa9d164</span>, base arm</td><td class="num">0.13</td></tr>
     </tbody>
   </table>
 
   <table>
-    <caption>The two bundles that define the project's ceiling</caption>
+    <caption>The 0.17 body and the one-variable deletion test against it</caption>
     <thead><tr><th>Knob</th><th>v30 (row 7)</th><th>v42 (row 19)</th></tr></thead>
     <tbody>
       <tr><td>Adapter</td><td>none</td><td>none</td></tr>
@@ -1028,7 +1029,7 @@ the base policy on the hidden set.</p>
       <tr><td>Budget</td><td>28 calls / 5.5 min / 80 turns / 240 s</td><td>same</td></tr>
       <tr><td>Thinking / output</td><td>4096 / 6144</td><td>same</td></tr>
       <tr><td>Sampler</td><td>temperature 0.4, top_p 0.95</td><td>same</td></tr>
-      <tr><td>Score</td><td><b>0.17</b></td><td><b>pending</b></td></tr>
+      <tr><td>Score</td><td><b>0.17</b></td><td>0.13</td></tr>
     </tbody>
   </table>
 

@@ -79,12 +79,12 @@ appendix_b = f"""
       <tr><td class="num">16</td><td class="mono">58493270</td><td>v39 loop-v2 adapter, 34 calls, local 4/10</td><td class="num">0.13</td></tr>
       <tr><td class="num">17</td><td class="mono">58576648</td><td>v40, 8,460 B with 34-call cap</td><td class="num">0.12</td></tr>
       <tr><td class="num">18</td><td class="mono">58648772</td><td>v41, 8,444 B <span class="mono">9d6032f9</span>, temperature 0.4</td><td class="num"><b>0.17</b></td></tr>
-      <tr><td class="num">19</td><td class="mono">58729477</td><td>v42, 6,816 B <span class="mono">7aa9d164</span>, base arm — <b>PENDING</b></td><td class="num">—</td></tr>
+      <tr><td class="num">19</td><td class="mono">58729477</td><td>v42, 6,816 B <span class="mono">7aa9d164</span>, base arm</td><td class="num">0.13</td></tr>
     </tbody>
   </table>
 
   <table>
-    <caption>The two bundles that define the project's ceiling</caption>
+    <caption>The 0.17 body and the one-variable deletion test against it</caption>
     <thead><tr><th>Knob</th><th>v30 (row 7)</th><th>v42 (row 19)</th></tr></thead>
     <tbody>
       <tr><td>Adapter</td><td>none</td><td>none</td></tr>
@@ -92,7 +92,7 @@ appendix_b = f"""
       <tr><td>Budget</td><td>28 calls / 5.5 min / 80 turns / 240 s</td><td>same</td></tr>
       <tr><td>Thinking / output</td><td>4096 / 6144</td><td>same</td></tr>
       <tr><td>Sampler</td><td>temperature 0.4, top_p 0.95</td><td>same</td></tr>
-      <tr><td>Score</td><td><b>0.17</b></td><td><b>pending</b></td></tr>
+      <tr><td>Score</td><td><b>0.17</b></td><td>0.13</td></tr>
     </tbody>
   </table>
 

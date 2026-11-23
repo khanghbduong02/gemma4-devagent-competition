@@ -363,8 +363,9 @@ part2 = f"""
   calls cost the gain, because 34 calls cannot fit 330 seconds at 9.8–10.6 s per call, and the pace
   milestones had to move with it. v41 returned to the 8,444-byte text with temperature 0.4 and scored
   <strong>0.17</strong> again, a decimal-for-decimal repeat of row 7. v42 pruned the prompt to 6,816
-  bytes (deletion only, all thirteen rules kept) and is submitted as ref
-  <span class="mono">58729477</span>, pending; its local read is 3/10, the first base-arm read above 1/10.</p>
+  bytes (deletion only, all thirteen rules kept) and scored <strong>0.13</strong> as ref
+  <span class="mono">58729477</span> — 2.4 tasks below the body it came from, with a local read of 3/10,
+  the first base-arm read above 1/10. v43 restores the 8,444-byte text and moves the first edit to call 4.</p>
 
   <p>The adapter arm has nine scored runs: 0.10, 0.13, 0.12, 0.10, 0.12, 0.08, 0.15, 0.13 and 0.15.
   The first adapter swap moved 0.10 → 0.13, which was real but small; the best adapter, 0.15, is one
@@ -386,7 +387,7 @@ part2 = f"""
       <tr><td>v37</td><td>pacing rewrite, adapter loop-v1</td><td class="num">0.15</td><td>Best adapter, still below base.</td></tr>
       <tr><td>v40</td><td>34-call cap</td><td class="num">0.12</td><td>Extra calls do not fit the clock.</td></tr>
       <tr><td>v41</td><td>v30 bytes, temperature 0.4</td><td class="num">0.17</td><td>Sampler is flat.</td></tr>
-      <tr><td>v42</td><td>prompt pruned to 6,816 B</td><td class="num">pending</td><td>One-variable A/B against row 18.</td></tr>
+      <tr><td>v42</td><td>prompt pruned to 6,816 B</td><td class="num">0.13</td><td>The deletion cost 0.04; the 0.17 body is back.</td></tr>
     </tbody>
   </table>
 
@@ -397,11 +398,10 @@ part2 = f"""
   new idea. About 15% of tasks flip between two passes of one bundle, so ±0.03 is not evidence; one
   visible task is 0.017, and the public leader is 0.24, about four tasks above our best.</p>
 
-  <p>The decision bands are the other half of the ledger. Before v42's score exists, its bands are
-  already written: <b>≥ 0.20</b> means prompt size is the lever, so prune toward 5.5 KB; <b>0.16–0.19</b>
-  means the schedule, not the prose, is the ceiling, so hold 6,816 bytes and move <span class="mono">top_p</span>
-  or <span class="mono">temperature</span>; <b>≤ 0.15</b> means deleting the anecdotes cost something,
-  so restore the 8,444-byte text and move the first-edit milestone instead. Writing the bands before
+  <p>The decision bands are the other half of the ledger. v42's bands were written before its score:
+  <b>≥ 0.20</b> prompt size is the lever; <b>0.16–0.19</b> the schedule is the ceiling; <b>≤ 0.15</b>
+  deleting the anecdotes cost something. It scored 0.13, so the third band fired and v43 restores the
+  8,444-byte text with the first-edit milestone moved from call 6 to call 4. Writing the bands before
   the score is what stops a result from being reinterpreted after the fact.</p>
 
   <p>The ledger is also a gate against wasted quota. A submission needs a Kaggle version number, and
@@ -422,14 +422,14 @@ part2 = f"""
 
   <div class="figure">
     {score_line()}
-    {cap("2", "The scored submission record. The dashed line is the project's best public score (0.17, reached on rows 7, 15 and 18); row 15 is a byte-identical repeat of row 7. Row 19 (v42) is pending and not plotted as a score.", "docs/score_history.md")}
+    {cap("2", "The scored submission record. The dashed line is the project's best public score (0.17, reached on rows 7, 15 and 18); row 15 is a byte-identical repeat of row 7. Row 19 (v42) scored 0.13, the only bundle built on the pruned text.", "docs/score_history.md")}
   </div>
 
   <h2>2.4 What Part 2 establishes</h2>
   <p>The competition arm has a working serving pipeline, a reproducible ledger, and a measured
   plateau at 0.12–0.17. The only large move came from fixing the budget and rebuilding the prompt, not
-  from weights. v42 is the one open cell: if the pruned 6,816-byte text holds 0.17, the ceiling is the
-  schedule and the next test is a sampler knob; if it drops, the deleted anecdotes were carrying a rule. The 0.17 bundle is base, 28 calls, 5.5 minutes, thinking 4,096 and 8,444 bytes. The
+  from weights. v42 closed the size question: the pruned 6,816-byte text scored 0.13, so the deleted
+  anecdotes were carrying something and the 8,444-byte body is back for v43 with the first edit at call 4. The 0.17 bundle is base, 28 calls, 5.5 minutes, thinking 4,096 and 8,444 bytes. The
   open question is now the RL one: if the score is this insensitive to weights, is the competition's
   reward even a trainable signal? Part 3 answers that with the audit and the GRPO ablation.</p>
 </section>
@@ -580,7 +580,7 @@ part3 = f"""
   the miniature environment is a distillation, not the harness; the dense reward parses only
   {N['dense_n']}/{N['dense_total']} episodes; the KL reference pass was never collected; 19 batches
   are not 19 independent policies; the 77.4% variance filter is arithmetic on hold-out tasks and is
-  not available for training; and v42's score is still pending. None of these reverses the conclusion,
+  not available for training; and v42's 0.13 is one submission on a text we have now retired. None of these reverses the conclusion,
   and each is a place a reviewer should push.</p>
 
   <h2>3.6 What to do next</h2>
@@ -590,9 +590,9 @@ part3 = f"""
     <caption>Next actions, 23 November – 2 December</caption>
     <thead><tr><th style="width:14%">When</th><th>Action</th><th style="width:13%">Owner</th><th style="width:17%">Proof it is done</th></tr></thead>
     <tbody>
-      <tr><td>Now</td><td>Read ref <span class="mono">58729477</span> (v42). If it has left PENDING, record the score and apply the pre-registered band in <span class="mono">docs/score_history.md</span>.</td><td>Member 3</td><td>Ledger row 19 complete</td></tr>
-      <tr><td>Now</td><td>Read v42's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
-      <tr><td>24 Nov</td><td>Apply the band: <b>≥ 0.20</b> prune 6,816 B toward 5.5 KB; <b>0.16–0.19</b> hold bytes and move <span class="mono">top_p</span> 0.9 or <span class="mono">temperature</span> 0.6; <b>≤ 0.15</b> restore the 8,444 B text and take the schedule knob.</td><td>Member 2</td><td>Next bundle differs by one knob</td></tr>
+      <tr><td>Now</td><td>Run v43 (8,444 B <span class="mono">6736d4cd</span>) on the frozen hold-out and submit it as row 20.</td><td>Member 3</td><td>Ledger row 20 complete</td></tr>
+      <tr><td>Now</td><td>Read v43's Kaggle <em>version number</em> off the Versions tab and fill the ledger's <span class="mono">?</span>; no submission instruction may name a version not in the ledger.</td><td>Member 3</td><td>Version → artifact → ref row</td></tr>
+      <tr><td>24 Nov</td><td>Apply v43's band: <b>≥ 0.20</b> move the verify window with the earlier edit; <b>0.16–0.19</b> freeze the prose and move the sampler; <b>≤ 0.15</b> restore row 18's exact bytes.</td><td>Member 2</td><td>Next bundle differs by one knob</td></tr>
       <tr><td>24–26 Nov</td><td>Scale the SFT data on the 181-row set: add repository-diverse gold rows and verified trajectory prefixes; never train on the hold-out. Publish a new dataset version and train once.</td><td>Member 1</td><td>Train rows &gt; 181; adapter REAL; hold-out untouched</td></tr>
       <tr><td>24–26 Nov</td><td>For RL, mine only train-pile tasks with a non-degenerate dense reward (4/6 today). Never sample the practice set. This is the only legal path to an online GRPO batch.</td><td>Member 3</td><td>6 tasks at n ≥ 4, all 0.2 ≤ fraction ≤ 0.8</td></tr>
       <tr><td>26 Nov</td><td>Integrate the three parts and appendices into one PDF; each member cross-reviews one other part against its source doc.</td><td>All</td><td>No number without a source path</td></tr>

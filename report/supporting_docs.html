@@ -1821,24 +1821,22 @@ live 9,837 B prompt at the 34-call budget (<code>470b8791</code>), so the policy
 budget it will be scored under. The four turns are exactly the behaviour the
 v37 traces lack: run the graded test, read it, edit, run it again. One epoch is
 about 2,000 s against v1's 8,030 s, so a negative result costs a fifth of the
-GPU time.</p></section><section class="doc"><div class="kicker">Supporting document 2 of 11</div><h1>Submitting the trained adapter to the real leaderboard</h1><p class="docmeta"><span class="mono">docs/leaderboard_submission.md</span> · The serving bundle and the competition record behind Part 2.</p><p><strong>Latest score (recorded 2026-11-22): ref <code>58648772</code>, <code>COMPLETE</code>, public 0.17</strong>
-for the v41 bundle - the v30 8,444-byte text at 28 calls, base arm,
-<code>temperature: 0.4</code>. It is row 7's number to the decimal, so the sampler moved
-nothing: 0.2 and 0.4 both score 0.17 on these bytes. That is the pre-registered
-0.16-0.19 band, and its action is prompt size - the only monotone column in the
-table. Cell R still defaults to <code>ARM = 'base'</code>: nine adapter submissions have
+GPU time.</p></section><section class="doc"><div class="kicker">Supporting document 2 of 11</div><h1>Submitting the trained adapter to the real leaderboard</h1><p class="docmeta"><span class="mono">docs/leaderboard_submission.md</span> · The serving bundle and the competition record behind Part 2.</p><p><strong>Latest score (recorded 2026-11-23): ref <code>58729477</code>, <code>COMPLETE</code>, public 0.13</strong>
+for the v42 bundle - the 8,444-byte text pruned to 6,816 B, at 28 calls, base
+arm, <code>temperature: 0.4</code>. It is 0.04 (~2.4 tasks) under row 18's 0.17 with only
+<code>prompts/system.md</code> changed, so the pre-registered <code>&lt;= 0.15</code> band fired: the
+deletion cost something the anecdotes were carrying, and the 8,444-byte body is
+back. Cell R still defaults to <code>ARM = 'base'</code>: nine adapter submissions have
 never beaten base; see <a href="score_history.md">score_history.md</a>.</p>
-<p><strong>Submitted 2026-11-22 15:55Z, pending - v42, row 19, ref <code>58729477</code>.</strong> Its
-session had already run clean: <strong>2 h 14 m</strong>, 21 cells, 125 outputs, Cell A
-printing <code>system.md: 6816 B sha256 7aa9d164</code> and <code>OK: v42 ... base arm</code>. One
-knob differs from row 18 - the prompt pruned 8,444 -&gt; 6,816 B (sha <code>7aa9d164</code>,
--19.3%, deletion only, no rule dropped and none added); the budget and sampler
-are row 18's: 28 calls / 5.5 min / 80 turns / 240 s, thinking 4096,
-<code>max_output_tokens</code> 6144, base arm, <code>temperature: 0.4</code>. Its frozen ten-task
-read came back <strong>3/10</strong>, the first local read above 1/10 (v41 read 1/10 twice,
-row 7's 0.17 bundle read 0/10). <code>submission-limits</code> now reads <code>Submissions
-today: 1</code>, <code>Lifetime submissions: 19</code>, <code>Remaining today: 0</code>; the bands for its
-score are in <a href="score_history.md">score_history.md</a>.</p>
+<p><strong>Next bundle - v43, published 2026-11-23, not yet run or submitted.</strong> It is the
+v41 bytes (8,444 B, sha <code>6736d4cd</code>) with one schedule change: <code>calls 1-3,
+locate</code> -&gt; <code>calls 1-2, locate</code> and <code>calls 4-6, first edit</code> -&gt; <code>calls 3-4, first
+edit</code>; every other byte, the budget (28 calls / 5.5 min / 80 turns / 240 s,
+thinking 4096, <code>max_output_tokens</code> 6144) and the sampler (0.4 / 0.95) are row
+18's. That makes it a one-variable A/B against the only bundle that has scored
+0.17 twice on identical bytes. Its bands are at the end of
+<a href="score_history.md">score_history.md</a>. <code>submission-limits</code> reads <code>Remaining
+today: 1</code> with <code>Lifetime submissions: 19</code>.</p>
 <p><strong>Scored 0.12 (2026-11-20) - v40, ref <code>58576648</code>, row 17.</strong> The same prompt text
 with the call cap raised 28 -&gt; 34 and the pace milestones re-timed to match
 (verify 7-18, submit by call 26). Two local runs priced a call at 9.8-10.6 s, so
@@ -2472,7 +2470,7 @@ inside, respectively at the edge of, sampling noise. Verdict: <strong>inconclusi
 not a regression (<code>&lt; ~0.083</code>) and not a win.</strong> The retrain (105 + 55
 fastapi-only prefix rows, 160 examples) bought no hidden move; the data side
 still needs diverse resolved traces before the next submission. Full entry in
-<a href="iteration_log.md">iteration_log.md</a>.</p></section><section class="doc"><div class="kicker">Supporting document 3 of 11</div><h1>Every submission: what changed, what it scored</h1><p class="docmeta"><span class="mono">docs/score_history.md</span> · The 19-row ledger and pre-registered decision bands.</p><p>Twelve scored submissions, 2026-10-10 to 2026-11-13, plus two that errored before
+<a href="iteration_log.md">iteration_log.md</a>.</p></section><section class="doc"><div class="kicker">Supporting document 3 of 11</div><h1>Every submission: what changed, what it scored</h1><p class="docmeta"><span class="mono">docs/score_history.md</span> · The 19-row ledger and pre-registered decision bands.</p><p>Nineteen scored submissions, 2026-10-10 to 2026-11-23, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in <a href="experiments.md">experiments.md</a>.
@@ -2923,7 +2921,8 @@ contradict itself, and it spent one of 16 lifetime submissions.</p>
 <p>| ? (v39 return) | v39-loop2, adapter <code>118c931c</code> | 9,837 B <code>470b8791</code> | 34 / 5.5 / 80 / 240 s / 4096 | <code>58493270</code> | 0.13 (row 16) |
 | ? (v40) | v40, base arm, no adapter | 8,460 B <code>fd2d35e0</code> | 34 / 5.5 / 80 / 240 s / 4096 | <code>58576648</code> | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B <code>9d6032f9</code> - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, <code>temperature: 0.4</code> | <code>58648772</code> | <strong>0.17</strong> (row 18); <code>v41-temp04</code> read 1/10 twice |
-| ? (v42, published 2026-11-22) | v42, base arm, no adapter | 6,816 B <code>7aa9d164</code> - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, <code>temperature: 0.4</code> | <code>58729477</code> (row 19, <code>PENDING</code> 2026-11-22 15:55Z) | not scored yet; local read 3/10 |</p>
+| ? (v42, scored 2026-11-23) | v42, base arm, no adapter | 6,816 B <code>7aa9d164</code> - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, <code>temperature: 0.4</code> | <code>58729477</code> (row 19) | <strong>0.13</strong>; local read 3/10 |
+| ? (v43, dataset published 2026-11-23 21:48Z) | v43, base arm, no adapter | 8,444 B <code>6736d4cd</code> - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, <code>temperature: 0.4</code> | not run yet | - |</p>
 <p><strong>Rule: no version number enters a submission instruction until it is looked up
 in this table.</strong> A version already in it has produced its score; submitting it
 again measures the noise, not the change, and noise is cheaper to measure
@@ -3282,7 +3281,64 @@ The notebook version number is not exposed by the API; it goes in the ledger
 table when the user reads it off the Versions tab. The bands written above are
 the ones that apply: &gt;= 0.20 keep pruning toward 5.5 KB, 0.16-0.19 hold
 6,816 B and move <code>top_p</code> 0.9 or <code>temperature</code> 0.6, &lt;= 0.15 restore the
-8,444-byte text and take the schedule knob.</p></section><section class="doc"><div class="kicker">Supporting document 4 of 11</div><h1>Iteration log: every prompt, budget and adapter decision</h1><p class="docmeta"><span class="mono">docs/iteration_log.md</span> · The experiment-by-experiment record behind the plateau.</p><p>Append one section per eval run so the team can see what changed and why.</p>
+8,444-byte text and take the schedule knob.</p>
+<h2>2026-11-23 - row 19 (v42) scored 0.13: the prune cost ~2 tasks, and v43 restores the 8,444-byte text with the first edit at call 4</h2>
+<p><code>kaggle competitions submissions gemma-4-developer-agent</code> reads ref
+<strong><code>58729477</code></strong>: <code>COMPLETE</code>, publicScore <strong>0.13</strong> - 7-8 of 58 visible tasks.
+Row 19 is the 6,816-byte pruned text at row 18's budget and sampler: 28 calls /
+5.5 min / 80 turns / 240 s, thinking 4096, <code>max_output_tokens</code> 6144,
+<code>temperature: 0.4</code>, base arm. It is 0.04 - about 2.4 tasks - under row 18's
+0.17 with only <code>prompts/system.md</code> changed, which is just past the ~0.03
+one-or-two-task flip band this ledger uses. <code>submission-limits</code> reads
+<code>Remaining today: 1</code> with <code>Lifetime submissions: 19</code>.</p>
+<p><strong>Band that fired: <code>&lt;= 0.15</code>.</strong> The action written on 2026-11-22, before the
+score: "deleting the anecdotes cost something the rules were carrying; restore
+the 8,444-byte text and spend the next submission on the schedule instead (first
+edit by call 4 rather than 6), because prompt size is then flat and the clock is
+the only measured failure mode." Nothing in 0.13 argues against it: the prune is
+the only bundle ever built on the 6,816-byte text, and it lost 0.04.</p>
+<p>That also keeps the ledger's size column honest. Every scored text above 9 KB
+sits at 0.12-0.15 (v33 9,014 B 0.12, v31 9,163 B 0.13, v36 9,510 B 0.15, v37
+9,837 B 0.15), and the 8,444-byte v30 body is still the only text that has ever
+cleared 0.15 (0.17 on rows 7, 15 and 18). A 6,816-byte text did not clear it
+either, so "shorter is better" is not the rule; the body at this budget is the
+ceiling, and deletion is not free.</p>
+<p><strong>Fifth time the local read did not rank the arm.</strong> v42's session resolved 3/10
+on the frozen hold-out - the best local read this project has - and scored 0.13;
+row 7's 0.17 bundle resolved 0/10. The local number is a floor plus per-task
+failure descriptions, as AGENTS.md says, and 3/10 did not buy a task.</p>
+<p><strong>v43 is the same bytes with one schedule change.</strong> <code>prompts/system.md</code> is the
+v41 text (<code>9d6032f9</code>, restored from commit <code>c35e1d6</code>) edited in two milestones
+only: <code>calls 1-3, locate</code> -&gt; <code>calls 1-2, locate</code> and <code>calls 4-6, first edit</code> -&gt;
+<code>calls 3-4, first edit</code>. Every other byte is row 18's, including <code>calls 7-16,
+verify</code> and <code>by call 22</code>; the size stays 8,444 B and the new sha is <code>6736d4cd</code>.
+The budget and sampler are row 18's: 28 calls / 5.5 min / 80 turns / 240 s,
+thinking 4096, <code>max_output_tokens</code> 6144, <code>temperature: 0.4</code>, base arm. That
+makes v43 a one-variable A/B against the only bundle that has scored 0.17 twice
+on identical bytes with this sampler, and it is not a re-submission: no row
+carries these prompt bytes.</p>
+<p>Why the schedule rather than another rewrite: the v40 and v41 traces land the
+first edit at calls 4, 4, 4, 4, 7, 13, 17, 22, 30 and 33 - median 10.5 - against
+a prompt that says 4-6, and four tasks in the v41 run ended at 338-342 s with
+18-25 calls. The clock, not the cap, is what stops a patch; moving the milestone
+to call 4 is the one prose change the traces still support.</p>
+<p>Bands for v43, written before its run:</p>
+<ul>
+<li><strong>&gt;= 0.20</strong> the earlier edit is a real lever; the next bundle moves the verify
+  window with it (calls 7-16 -&gt; 6-15) and keeps everything else.</li>
+<li><strong>0.16-0.19</strong> the 0.17 ceiling holds and the schedule is flat like every other
+  prose change; the next submission moves the sampler on these bytes (<code>top_p</code>
+  0.9 or <code>temperature</code> 0.6), and the prose is frozen for the class deadline.</li>
+<li><strong>&lt;= 0.15</strong> the earlier edit cost something; restore row 18's exact bytes and
+  stop tuning prose - with six days to the class deadline, the remaining
+  submissions go to sampler and clock knobs only.</li>
+</ul>
+<p><strong>Byte note.</strong> v43 was staged from the git blob as LF (8,444 B <code>6736d4cd</code>). The
+working-tree <code>submission/prompts/system.md</code> had drifted to 6,943 B <code>2ce57bd5</code> on
+this Windows checkout - the same text with CRLF endings - while the blob and the
+published v42 dataset were 6,816 B <code>7aa9d164</code>, and <code>git status</code> could not show
+it. Publish from a staging tree written from blobs, check <code>wc -c</code> and
+<code>sha256sum</code>, and keep the <code>.gitattributes</code> prompt pin.</p></section><section class="doc"><div class="kicker">Supporting document 4 of 11</div><h1>Iteration log: every prompt, budget and adapter decision</h1><p class="docmeta"><span class="mono">docs/iteration_log.md</span> · The experiment-by-experiment record behind the plateau.</p><p>Append one section per eval run so the team can see what changed and why.</p>
 <h2>Iteration 0: baseline (base model, no LoRA, first prompts)</h2>
 <p>Sample: <code>tasks[:2]</code> (fastapi_15661, fastapi_15588). Sandbox: subprocess.</p>
 <table>
@@ -10942,9 +10998,24 @@ served on the competition harness; the model is fixed and LoRA is optional.</p>
 <td>DONE</td>
 </tr>
 <tr>
-<td>v42 submitted 2026-11-22 15:55Z as row 19, ref <code>58729477</code> <code>PENDING</code></td>
+<td>Row 19: v42 submitted 2026-11-22 15:55Z, ref <code>58729477</code> scored <strong>0.13</strong> (the <code>&lt;= 0.15</code> band fired)</td>
 <td><code>docs/score_history.md</code> row 19</td>
-<td><strong>SCORE PENDING (user)</strong></td>
+<td>DONE</td>
+</tr>
+<tr>
+<td>v43: row 18's 8,444 B bytes <code>6736d4cd</code>, locate 1-2 / first edit 3-4, built and published</td>
+<td><code>submission/prompts/system.md</code></td>
+<td>DONE</td>
+</tr>
+<tr>
+<td>v43 pinned in the notebook and run on the frozen hold-out</td>
+<td><code>notebooks/gemma-4-developer-agent-khang-duong-adapter.ipynb</code></td>
+<td><strong>NEXT (user)</strong></td>
+</tr>
+<tr>
+<td>v43 submitted as row 20</td>
+<td><code>docs/score_history.md</code></td>
+<td>pending run</td>
 </tr>
 <tr>
 <td>Two SFT adapters trained and scored (0.12, 0.13)</td>
