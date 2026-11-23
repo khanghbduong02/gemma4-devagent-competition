@@ -1,0 +1,26 @@
+# Tasks run one after another and the whole scoring run must finish within
+# 12 hours (~120 hidden tasks). A run past 12 hours errors and scores nothing,
+# so the per-task ceiling is a wall-clock budget, not a quality knob.
+#
+# v30: 4.5 min / 20 calls -> 5.5 min / 28 calls / 80 turns.
+# Why: the measured 0.17-0.24 public bundle runs 28 calls, 8 min, 80 turns, and
+# the public calibration prices a call at 8.68 s on 4x L4 (11.03 h for 120 tasks
+# at 5.5 min each). Our 20-call ceiling was never the limit that saved the run -
+# it was the limit that killed tasks: at 11.8-12.5 s per call, 20 calls is ~250 s
+# of a 270 s clock, so the call cap and the clock expired together and 3-5 tasks
+# in every run ended with no edit at all. A public sweep that dropped 50 -> 25
+# calls lost 14 of 129 tasks, and read-only calls are the ones that get cut.
+# 5.5 min rather than 8 keeps 120 * 5.5 min = 11.0 h plus ~1 h of setup under the
+# 12 h wall; 8 min would be 16 h if every task used it, and a task that ends
+# early never spends its ceiling.
+# The `budget_warning` field only appears once tool_calls >= 20 and remaining is
+# <= 10 (HARNESS_README 6/6.1), so at 28 it first reads "Only 8 tool call(s)
+# remaining (20/28 used)" at call 20 - a receipt for two thirds of the clock
+# already spent, which is why the prompt tells the agent to count its own.
+# max_turns stays above max_tool_calls so the call budget, which carries the
+# warning, is the binding limit.
+evaluation:
+  timeout_seconds: 240
+  max_time_minutes: 5.5
+  max_turns: 80
+  max_tool_calls: 28

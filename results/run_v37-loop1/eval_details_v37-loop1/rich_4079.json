@@ -1,0 +1,13 @@
+{
+  "id": "rich_4079",
+  "repo": "Textualize/rich",
+  "resolved": false,
+  "exit_code": -1,
+  "patch": "",
+  "tool_calls": 15,
+  "duration_seconds": 332.52428844700034,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "Agent exceeded turns budget (80 turns)",
+  "test_output": ""
+}

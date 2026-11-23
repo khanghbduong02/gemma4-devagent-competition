@@ -11,3 +11,8 @@ training/data/
 .freebuff/
 # byte-identical backup pair beside the shipped adapter; local only
 submission/adapters/main_lora/old/
+# adapter weights copied into per-run result folders; the bundle is rebuilt
+# from submission/ plus the recorded scores, so only metadata is versioned
+results/**/*.safetensors
+# imported conversation dumps used by the agent tooling; personal, not project
+.cloud-attachments/

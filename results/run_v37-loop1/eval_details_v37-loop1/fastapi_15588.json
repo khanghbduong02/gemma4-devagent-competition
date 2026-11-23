@@ -1,0 +1,13 @@
+{
+  "id": "fastapi_15588",
+  "repo": "fastapi/fastapi",
+  "resolved": false,
+  "exit_code": -1,
+  "patch": "",
+  "tool_calls": 2,
+  "duration_seconds": 338.13142340900004,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "Agent exceeded session timeout (5.5 min)",
+  "test_output": ""
+}

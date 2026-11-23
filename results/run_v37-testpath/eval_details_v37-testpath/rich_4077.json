@@ -1,0 +1,13 @@
+{
+  "id": "rich_4077",
+  "repo": "Textualize/rich",
+  "resolved": true,
+  "exit_code": 0,
+  "patch": "diff --git a/rich/file_proxy.py b/rich/file_proxy.py\nindex 4b0b0da6..e32523bd 100644\n--- a/rich/file_proxy.py\n+++ b/rich/file_proxy.py\n@@ -55,3 +55,6 @@ class FileProxy(io.TextIOBase):\n \n     def fileno(self) -> int:\n         return self.__file.fileno()\n+\n+    def isatty(self) -> bool:\n+        return self.__file.isatty()\n",
+  "tool_calls": 25,
+  "duration_seconds": 162.52261707100024,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "",
+  "test_output": "STDOUT:\n....                                                                     [100%]\n- generated xml file: /tmp/swegemma_sandbox_5136da31-f24_jw6qhb04/tmp/_swegemma_junit_1d63ddfd795b.xml -\n4 passed in 0.05s\n\nSTDERR:\n"
+}

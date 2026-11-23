@@ -1,0 +1,13 @@
+{
+  "id": "rich_4070",
+  "repo": "Textualize/rich",
+  "resolved": false,
+  "exit_code": -1,
+  "patch": "",
+  "tool_calls": 1,
+  "duration_seconds": 334.31730220300005,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "Agent exceeded session timeout (5.5 min)",
+  "test_output": ""
+}

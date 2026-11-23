@@ -1,0 +1,30 @@
+temperature: 0.2
+top_p: 0.95
+top_k: 40
+# 32768-token window minus max_output_tokens is all the prompt may use; a longer
+# prompt is a hard error that discards the patch. v32: 8192 -> 6144, because 8192
+# left exactly 24,576 tokens for input and the 2026-11-10 run died one token over
+# it: fastapi_15280 sent a 24,577-token prompt, the request reserved 8,192 output
+# tokens (32,769 > 32,768), and the task lost its patch to
+# ContextWindowExceededError with no edit ever sent. 6144 leaves 26,624 - more
+# than the largest prompt that run produced - and stays above the 4096 thinking
+# budget, so a thought is still never truncated.
+max_output_tokens: 6144
+# Thinking stays ON. With `include_thoughts: false` the model had nothing to
+# generate between tool calls and degenerated into repeating the identical
+# call: iteration 5 had 355 of 656 calls (54%) byte-identical, one task issued
+# the same grep ~40 times at ~1 s each and another retried one failing edit 38
+# times. Iterations 0-4 ran thinking on and had no storms. `include_thoughts`
+# wins over `thinking_budget`, so it is the switch.
+#
+# v30: 1536 -> 4096. The 2026-11-02 v29 return measured the cap honestly and it
+# did not pay: the largest single step fell from 4,136 to 1,988 tokens but total
+# agent time ROSE (2,316 s over 10 tasks against v28's 1,953 s) because the freed
+# seconds went into more calls (185 against 166), and resolved fell 2/10 -> 1/10.
+# The hidden score fell with it: 0.12 -> 0.08 (ref 57898202). A public notebook
+# that cut 4096 -> 1024 in place lost 0.18 -> 0.15 on the same bundle, so a tight
+# budget trades solving for nothing. 4096 is what the measured 0.17-0.24 public
+# bundles ship, and 28 calls / 5.5 min is the budget that pays for it.
+thinking_config:
+  thinking_budget: 4096
+  include_thoughts: true

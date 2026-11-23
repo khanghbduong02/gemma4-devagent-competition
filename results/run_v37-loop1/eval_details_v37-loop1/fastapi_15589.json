@@ -1,0 +1,13 @@
+{
+  "id": "fastapi_15589",
+  "repo": "fastapi/fastapi",
+  "resolved": false,
+  "exit_code": -1,
+  "patch": "",
+  "tool_calls": 7,
+  "duration_seconds": 267.1764534419999,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "Agent completed execution without calling submit_patch.",
+  "test_output": ""
+}

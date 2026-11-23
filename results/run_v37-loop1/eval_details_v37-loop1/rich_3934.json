@@ -1,0 +1,13 @@
+{
+  "id": "rich_3934",
+  "repo": "Textualize/rich",
+  "resolved": false,
+  "exit_code": 1,
+  "patch": "diff --git a/rich/live.py b/rich/live.py\nindex cc3a39bd..522448df 100644\n--- a/rich/live.py\n+++ b/rich/live.py\n@@ -106,7 +106,9 @@ class Live(JupyterMixin, RenderHook):\n             if self._get_renderable is not None\n             else self._renderable\n         )\n-        return renderable or \"\"\n+        if renderable is None:\n+            return \"\"\n+        return renderable\n \n     def start(self, refresh: bool = False) -> None:\n         \"\"\"Start live rendering display.\n",
+  "tool_calls": 23,
+  "duration_seconds": 339.0967643230001,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "Agent exceeded session timeout (5.5 min)",
+  "test_output": "STDOUT:\n..........F                                                              [100%]\n=================================== FAILURES ===================================\n_______________________________ test_live_empty ________________________________\n\n    def test_live_empty() -> None:\n        \"\"\"Regression test for https://github.com/Textualize/rich/issues/3796\n    \n        No NL should be written if there was nothing rendered.\n        \"\"\"\n    \n        from rich.console import Group\n    \n        console = create_capture_console(width=20, height=5)\n        console.begin_capture()\n        with Live(Group(), console=console, transient=True):\n            pass\n        result = console.end_capture()\n        print(repr(result))\n>       assert \"\\n\" not in result\nE       AssertionError: assert '\\n' not in '\\x1b[?25l\\r...n\\x1b[?25h\\r'\nE         \nE         '\\n' is contained here:\nE           \u001b[?25l\nE           \u001b[2K\nE         ? ----\nE           \u001b[?25h\n\ntests/test_live.py:186: AssertionError\n----------------------------- Captured stdout call -----------------------------\n'\\x1b[?25l\\r\\x1b[2K\\n\\x1b[?25h\\r'\n- generated xml file: /tmp/swegemma_sandbox_e0f45f64-c8d_8t2ulmng/tmp/_swegemma_junit_4e79207b6aa2.xml -\n=========================== short test summary info ============================\nFAILED tests/test_live.py::test_live_empty - AssertionError: assert '\\n' not ...\n1 failed, 10 passed in 2.12s\n\nSTDERR:\n"
+}

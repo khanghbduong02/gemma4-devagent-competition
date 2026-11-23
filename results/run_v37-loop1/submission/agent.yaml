@@ -1,0 +1,27 @@
+name: coder_agent
+model: gemma-4-31b-it-qat-w4a16-ct
+# v30 ships the BASE model: no adapter line. The trained rank-8 LoRA stays
+# available under submission/adapters/main_lora/ and Cell R's ARM switch, but it
+# is not served, for three measured reasons:
+#   - the hidden score did not move with it: 0.13 pruned rank-16, 0.12 trained
+#     rank-8 (ref 57730842), 0.08 with the v29 cap (ref 57898202) - all within
+#     one task of each other on a 58-task public split, and a public 820-tensor
+#     rank-16 LoRA of the same shape scored 0.0 (repetition loop, empty patch);
+#   - any adapter makes vLLM reserve LoRA memory out of the KV cache, and the
+#     host confirmed fewer/lower-rank adapters leave more for KV cache. Our runs
+#     averaged 11.8-12.5 s per call against the public base-model calibration of
+#     8.68 s - a 40% per-call penalty paid on every call of every task;
+#   - shipping no adapters removes the 43 MB upload and the dataset-hash mount
+#     trap that has already served a stale bundle twice (see AGENTS.md).
+# The measured 0.17-0.24 public bundles are single-agent, prompt-only, and use
+# exactly these six tools.
+instruction: !include prompts/system.md
+tools:
+  - run_command
+  - read_file
+  - edit_file
+  - write_file
+  - get_status
+  - submit_patch
+generate_content_config: !include configs/sampling.yaml
+adapter: main_lora

@@ -1,0 +1,13 @@
+{
+  "id": "fastapi_15023",
+  "repo": "fastapi/fastapi",
+  "resolved": false,
+  "exit_code": 2,
+  "patch": "diff --git a/docs_src/custom_response/tutorial001_py310.py b/docs_src/custom_response/tutorial001_py310.py\nindex 0f09bdf7..5bd4fbd3 100644\n--- a/docs_src/custom_response/tutorial001_py310.py\n+++ b/docs_src/custom_response/tutorial001_py310.py\n@@ -7,3 +7,10 @@ app = FastAPI()\n @app.get(\"/items/\", response_class=UJSONResponse)\n async def read_items():\n     return [{\"item_id\": \"Foo\"}]\n+\n+\n+@app.get(\"/items/stream\")\n+async def stream_items():\n+    yield {\"item_id\": \"Foo\"}\n+    yield {\"item_id\": \"Bar\"}\n+\n",
+  "tool_calls": 27,
+  "duration_seconds": 216.9106395299998,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "",
+  "test_output": "STDOUT:\n\n==================================== ERRORS ====================================\n__ ERROR collecting tests/test_tutorial/test_stream_data/test_tutorial002.py ___\nImportError while importing test module '/tmp/swegemma_sandbox_c0f04160-48a_keymnhm1/workspace/tests/test_tutorial/test_stream_data/test_tutorial002.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/usr/lib/python3.12/importlib/__init__.py:90: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_tutorial/test_stream_data/test_tutorial002.py:5: in <module>\n    from inline_snapshot import snapshot\nE   ModuleNotFoundError: No module named 'inline_snapshot'\n- generated xml file: /tmp/swegemma_sandbox_c0f04160-48a_keymnhm1/tmp/_swegemma_junit_09ccdb33009d.xml -\n=========================== short test summary info ============================\nERROR tests/test_tutorial/test_stream_data/test_tutorial002.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.50s\n\nSTDERR:\n"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "rich_4079",
+  "repo": "Textualize/rich",
+  "resolved": true,
+  "exit_code": 0,
+  "patch": "diff --git a/rich/markdown.py b/rich/markdown.py\nindex 1e28343e..f9089b2b 100644\n--- a/rich/markdown.py\n+++ b/rich/markdown.py\n@@ -331,8 +331,9 @@ class TableDataElement(MarkdownElement):\n         self.justify = justify\n \n     def on_text(self, context: MarkdownContext, text: TextType) -> None:\n-        text = Text(text) if isinstance(text, str) else text\n-        text.stylize(context.current_style)\n+        if isinstance(text, str):\n+            text = Text(text)\n+            text.stylize(context.current_style)\n         self.content.append_text(text)\n \n \n",
+  "tool_calls": 28,
+  "duration_seconds": 316.74621258299976,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "",
+  "test_output": "STDOUT:\n........                                                                 [100%]\n- generated xml file: /tmp/swegemma_sandbox_d01fc857-a4a_57i66tbl/tmp/_swegemma_junit_20a9b56c6172.xml -\n8 passed in 0.47s\n\nSTDERR:\n"
+}

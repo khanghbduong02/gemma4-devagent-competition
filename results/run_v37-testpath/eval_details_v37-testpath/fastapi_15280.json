@@ -1,0 +1,13 @@
+{
+  "id": "fastapi_15280",
+  "repo": "fastapi/fastapi",
+  "resolved": false,
+  "exit_code": 2,
+  "patch": "diff --git a/fastapi/routing.py b/fastapi/routing.py\nindex 36acb6b89..f0e94b1b3 100644\n--- a/fastapi/routing.py\n+++ b/fastapi/routing.py\n@@ -1828,6 +1828,13 @@ class APIRouter(routing.Router):\n             router.lifespan_context,\n         )\n \n+    def vibe(\n+        self,\n+        path: str,\n+        *,\\n        **kwargs,\n+    ) -> Callable[[DecoratedCallable], DecoratedCallable]:\n+        return self.api_route(path=path, methods=[\"VIBE\"], **kwargs)\n+\n     def get(\n         self,\n         path: Annotated[\n",
+  "tool_calls": 28,
+  "duration_seconds": 163.53465123699993,
+  "status": "SUCCESS",
+  "end_status": "SUCCESS",
+  "error_message": "",
+  "test_output": "STDOUT:\n\n==================================== ERRORS ====================================\n_____________________ ERROR collecting tests/test_vibe.py ______________________\n/usr/local/lib/python3.12/dist-packages/_pytest/python.py:498: in importtestmodule\n    mod = import_path(\n/usr/local/lib/python3.12/dist-packages/_pytest/pathlib.py:587: in import_path\n    importlib.import_module(module_name)\n/usr/lib/python3.12/importlib/__init__.py:90: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n<frozen importlib._bootstrap>:1387: in _gcd_import\n    ???\n<frozen importlib._bootstrap>:1360: in _find_and_load\n    ???\n<frozen importlib._bootstrap>:1331: in _find_and_load_unlocked\n    ???\n<frozen importlib._bootstrap>:935: in _load_unlocked\n    ???\n/usr/local/lib/python3.12/dist-packages/_pytest/assertion/rewrite.py:186: in exec_module\n    exec(co, module.__dict__)\ntests/test_vibe.py:4: in <module>\n    from fastapi import FastAPI\nfastapi/__init__.py:7: in <module>\n    from .applications import FastAPI as FastAPI\nfastapi/applications.py:6: in <module>\n    from fastapi import routing\nE     File \"/tmp/swegemma_sandbox_64e38fd3-4b2_8vervz_o/workspace/fastapi/routing.py\", line 1834\nE       *,\\n        **kwargs,\nE          ^\nE   SyntaxError: unexpected character after line continuation character\n- generated xml file: /tmp/swegemma_sandbox_64e38fd3-4b2_8vervz_o/tmp/_swegemma_junit_f0fa327f7ac3.xml -\n=========================== short test summary info ============================\nERROR tests/test_vibe.py\n!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!\n1 error in 0.27s\n\nSTDERR:\n"
+}
