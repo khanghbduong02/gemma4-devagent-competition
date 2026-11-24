@@ -277,7 +277,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
 | ? (v42, scored 2026-11-23) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58729477` (row 19) | **0.13**; local read 3/10 |
-| ? (v43, dataset published 2026-11-23 21:48Z) | v43, base arm, no adapter | 8,444 B `6736d4cd` - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not run yet | - |
+| ? (v43, run 2026-11-24 00:27Z) | v43, base arm, no adapter | 8,444 B `6736d4cd` - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not submitted yet | local read 2/10 |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -697,6 +697,22 @@ Bands for v43, written before its run:
 - **<= 0.15** the earlier edit cost something; restore row 18's exact bytes and
   stop tuning prose - with six days to the class deadline, the remaining
   submissions go to sampler and clock knobs only.
+
+**The v43 local read (2026-11-24 00:27-01:10 UTC, frozen ten-task hold-out,
+Cell S `LoRA off`, base arm): 2/10** - `fastapi_15589` and `rich_4077`. One task
+below v42's 3/10, but the number this change was supposed to move is the
+first-edit position, and it did not move: 3, 3, 8, 10, 10, 11, 13, 15, 27, 30,
+median 10.5 - the same median as the v40/v41 traces. The two-milestone rewrite
+bought the two tasks that were already editing by call 4 and left the rest of
+the distribution where it was. Nine of the ten produced a patch; four ended at
+336-340 s against the 5.5-minute ceiling and three carry `Agent exceeded
+session timeout (5.5 min)`, so the session was clock-bound the way v41's was.
+
+That does not move the bands - a local read is a floor, and this table's own
+history says it does not rank arms - but it does say the prose lever is spent.
+Submit v43: today's slot cannot be banked, no other bundle is ready, and the
+hidden number is the only reading left that decides between restoring row 18's
+bytes (<= 0.15) and moving the sampler on these bytes (0.16-0.19).
 
 **Byte note.** v43 was staged from the git blob as LF (8,444 B `6736d4cd`). The
 working-tree `submission/prompts/system.md` had drifted to 6,943 B `2ce57bd5` on
