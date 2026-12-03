@@ -724,7 +724,8 @@ it. Publish from a staging tree written from blobs, check `wc -c` and
 ## 2026-11-24 - row 20 (v43) scored 0.13: the <= 0.15 band fired, and the prose lever closes
 
 **Submitted 2026-11-24 02:47:48 UTC: ref `58807280`, `COMPLETE`, public 0.13,
-private 0.12** - 7-8 of 58 visible tasks. Artifact: v43, the 8,444-byte v41 text
+private 0.12** - 7-8 of 58 visible tasks. Artifact: v43 - the only submission
+after row 19, since the CSV carries no version column - the 8,444-byte v41 text
 (`6736d4cd`) with only the two milestones moved (`calls 1-2, locate`,
 `calls 3-4, first edit`), base arm, 28 / 5.5 / 80 / 240 s, thinking 4096,
 `temperature: 0.4`.
@@ -741,5 +742,6 @@ reached the tasks that were already editing by call 4.
 **This closes the competition line at 20 scored submissions** (plus two that
 errored on 2026-10-12): best 0.17 (rows 7, 15, 18), worst 0.08 (row 6), final
 0.13. The `>= 0.20` branch of the band (move the verify window with the earlier
-edit) never fired, and the competition deadline has passed, so no further bundle
-is built from this text.
+edit) never fired, and the plan's deadline (2026-12-02 23:59 UTC) has passed;
+the platform still reports submissions available, but no further bundle is
+planned from this text.
