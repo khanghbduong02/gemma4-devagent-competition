@@ -1,6 +1,6 @@
 # Every submission: what changed, what it scored
 
-Nineteen scored submissions, 2026-10-10 to 2026-11-23, plus two that errored before
+Twenty scored submissions, 2026-10-10 to 2026-11-24, plus two that errored before
 scoring and cost no quota.
 Every attempt - submissions, local reads, and the arms that were never submitted
 - is in [experiments.md](experiments.md).
@@ -277,7 +277,7 @@ contradict itself, and it spent one of 16 lifetime submissions.
 | ? (v40) | v40, base arm, no adapter | 8,460 B `fd2d35e0` | 34 / 5.5 / 80 / 240 s / 4096 | `58576648` | 0.12 (row 17) |
 | ? (v41, scored 2026-11-22) | v41, base arm, no adapter | 8,444 B `9d6032f9` - row 7's exact bytes | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58648772` | **0.17** (row 18); `v41-temp04` read 1/10 twice |
 | ? (v42, scored 2026-11-23) | v42, base arm, no adapter | 6,816 B `7aa9d164` - row 18's text pruned 19.3% | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58729477` (row 19) | **0.13**; local read 3/10 |
-| ? (v43, run 2026-11-24 00:27Z) | v43, base arm, no adapter | 8,444 B `6736d4cd` - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | not submitted yet | local read 2/10 |
+| ? (v43, run 2026-11-24 00:27Z) | v43, base arm, no adapter | 8,444 B `6736d4cd` - row 18's bytes, locate 1-2 / first edit 3-4 | 28 / 5.5 / 80 / 240 s / 4096, `temperature: 0.4` | `58807280` (row 20) | **0.13**; local read 2/10 |
 
 **Rule: no version number enters a submission instruction until it is looked up
 in this table.** A version already in it has produced its score; submitting it
@@ -720,3 +720,26 @@ this Windows checkout - the same text with CRLF endings - while the blob and the
 published v42 dataset were 6,816 B `7aa9d164`, and `git status` could not show
 it. Publish from a staging tree written from blobs, check `wc -c` and
 `sha256sum`, and keep the `.gitattributes` prompt pin.
+
+## 2026-11-24 - row 20 (v43) scored 0.13: the <= 0.15 band fired, and the prose lever closes
+
+**Submitted 2026-11-24 02:47:48 UTC: ref `58807280`, `COMPLETE`, public 0.13,
+private 0.12** - 7-8 of 58 visible tasks. Artifact: v43, the 8,444-byte v41 text
+(`6736d4cd`) with only the two milestones moved (`calls 1-2, locate`,
+`calls 3-4, first edit`), base arm, 28 / 5.5 / 80 / 240 s, thinking 4096,
+`temperature: 0.4`.
+
+The pre-registered third band fired (`<= 0.15`): the earlier edit bought nothing
+measurable. The 8,444-byte body has now scored **0.17 three times** (rows 7, 15,
+18); v42's pruned text scored 0.13 (row 19) and v43's schedule edit on the full
+text scored 0.13 too. So the schedule is flat like every other prose change, and
+row 18's bytes remain the best-known bundle. The local read that came with the
+run said the same thing before the score: 2/10 resolved, first-edit positions
+median 10.5 - unchanged from v40/v41 - because the two-milestone rewrite only
+reached the tasks that were already editing by call 4.
+
+**This closes the competition line at 20 scored submissions** (plus two that
+errored on 2026-10-12): best 0.17 (rows 7, 15, 18), worst 0.08 (row 6), final
+0.13. The `>= 0.20` branch of the band (move the verify window with the earlier
+edit) never fired, and the competition deadline has passed, so no further bundle
+is built from this text.
